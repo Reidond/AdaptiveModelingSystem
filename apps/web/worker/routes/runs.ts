@@ -19,6 +19,7 @@ import type { BrowserTaskResult, RunOptions } from "../../shared/api.ts";
 import { createRegistry } from "../../shared/registry.ts";
 import { type Ctx, clientIp, errorResponse, hashIp, readBody } from "../lib/http.ts";
 import { checkSpecLimits, LIMITS } from "../lib/limits.ts";
+import { boundedInt } from "../lib/query.ts";
 import { rateLimit } from "../lib/ratelimit.ts";
 import { resourcesFor } from "../lib/resources.ts";
 import { withRetry } from "../lib/retry.ts";
@@ -217,7 +218,7 @@ export const runs = new Hono<{ Bindings: Env }>()
     );
   })
   .get("/", async (c) => {
-    const limit = Math.min(Number(c.req.query("limit") ?? 25) || 25, LIMITS.pageSize);
+    const limit = boundedInt(c.req.query("limit"), 25, 1, LIMITS.pageSize);
     const before = c.req.query("before") ? Number(c.req.query("before")) : undefined;
     const status = c.req.query("status");
     const items = await withRetry(() =>
@@ -274,8 +275,8 @@ export const runs = new Hono<{ Bindings: Env }>()
   .get("/:id/events", async (c) => {
     const found = await loadRun(c);
     if ("error" in found) return found.error;
-    const since = Number(c.req.query("since") ?? 0) || 0;
-    const limit = Math.min(Number(c.req.query("limit") ?? 1000) || 1000, 4000);
+    const since = boundedInt(c.req.query("since"), 0, 0, Number.MAX_SAFE_INTEGER);
+    const limit = boundedInt(c.req.query("limit"), 1000, 1, 4000);
     const events = await withRetry(() => coordinator(c.env, found.id).events(since, limit));
     return c.json({ runId: found.id, status: found.row.status, events });
   })
