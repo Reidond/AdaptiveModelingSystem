@@ -31,7 +31,7 @@ wins where they differ.
 - Numerical correctness is checked the same way: run a problem through the CLI/API and compare the
   output with analytic or reference solutions within tolerances.
 - Test runner: Vitest (`pnpm test:int`, against processes/servers it starts) and Playwright
-  (`pnpm e2e`). Both accept a base URL (`E2E_BASE_URL`) to run against staging/production.
+  (`pnpm e2e`). Both accept a base URL (`E2E_BASE_URL`) to run against the deployed URL.
 
 ## Workflow (sub-sessions)
 - Work only on your assigned branch; open one PR against the base you were given. PR title starts
