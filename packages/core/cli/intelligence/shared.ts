@@ -39,7 +39,14 @@ export interface Parsed {
   flags: Map<string, string>;
 }
 
-const BOOLEAN_FLAGS = new Set(["allow-simulated", "no-probe", "kb", "rebalance", "help"]);
+const BOOLEAN_FLAGS = new Set([
+  "allow-simulated",
+  "no-probe",
+  "kb",
+  "rebalance",
+  "correct",
+  "help",
+]);
 
 /** `--key value`, `--key=value` and boolean `--flag`. */
 export function parseArgs(args: readonly string[]): Parsed {
@@ -142,11 +149,20 @@ export function loadSpec(p: Parsed): { spec: ProblemSpec; fixture?: string; raw:
   return { spec: result.spec, raw };
 }
 
-/** Resource inventory from `--cores n` / `--allow-simulated`. */
+/** Resource inventory from `--cores n`, `--unavailable id,id` and `--allow-simulated`. */
 export function loadResources(p: Parsed): { resources: Resource[]; allowSimulated: boolean } {
   const cores = numberFlag(p, "cores");
+  const base = defaultResources(cores === undefined ? {} : { cores });
+  const off = new Set(listFlag(p, "unavailable") ?? []);
+  for (const id of off) {
+    if (!base.some((r) => r.id === id))
+      throw new CliError(
+        "usage",
+        `--unavailable: unknown resource "${id}" (use ${base.map((r) => r.id).join(", ")})`,
+      );
+  }
   return {
-    resources: defaultResources(cores === undefined ? {} : { cores }),
+    resources: base.map((r) => (off.has(r.id) ? { ...r, available: false } : r)),
     allowSimulated: p.flags.has("allow-simulated"),
   };
 }

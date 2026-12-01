@@ -66,6 +66,25 @@ export function alignedStep(times: readonly number[], dt0: number): number {
   return base / k;
 }
 
+/**
+ * Amplitude at time `t` from the per-step history (index k ↔ t = k·dt) by cubic Lagrange
+ * interpolation on the four nearest steps (error O(Δt⁴), below the scheme's O(Δt²)); exact at the
+ * steps themselves. Report times therefore never constrain Δt.
+ */
+function amplitudeAt(history: ReadonlyArray<[number, number]>, dt: number, t: number): number {
+  const last = history.length - 1;
+  const count = Math.min(4, last + 1);
+  const s = t / dt;
+  const first = Math.min(Math.max(Math.floor(s) - 1, 0), last + 1 - count);
+  let value = 0;
+  for (let a = 0; a < count; a++) {
+    let w = 1;
+    for (let b = 0; b < count; b++) if (b !== a) w *= (s - (first + b)) / (a - b);
+    value += w * (history[first + a] as [number, number])[1];
+  }
+  return value;
+}
+
 function leapfrog(
   p: P4Params,
   n: number,
@@ -78,7 +97,11 @@ function leapfrog(
   const hx = p.Lx / nx;
   const hy = p.Ly / ny;
   const dtCfl = 1 / (p.c * Math.sqrt(1 / (hx * hx) + 1 / (hy * hy)));
-  const dt = alignedStep(times, p.courant * dtCfl);
+  // Δt = the largest CFL-stable step that divides the last report time into whole steps;
+  // earlier report times are interpolated, so their precision never dictates the grid.
+  const last = Math.max(...times);
+  const totalSteps = Math.max(1, Math.ceil(last / (p.courant * dtCfl) - 1e-9));
+  const dt = last / totalSteps;
   const stride = nx + 1;
   const size = stride * (ny + 1);
   let prev = new Float64Array(size);
@@ -114,16 +137,10 @@ function leapfrog(
     return s / norm;
   };
   const alpha = (p.gamma * dt) / 2;
-  const last = Math.max(...times);
-  const totalSteps = Math.round(last / dt);
-  const stepOf = new Map<number, number>();
-  for (const t of times) stepOf.set(Math.round(t / dt), times.indexOf(t));
-  const amplitudes: number[] = new Array(times.length).fill(0);
   const history: Array<[number, number]> = [[0, 1]];
   const checkpointEvery = Math.max(1, Math.floor(totalSteps / 20));
   for (let step = 1; step <= totalSteps; step++) {
     // `cur` holds u^step, `prev` u^{step−1}; compute u^{step+1} into `next`.
-    if (stepOf.has(step)) amplitudes[stepOf.get(step) as number] = amplitude(cur);
     history.push([step * dt, amplitude(cur)]);
     if (step === totalSteps) break;
     for (let j = 1; j < ny; j++) {
@@ -147,7 +164,7 @@ function leapfrog(
     ny,
     dt,
     steps: totalSteps,
-    amplitudes,
+    amplitudes: times.map((t) => amplitudeAt(history, dt, t)),
     history,
     field: keepField ? cur : new Float64Array(0),
     peak,

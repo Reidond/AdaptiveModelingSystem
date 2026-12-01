@@ -42,15 +42,24 @@ async function probeDb(env: Env) {
 /**
  * R2: `head` of a probe object. Read-only in steady state — `/api/health` is public, so it must
  * not cause a paid write per request; the object is `put` only when it is missing (first call
- * after a deploy / bucket reset), which also proves the bucket accepts writes.
+ * after a deploy / bucket reset), which also proves the bucket accepts writes. Concurrent first
+ * requests can race on that `put` (R2 allows one write per second per key and answers 429/conflict
+ * above it): the loser re-`head`s and reports ok when the object now exists.
  */
 async function probeBlobs(env: Env) {
   const key = "_health/probe.txt";
   let head = await env.BLOBS.head(key);
   let wrote = false;
   if (!head) {
-    await env.BLOBS.put(key, "ams health probe", { httpMetadata: { contentType: "text/plain" } });
-    wrote = true;
+    try {
+      await env.BLOBS.put(key, "ams health probe", {
+        httpMetadata: { contentType: "text/plain" },
+      });
+      wrote = true;
+    } catch (e) {
+      // Lost a write race with a concurrent first request; fine if the object exists now.
+      if (!(await env.BLOBS.head(key))) throw e;
+    }
     head = await env.BLOBS.head(key);
   }
   if (!head) throw new Error("probe object missing after put");

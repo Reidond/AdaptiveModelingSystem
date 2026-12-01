@@ -4,6 +4,13 @@ Read first: `docs/SPEC.md` (what to build), `docs/PLAN.md` (stack, layout, miles
 The thesis text is `docs/thesis/thesis.md` (Ukrainian) — consult it for details, but `docs/SPEC.md`
 wins where they differ.
 
+## Execution: Boat sandboxes ONLY (owner's hard rule)
+Nothing runs on the owner's Mac. Locally you may only edit files and run `git`, `gh` and `boat`. Every other
+command — pnpm/npm/npx (including `pnpm install` for the lockfile), node, tsc, biome, vitest, playwright,
+`cf`/wrangler, esbuild, dev servers, the `ams` CLI, training or benchmark scripts — runs in your Boat sandbox:
+`boat push <id> . --to /home/user/ams`, then `boat exec <id> --cwd /home/user/ams --timeout 0 "…"` (or `boat ssh`).
+Bring generated files back (e.g. `pnpm-lock.yaml`) with `boat scp`. No exceptions, not even "quick" checks.
+
 ## Conventions
 - pnpm workspaces; Node ≥ 22. TypeScript `strict`, no `any` without a comment explaining why.
 - Biome for lint + format (`pnpm check`). `pnpm typecheck`.

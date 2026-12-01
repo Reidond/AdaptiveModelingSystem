@@ -370,6 +370,9 @@ export function listSchedule(input: ListSchedInput): SchedResult {
       }
     }
     if (placements.length === graph.nodes.length) break;
+    // Zero-duration tasks finish at `now`: release their successors before looking for the next
+    // event (otherwise `setup(cost=0) → compute` looks like a deadlock).
+    if (running.some((r) => r.finish <= now + 1e-12)) continue;
     const pending = running.filter((r) => r.finish > now + 1e-12);
     const nextFinish = pending.length
       ? Math.min(...pending.map((r) => r.finish))

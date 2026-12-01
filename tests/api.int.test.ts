@@ -68,6 +68,17 @@ describe("GET /api/health is read-only for R2 in steady state", () => {
   });
 });
 
+describe("GET /api/health under concurrent first requests", () => {
+  it("every concurrent probe reports ok (a lost R2 write race must not turn into an error)", async () => {
+    const responses = await Promise.all(Array.from({ length: 16 }, () => get("/api/health")));
+    for (const { res, json } of responses) {
+      expect(res.status).toBe(200);
+      expect(json.bindings.blobs.status, JSON.stringify(json.bindings.blobs)).toBe("ok");
+      expect(json.ok).toBe(true);
+    }
+  });
+});
+
 describe("GET /api/meta/*", () => {
   it("serves the problem catalog P1–P6", async () => {
     const { res, json } = await get("/api/meta/problems");
