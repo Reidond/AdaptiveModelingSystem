@@ -1,6 +1,5 @@
 /** /api/kb — knowledge base browsing and neighbour search (SPEC §3.8). */
 import {
-  featureVector,
   ProblemAnalyzerImpl,
   ProblemIdSchema,
   TaskFeaturesSchema,
@@ -97,5 +96,3 @@ export const kb = new Hono<{ Bindings: Env }>()
       vector: JSON.parse(row.feature_vector),
     });
   });
-
-export { featureVector };

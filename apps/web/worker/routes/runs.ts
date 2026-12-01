@@ -23,7 +23,7 @@ import { rateLimit } from "../lib/ratelimit.ts";
 import { resourcesFor } from "../lib/resources.ts";
 import { withRetry } from "../lib/retry.ts";
 import type { RunCoordinator, RunInit } from "../run-coordinator.ts";
-import { createRun, getRun, listIterations, listRuns, touchRun } from "../run-store.ts";
+import { createRun, getRun, listIterations, listRuns } from "../run-store.ts";
 
 const CreateBody = z.object({
   spec: z.unknown(),
@@ -324,11 +324,8 @@ export const runs = new Hono<{ Bindings: Env }>()
       return c.json({ id, status: row.status, cancelled: false });
     }
     const res = await withRetry(() => coordinator(c.env, id).cancel());
-    await touchRun(c.env.DB, id).catch(() => {});
-    return c.json(
-      { id, status: res.status, cancelled: res.status === "cancelled" || res.status !== "idle" },
-      202,
-    );
+    // The loop stops before its next dispatch; `status` is `cancelled` once it has.
+    return c.json({ id, status: res.status, cancelRequested: true }, 202);
   })
   .post("/:id/subtasks", async (c) => {
     const found = await loadRun(c);

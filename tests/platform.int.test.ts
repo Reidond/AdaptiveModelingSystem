@@ -1,0 +1,426 @@
+/**
+ * Black-box tests of the M3a platform against a running Worker (local `cf dev`, or any deployed
+ * URL through `E2E_BASE_URL`): analysis and decision endpoints, the runs API with its
+ * RunCoordinator Durable Object (state machine, WebSocket events, cancel, restart/resume), edge
+ * fan-out, the D1 knowledge base, experiment caching and abuse limits.
+ *
+ * Never asserts wall-clock speedups or tight timings (shared CI runners are noisy): only
+ * work-based quantities (nodes, subtask counts) and generous time budgets.
+ */
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Json } from "./helpers.ts";
+import {
+  api,
+  base,
+  createRun,
+  freshIp,
+  isDevServer,
+  SMALL,
+  sleep,
+  waitForRun,
+  watchRun,
+} from "./platform-helpers.ts";
+
+const RUN_TIMEOUT = 150_000;
+let dev = false;
+beforeAll(async () => {
+  dev = await isDevServer();
+});
+
+describe("POST /api/analyze", () => {
+  it("returns X, C(X), the tier, the complexity matrix and a decomposition preview", async () => {
+    const { status, json } = await api("POST", "/api/analyze", { problem: "P3" });
+    expect(status).toBe(200);
+    expect(json.problem).toBe("P3");
+    expect(json.features.N).toBeGreaterThan(0);
+    expect(json.complexity.value).toBeGreaterThanOrEqual(0);
+    expect(json.complexity.value).toBeLessThanOrEqual(1);
+    expect(["base", "adaptive", "intelligent"]).toContain(json.tier);
+    expect(json.executable).toBe(true);
+    expect(json.decomposition.subtasks).toBeGreaterThanOrEqual(1);
+    expect(json.decomposition.subdomains.length).toBeGreaterThanOrEqual(1);
+    const m = json.complexityMatrix;
+    expect(m.values.length).toBe(m.subtaskIds.length);
+    expect(Array.isArray(json.neighbours)).toBe(true);
+  });
+
+  it("accepts the wrapped form and reports non-executable problems honestly", async () => {
+    const wrapped = await api("POST", "/api/analyze", { spec: { problem: "P1" } });
+    expect(wrapped.status).toBe(200);
+    const p6 = await api("POST", "/api/analyze", { problem: "P6" });
+    expect(p6.status).toBe(200);
+    expect(p6.json.executable).toBe(false);
+    expect(p6.json.decomposition).toBeNull();
+  });
+
+  it("rejects invalid input with the stable error shape", async () => {
+    const bad = await api("POST", "/api/analyze", { problem: "P9" });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error.code).toBe("validation_error");
+    expect(Array.isArray(bad.json.error.issues)).toBe(true);
+    const notJson = await fetch(`${base}/api/analyze`, {
+      method: "POST",
+      headers: { "cf-connecting-ip": freshIp() },
+      body: "{nope",
+    });
+    expect(notJson.status).toBe(400);
+    expect(((await notJson.json()) as Json).error.code).toBe("invalid_json");
+  });
+
+  it("enforces server-side size caps (422 limit_exceeded)", async () => {
+    const r = await api("POST", "/api/analyze", {
+      problem: "P3",
+      params: { referenceNodes: 100000, steps: 100000 },
+    });
+    expect(r.status).toBe(422);
+    expect(r.json.error.code).toBe("limit_exceeded");
+    expect(r.json.error.issues.length).toBeGreaterThan(0);
+  });
+});
+
+describe("POST /api/decide", () => {
+  it("returns S*, U and all candidates with scores and rejections", async () => {
+    const { status, json } = await api("POST", "/api/decide", { spec: { problem: "P3" } });
+    expect(status).toBe(200);
+    expect(json.strategy.method).toBeTruthy();
+    expect(json.decision.plan.assignments.length).toBeGreaterThanOrEqual(1);
+    expect(json.candidates.length).toBeGreaterThan(1);
+    expect(json.candidates.some((c: Json) => c.selected)).toBe(true);
+    // Non-executable catalog methods (FEM, …) are listed and rejected by χ with a reason.
+    const rejected = json.candidates.filter((c: Json) => !c.admissible);
+    expect(rejected.length).toBeGreaterThan(0);
+    expect(rejected.every((c: Json) => c.rejections.length > 0)).toBe(true);
+  });
+
+  it("objective weights change the criteria weights of the choice", async () => {
+    const acc = await api("POST", "/api/decide", {
+      spec: { problem: "P3" },
+      weights: { alpha: 10, beta: 0.01, gamma: 0.01 },
+      top: 5,
+    });
+    const fast = await api("POST", "/api/decide", {
+      spec: { problem: "P3" },
+      weights: { alpha: 0.01, beta: 10, gamma: 0.01 },
+      top: 5,
+    });
+    expect(acc.status).toBe(200);
+    expect(fast.status).toBe(200);
+    expect(acc.json.objectives.alpha).toBe(10);
+    expect(fast.json.objectives.beta).toBe(10);
+    expect(acc.json.candidates.length).toBeLessThanOrEqual(5);
+    expect(JSON.stringify(acc.json.criteriaWeights)).not.toBe(
+      JSON.stringify(fast.json.criteriaWeights),
+    );
+  });
+});
+
+describe("runs API (edge execution, real solvers)", () => {
+  for (const [problem, { spec }] of Object.entries(SMALL)) {
+    it(`${problem}: a full edge run succeeds, records iterations, persists the result`, {
+      timeout: RUN_TIMEOUT,
+    }, async () => {
+      const created = await createRun(spec, { execution: "edge", maxIterations: 8 });
+      expect(created.status).toBe(202);
+      const id = created.json.id as string;
+      expect(created.json.links.ws).toBe(`/api/runs/${id}/ws`);
+
+      const run = await waitForRun(id, RUN_TIMEOUT - 10_000);
+      expect(run.status).toBe("succeeded");
+      expect(["converged", "max-iterations"]).toContain(run.outcome);
+      expect(run.simulated).toBe(false);
+      expect(run.solver).toBe("real");
+
+      const its = (await api("GET", `/api/runs/${id}/iterations`)).json.iterations as Json[];
+      expect(its.length).toBeGreaterThanOrEqual(1);
+      its.forEach((r, i) => {
+        expect(r.iteration).toBe(i);
+        expect(r.timeMs === null || r.timeMs > 0).toBe(true);
+        expect(r.ratio.error).toBeGreaterThan(0);
+        expect(r.execution.executedOn).toBeTruthy();
+        expect(r.execution.timings.length).toBeGreaterThanOrEqual(1);
+      });
+      const last = its[its.length - 1] as Json;
+      if (run.outcome === "converged") {
+        expect(last.error).toBeLessThanOrEqual(spec.tolerance);
+        expect(last.criteriaMet).toBe(true);
+      } else {
+        // Documented reason: the iteration budget ran out before E ∈ E_dop.
+        expect(its.length).toBe(8);
+        expect(last.criteriaMet).toBe(false);
+      }
+
+      const res = await api("GET", `/api/runs/${id}/result`);
+      expect(res.status).toBe(200);
+      expect(res.json.status).toBe("succeeded");
+      expect(res.json.result.scalars.error).toBeGreaterThanOrEqual(0);
+      expect(res.json.efficiency.admissible).toBe(run.outcome === "converged");
+      const blob = res.json.blobs.find((b: Json) => b.name === "result.json");
+      expect(blob.bytes).toBeGreaterThan(0);
+      const stored = await fetch(`${base}${blob.url}`);
+      expect(stored.status).toBe(200);
+      expect(((await stored.json()) as Json).runId).toBe(id);
+
+      const listed = (await api("GET", "/api/runs?limit=100")).json.runs as Json[];
+      expect(listed.some((r) => r.id === id)).toBe(true);
+    });
+  }
+
+  it("streams a well-formed WebSocket event sequence", { timeout: RUN_TIMEOUT }, async () => {
+    const created = await createRun(SMALL.P3?.spec, { execution: "edge", maxIterations: 6 });
+    const id = created.json.id as string;
+    const w = watchRun(id, 0, RUN_TIMEOUT - 10_000);
+    const last = await w.done;
+    w.close();
+    expect(last.type).toBe("run.done");
+    const ev = w.events;
+    expect(ev[0].type).toBe("hello");
+    const seqs = ev.filter((e) => e.seq !== undefined).map((e) => e.seq as number);
+    for (let i = 1; i < seqs.length; i++) expect(seqs[i]).toBeGreaterThan(seqs[i - 1] as number);
+    const types = ev.map((e) => e.type as string);
+    expect(types).toContain("run.queued");
+    expect(types).toContain("run.started");
+    expect(types.filter((t) => t === "run.done").length).toBe(1);
+    expect(types.indexOf("run.queued")).toBeLessThan(types.indexOf("run.started"));
+    expect(types.indexOf("run.started")).toBeLessThan(types.indexOf("iteration.start"));
+    // Per iteration: start → (subtask start/end pairs) → end, in that order.
+    const iterations = new Set(
+      ev.filter((e) => e.type === "iteration.start").map((e) => e.iteration),
+    );
+    expect(iterations.size).toBeGreaterThanOrEqual(1);
+    for (const k of iterations) {
+      const start = ev.findIndex((e) => e.type === "iteration.start" && e.iteration === k);
+      const end = ev.findIndex((e) => e.type === "iteration.end" && e.iteration === k);
+      expect(end).toBeGreaterThan(start);
+      const subs = ev.filter((e) => e.type.startsWith("subtask.") && e.iteration === k);
+      expect(subs.length).toBeGreaterThanOrEqual(2);
+      for (const s of subs) {
+        const i = ev.indexOf(s);
+        expect(i).toBeGreaterThan(start);
+        expect(i).toBeLessThan(end);
+      }
+      const starts = subs.filter((s) => s.type === "subtask.start");
+      const ends = subs.filter((s) => s.type === "subtask.end");
+      expect(ends.length).toBe(starts.length);
+      for (const s of starts) {
+        const e = ends.find((x) => x.subtaskId === s.subtaskId && x.attempt === s.attempt);
+        expect(e, `end of ${s.subtaskId}`).toBeTruthy();
+        expect(ev.indexOf(e as Json)).toBeGreaterThan(ev.indexOf(s));
+        expect(typeof s.resource).toBe("string");
+        expect(e?.wallMs === undefined || e.wallMs > 0).toBe(true);
+      }
+    }
+    // Strategy changes (E → S′) follow the iteration that caused them.
+    for (const e of ev.filter((x) => x.type === "strategy.change")) {
+      expect(e.changes.length).toBeGreaterThan(0);
+    }
+    // A late subscriber replays the history with ?since=.
+    const replay = watchRun(id, 3, 20_000);
+    await replay.done;
+    replay.close();
+    expect(replay.events.filter((e) => e.seq !== undefined).every((e) => e.seq > 3)).toBe(true);
+    expect(replay.events.some((e) => e.type === "run.done")).toBe(true);
+  });
+
+  it("serves the same events over HTTP and supports ?since=", async () => {
+    const created = await createRun(SMALL.P1?.spec, { execution: "edge", maxIterations: 4 });
+    const id = created.json.id as string;
+    await waitForRun(id);
+    const all = (await api("GET", `/api/runs/${id}/events`)).json.events as Json[];
+    expect(all.length).toBeGreaterThan(3);
+    const half = all[Math.floor(all.length / 2)] as Json;
+    const rest = (await api("GET", `/api/runs/${id}/events?since=${half.seq}`)).json
+      .events as Json[];
+    expect(rest.length).toBe(all.filter((e) => e.seq > half.seq).length);
+  });
+
+  it("cancels a running run", { timeout: RUN_TIMEOUT }, async (ctx) => {
+    if (!dev) ctx.skip(); // needs the development-only iteration delay to cancel mid-run
+    const created = await createRun(
+      { problem: "P6", tolerance: 1e-9 },
+      { solver: "demo", maxIterations: 10 },
+      { debug: { iterationDelayMs: 1500 } },
+    );
+    const id = created.json.id as string;
+    await sleep(2500);
+    const c = await api("POST", `/api/runs/${id}/cancel`, {});
+    expect(c.status).toBe(202);
+    expect(c.json.cancelRequested).toBe(true);
+    const run = await waitForRun(id, 60_000);
+    expect(run.status).toBe("cancelled");
+    const events = (await api("GET", `/api/runs/${id}/events`)).json.events as Json[];
+    expect(events.at(-1)?.type).toBe("run.cancelled");
+    // cancelling a finished run is a no-op
+    const again = await api("POST", `/api/runs/${id}/cancel`, {});
+    expect(again.json.cancelled).toBe(false);
+  });
+
+  it("survives a forced restart of the coordinator and resumes from its checkpoint", {
+    timeout: RUN_TIMEOUT,
+  }, async (ctx) => {
+    if (!dev) ctx.skip(); // the eviction hook exists only under `cf dev`
+    const created = await createRun(
+      { problem: "P6", tolerance: 1e-9 },
+      { solver: "demo", maxIterations: 5 },
+      { debug: { iterationDelayMs: 1200 } },
+    );
+    const id = created.json.id as string;
+    await sleep(2200);
+    expect((await api("POST", `/api/runs/${id}/debug/evict`, {})).status).toBe(200);
+    const run = await waitForRun(id, RUN_TIMEOUT - 10_000);
+    expect(run.status).toBe("succeeded");
+    const events = (await api("GET", `/api/runs/${id}/events`)).json.events as Json[];
+    expect(events.some((e) => e.type === "run.resumed")).toBe(true);
+    const its = (await api("GET", `/api/runs/${id}/iterations`)).json.iterations as Json[];
+    expect(its.map((r) => r.iteration)).toEqual(Array.from({ length: its.length }, (_, i) => i));
+    expect(its.length).toBe(5);
+  });
+
+  it("rejects what it cannot execute and unknown runs", async () => {
+    const p6 = await createRun({ problem: "P6" }, {});
+    expect(p6.status).toBe(422);
+    expect(p6.json.error.code).toBe("not_executable");
+    const bad = await createRun({ problem: "P1", tolerance: -1 }, {});
+    expect(bad.status).toBe(400);
+    const huge = await createRun({ problem: "P3", params: { referenceNodes: 99999 } }, {});
+    expect(huge.status).toBe(422);
+    expect(huge.json.error.code).toBe("limit_exceeded");
+    const iters = await createRun({ problem: "P1" }, { maxIterations: 500 });
+    expect(iters.status).toBe(400);
+    const missing = await api("GET", "/api/runs/00000000-0000-4000-8000-000000000000");
+    expect(missing.status).toBe(404);
+    expect(missing.json.error.code).toBe("not_found");
+    const notReady = await createRun(SMALL.P1?.spec, {});
+    const early = await api("GET", `/api/runs/${notReady.json.id}/result`);
+    expect([200, 409]).toContain(early.status);
+    await waitForRun(notReady.json.id);
+  });
+});
+
+describe("knowledge base on D1", () => {
+  it("grows with every finished run and returns neighbours of a similar task", {
+    timeout: RUN_TIMEOUT,
+  }, async () => {
+    const before = (await api("GET", "/api/kb?limit=1")).json.total as number;
+    const created = await createRun(SMALL.P1?.spec, { execution: "edge", maxIterations: 4 });
+    const id = created.json.id as string;
+    await waitForRun(id);
+    const page = (await api("GET", "/api/kb?limit=5")).json;
+    expect(page.total).toBe(before + 1);
+    expect(page.records[0].id).toBe(`kb-${id}`);
+    expect(page.records[0].problem).toBe("P1");
+
+    const n = await api("POST", "/api/kb/neighbours", { spec: SMALL.P1?.spec, k: 3 });
+    expect(n.status).toBe(200);
+    expect(n.json.count).toBeGreaterThanOrEqual(1);
+    const nearest = n.json.neighbours[0];
+    expect(nearest.distance).toBeLessThan(1e-9); // same task → same normalized features
+    expect(nearest.record.strategy.method).toBeTruthy();
+    expect(nearest.record.efficiency).toBeTruthy();
+    const ds = n.json.neighbours.map((x: Json) => x.distance as number);
+    expect([...ds].sort((a, b) => a - b)).toEqual(ds);
+
+    // …and a different problem is not a neighbour when restricted to its own problem.
+    const other = await api("POST", "/api/kb/neighbours", { spec: { problem: "P5" }, k: 3 });
+    expect(other.json.neighbours.every((x: Json) => x.record.problem === "P5")).toBe(true);
+
+    const one = await api("GET", `/api/kb/kb-${id}`);
+    expect(one.status).toBe(200);
+    expect(one.json.runId).toBe(id);
+    expect((await api("GET", "/api/kb/nope")).status).toBe(404);
+    const bad = await api("POST", "/api/kb/neighbours", {});
+    expect(bad.status).toBe(400);
+  });
+
+  it("pages through records with a cursor", async () => {
+    const first = (await api("GET", "/api/kb?limit=1")).json;
+    if (first.total < 2) return; // earlier tests normally leave several records
+    expect(first.nextCursor).toBeTruthy();
+    const second = (
+      await api("GET", `/api/kb?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`)
+    ).json;
+    expect(second.records[0].id).not.toBe(first.records[0].id);
+  });
+});
+
+describe("experiments", () => {
+  it("lists the experiments and computes one with computed and reported columns", async () => {
+    const list = (await api("GET", "/api/experiments")).json;
+    const ids = list.experiments.map((e: Json) => e.id);
+    expect(ids).toEqual(
+      expect.arrayContaining(["t4.1", "t4.2", "t4.3", "t4.4", "t4.6", "optics", "scaling"]),
+    );
+    const first = await api("GET", "/api/experiments/t4.6?refresh=1");
+    expect(first.status).toBe(200);
+    expect(first.json.cache.hit).toBe(false);
+    const cols = first.json.tables.flatMap((t: Json) => t.columns as Json[]);
+    expect(cols.some((c: Json) => c.source === "computed")).toBe(true);
+    expect(cols.some((c: Json) => c.source === "thesis")).toBe(true);
+    expect(first.json.tables[0].rows.length).toBeGreaterThan(0);
+  });
+
+  it("serves the second call from the cache and recomputes with ?refresh=1", async () => {
+    const a = await api("GET", "/api/experiments/t4.2");
+    expect(a.status).toBe(200);
+    const b = await api("GET", "/api/experiments/t4.2");
+    expect(b.json.cache.hit).toBe(true);
+    expect(b.json.tables).toEqual(a.json.tables);
+    const r = await api("GET", "/api/experiments/t4.2?refresh=1");
+    expect(r.json.cache.hit).toBe(false);
+    expect(r.json.cache.refreshed).toBe(true);
+    const listed = (await api("GET", "/api/experiments")).json.experiments.find(
+      (e: Json) => e.id === "t4.2",
+    );
+    expect(listed.cached).toBe(true);
+  });
+
+  it("labels the scaling study as simulated and rejects unknown ids", async () => {
+    const s = await api("GET", "/api/experiments/scaling");
+    expect(s.status).toBe(200);
+    expect(s.json.summary.simulated).toBe(true);
+    expect(s.json.tables.length).toBe(3);
+    for (const t of s.json.tables)
+      expect(t.rows.every((r: Json) => r.simulated === true)).toBe(true);
+    expect((await api("GET", "/api/experiments/t9.9")).status).toBe(404);
+  });
+});
+
+describe("abuse protection", () => {
+  it("rate limits compute endpoints per client with 429 and Retry-After", async () => {
+    const ip = freshIp();
+    const codes: number[] = [];
+    let last: Json = null;
+    for (let i = 0; i < 90; i++) {
+      const r = await api("POST", "/api/analyze", { problem: "P1" }, { ip });
+      codes.push(r.status);
+      if (r.status === 429) {
+        last = r;
+        break;
+      }
+    }
+    expect(codes).toContain(429);
+    expect(codes.filter((c) => c === 200).length).toBeGreaterThan(5);
+    expect(last.json.error.code).toBe("rate_limited");
+    expect(last.headers.get("retry-after")).toBeTruthy();
+    // another client is unaffected (only meaningful where the client address can be chosen)
+    if (dev) {
+      const other = await api("POST", "/api/analyze", { problem: "P1" }, { ip: freshIp() });
+      expect(other.status).toBe(200);
+    }
+  });
+
+  it("limits concurrent runs per client", { timeout: RUN_TIMEOUT }, async (ctx) => {
+    if (!dev) ctx.skip(); // needs slow demo runs and a chosen client address
+    const ip = freshIp();
+    const slow = { solver: "demo" as const, maxIterations: 6 };
+    const dbg = { debug: { iterationDelayMs: 2000 }, ip, retry429: false };
+    const spec = { problem: "P6", tolerance: 1e-9 };
+    const a = await createRun(spec, slow, dbg);
+    const b = await createRun(spec, slow, dbg);
+    const c = await createRun(spec, slow, dbg);
+    expect([a.status, b.status]).toEqual([202, 202]);
+    expect(c.status).toBe(429);
+    expect(c.json.error.code).toBe("too_many_runs");
+    for (const r of [a, b]) await api("POST", `/api/runs/${r.json.id}/cancel`, {});
+    for (const r of [a, b]) await waitForRun(r.json.id, 60_000);
+  });
+});
