@@ -127,6 +127,8 @@ export const ControlStateSchema = z.object({
   forecast: ExecutionForecastSchema.optional(),
   efficiency: EfficiencyVectorSchema.optional(),
   level: StrategySchema.shape.level,
+  /** Current strategy S_t (absent before the first decision; M2b). */
+  strategy: StrategySchema.optional(),
   complexityMatrix: ComplexityMatrixSchema.optional(),
   resources: z.array(ResourceSchema),
   graph: TaskGraphSchema.optional(),

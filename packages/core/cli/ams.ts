@@ -13,6 +13,11 @@
  */
 import { readFileSync } from "node:fs";
 import { methodCatalog, problemCatalog, validateProblemSpec } from "../src/index.ts";
+import {
+  INTELLIGENCE_USAGE,
+  isIntelligenceCommand,
+  runIntelligence,
+} from "./intelligence/index.ts";
 
 const VERSION = "0.1.0";
 
@@ -55,6 +60,7 @@ function run(argv: string[]): number {
           "ams catalog problems",
           "ams catalog methods",
           "ams validate <file.json|->",
+          ...INTELLIGENCE_USAGE,
           "ams --version",
         ],
       });
@@ -115,7 +121,8 @@ function run(argv: string[]): number {
 }
 
 try {
-  process.exitCode = run(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  process.exitCode = isIntelligenceCommand(argv[0]) ? await runIntelligence(argv) : run(argv);
 } catch (e) {
   if (e instanceof UsageError) {
     process.stderr.write(`${JSON.stringify({ error: { code: e.code, message: e.message } })}\n`);

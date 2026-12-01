@@ -1,0 +1,91 @@
+/**
+ * ML Predictor fallback (SPEC §5.1, §5.4): Y = f(X') by transparent heuristics so the system works
+ * before models are trained (M3b replaces it through the `MLPredictor` interface). Also a
+ * `CalibratedPredictor` wrapper that applies the multiplicative corrections learned by the
+ * FeedbackProcessor from observed-vs-forecast ratios.
+ *
+ * The heuristic deliberately knows only the features X' and the strategy S (like a learned model):
+ * it does not see the local solution structure, so it is optimistic for localized problems and the
+ * feedback loop has to correct it.
+ */
+import type { ExecutionForecast } from "../control.ts";
+import type { TaskFeatures } from "../domain.ts";
+import type { MLPredictor } from "../modules.ts";
+import type { Strategy } from "../strategy.ts";
+import { METHOD_PROFILES } from "./methods.ts";
+
+/** Parallel speedup of p units on `tasks` independent subtasks: p / (1 + 0.04·(p−1)). */
+export function parallelSpeedup(units: number, tasks: number): number {
+  const p = Math.max(1, Math.min(units, tasks));
+  return p / (1 + 0.04 * (p - 1));
+}
+
+/** Parallel units a strategy can use: Σ capacity of its available resources. */
+export function strategyUnits(strategy: Strategy): number {
+  return Math.max(
+    1,
+    strategy.resources
+      .filter((r) => r.available)
+      .reduce((acc, r) => acc + r.capacity * r.relativeSpeed, 0),
+  );
+}
+
+/** Rough number of concurrent subtasks implied by the decomposition level. */
+export function levelParallelism(level: Strategy["level"]): number {
+  if (level === "L5") return 81;
+  if (level === "L4") return 16;
+  return 1;
+}
+
+export class HeuristicMLPredictor implements MLPredictor {
+  predict(features: TaskFeatures, strategy: Strategy): ExecutionForecast {
+    const profile = METHOD_PROFILES[strategy.method];
+    const d = features.dimension ?? 1;
+    const nodes = Math.max(1, features.N);
+    const perAxis = nodes ** (1 / d);
+    const rough = 1 + features.nu + features.H + 0.5 * features.G;
+    const adaptiveBelief = 1 / (1 + profile.adaptivity * 2 * rough);
+    const error = profile.errorConst * rough * adaptiveBelief * perAxis ** -profile.order;
+    const steps = Math.max(1, 2 * perAxis ** profile.stepExponent);
+    const seq = nodes * steps * profile.nodeStepMs * (1 + 0.5 * features.nu + 0.3 * features.H);
+    const speedup = parallelSpeedup(strategyUnits(strategy), levelParallelism(strategy.level));
+    const timeMs = seq / speedup + 0.0005 * Math.sqrt(nodes);
+    const memoryMB = (nodes * profile.bytesPerNode) / 1e6;
+    return { timeMs, error, memoryMB, nodes, source: "heuristic" };
+  }
+}
+
+/** Multiplicative corrections per method learned from feedback (FeedbackProcessor). */
+export interface Calibration {
+  error: number;
+  time: number;
+}
+
+export class CalibratedPredictor implements MLPredictor {
+  readonly calibration = new Map<string, Calibration>();
+
+  constructor(private readonly inner: MLPredictor) {}
+
+  predict(features: TaskFeatures, strategy: Strategy): ExecutionForecast {
+    const base = this.inner.predict(features, strategy);
+    const c = this.calibration.get(strategy.method);
+    if (!c) return base;
+    return { ...base, error: base.error * c.error, timeMs: base.timeMs * c.time };
+  }
+
+  /**
+   * Blend an observed/forecast ratio into the correction of `method`: the target correction is
+   * `current·ratio` (the forecast already contains the current correction); geometric EMA 0.3/0.7.
+   */
+  update(method: string, ratio: { error?: number; time?: number }): void {
+    const cur = this.calibration.get(method) ?? { error: 1, time: 1 };
+    const blend = (old: number, r: number | undefined): number =>
+      r === undefined || !Number.isFinite(r) || r <= 0
+        ? old
+        : Math.min(100, Math.max(0.01, old ** 0.3 * (old * r) ** 0.7));
+    this.calibration.set(method, {
+      error: blend(cur.error, ratio.error),
+      time: blend(cur.time, ratio.time),
+    });
+  }
+}
