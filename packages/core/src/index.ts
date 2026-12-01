@@ -10,6 +10,7 @@ export * from "./metrics/index.ts";
 export * from "./modules.ts";
 export * from "./problems.ts";
 export * from "./solvers/index.ts";
+export * from "./solvers/real.ts";
 export * from "./strategy.ts";
 export { type ValidationIssue, type ValidationResult, validateProblemSpec } from "./validate.ts";
 

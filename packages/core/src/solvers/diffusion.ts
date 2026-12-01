@@ -1,6 +1,7 @@
 /**
- * 1D conservative finite-difference engine for  u_t = (k(x) u_x)_x  with Dirichlet-0 ends,
- * on uniform or dyadic-adaptive node meshes. Used by P1 (k = D), P2 (k = D) and P3 (k = k(x)).
+ * 1D conservative finite-difference engine for  u_t = (k(x) u_x)_x  with Dirichlet ends (zero by
+ * default, optionally time-dependent: `bcLeft` / `bcRight`), on uniform or dyadic-adaptive node
+ * meshes. Used by P1 (k = D), P2 (k = D) and P3 (k = k(x)), and by their per-subtask solvers.
  *
  * Discretisation (node-based, flux form — "finite differences on a non-uniform grid"):
  *   V_j · du_j/dt = c_j (u_{j+1} − u_j) − c_{j−1} (u_j − u_{j−1}),
@@ -88,12 +89,27 @@ export interface EngineConfig {
   conductivity: (x0: number, x1: number) => number;
 }
 
+/** Dirichlet datum at one end of the interval as a function of time. */
+export type BoundaryFn = (t: number) => number;
+
+const ZERO_BOUNDARY: BoundaryFn = () => 0;
+
 export class DiffusionEngine {
   x: Float64Array = new Float64Array(0);
   lev: Int16Array = new Int16Array(0);
   u: Float64Array = new Float64Array(0);
   /** Number of cells. */
   n = 0;
+  /**
+   * Time-dependent Dirichlet data u(a, t) / u(b, t) at the two ends (default 0: the homogeneous
+   * problems P1–P3). Used by the per-subtask solvers, which take the interface data from the
+   * reference solution. The θ-scheme treats the known new boundary value implicitly (moved to the
+   * right-hand side); the explicit scheme simply sets it after the interior update.
+   */
+  bcLeft: BoundaryFn = ZERO_BOUNDARY;
+  bcRight: BoundaryFn = ZERO_BOUNDARY;
+  /** Current time: set by {@link march}, advanced by every step. */
+  time = 0;
 
   private kc: Float64Array = new Float64Array(0);
   private c: Float64Array = new Float64Array(0);
@@ -180,6 +196,12 @@ export class DiffusionEngine {
     return limit / this.maxRate;
   }
 
+  /** Writes the Dirichlet data of time `t` (default: the current time) into the end nodes. */
+  applyBoundary(t: number = this.time): void {
+    this.u[0] = this.bcLeft(t);
+    this.u[this.n] = this.bcRight(t);
+  }
+
   stepExplicit(dt: number): void {
     const { u, c, vol, un, n } = this;
     un.set(u);
@@ -190,8 +212,9 @@ export class DiffusionEngine {
         (c[j - 1] as number) * (uj - (un[j - 1] as number));
       u[j] = uj + (dt / (vol[j] as number)) * flux;
     }
-    u[0] = 0;
-    u[n] = 0;
+    this.time += dt;
+    u[0] = this.bcLeft(this.time);
+    u[n] = this.bcRight(this.time);
   }
 
   /** θ-scheme step: θ = 1 backward Euler, θ = ½ Crank–Nicolson. */
@@ -210,10 +233,17 @@ export class DiffusionEngine {
       diag[j - 1] = v + theta * (cl + cr);
       upper[j - 1] = -theta * cr;
     }
+    // Known Dirichlet values at t + Δt move to the right-hand side (θ·c·u_boundary).
+    const t1 = this.time + dt;
+    const uL = this.bcLeft(t1);
+    const uR = this.bcRight(t1);
+    rhs[0] = (rhs[0] as number) + theta * (c[0] as number) * uL;
+    rhs[m - 1] = (rhs[m - 1] as number) + theta * (c[n - 1] as number) * uR;
     this.tri.solve(lower, diag, upper, rhs, m);
     for (let j = 1; j <= m; j++) u[j] = rhs[j - 1] as number;
-    u[0] = 0;
-    u[n] = 0;
+    this.time = t1;
+    u[0] = uL;
+    u[n] = uR;
   }
 
   step(dt: number, scheme: Scheme): void {
@@ -433,8 +463,13 @@ export interface MarchOptions {
   /** Times at which `onSnapshot` fires (must lie in (t0, T]; T is always included). */
   snapshots?: readonly number[];
   onSnapshot?: (t: number, engine: DiffusionEngine) => void;
+  /** Called after every completed time step (not at t0), before any re-meshing. */
+  onStep?: (t: number, engine: DiffusionEngine) => void;
   remesh?: RemeshOptions;
-  /** Re-evaluate the initial data on the mesh refined by the controller (before stepping). */
+  /**
+   * Re-evaluate the initial data on the mesh refined by the controller (before stepping). The end
+   * nodes are overwritten with the engine's Dirichlet data at t0.
+   */
   initialValues?: (x: Float64Array) => Float64Array;
   ctx: SolveContext;
 }
@@ -482,6 +517,7 @@ export function march(engine: DiffusionEngine, opt: MarchOptions): MarchStats {
     }
   };
   trackDx();
+  engine.time = opt.t0;
 
   const snaps = [...(opt.snapshots ?? [])].filter((s) => s > opt.t0 && s < opt.T);
   snaps.sort((p, q) => p - q);
@@ -520,8 +556,7 @@ export function march(engine: DiffusionEngine, opt: MarchOptions): MarchStats {
       const sizeBefore = engine.x.length;
       runRemesh(opt.t0);
       engine.u = opt.initialValues(engine.x);
-      engine.u[0] = 0;
-      engine.u[engine.n] = 0;
+      engine.applyBoundary(opt.t0);
       if (engine.nodes === before && engine.x.length === sizeBefore) break;
     }
     stats.nodeHistory.length = 1;
@@ -553,6 +588,7 @@ export function march(engine: DiffusionEngine, opt: MarchOptions): MarchStats {
     stats.dtMin = Math.min(stats.dtMin, dt);
     stats.dtMax = Math.max(stats.dtMax, dt);
     stats.cflMax = Math.max(stats.cflMax, engine.cfl(dt));
+    opt.onStep?.(t, engine);
 
     if (last) {
       opt.onSnapshot?.(t, engine);

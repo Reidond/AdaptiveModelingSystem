@@ -43,7 +43,7 @@ function gaussMass(a: number, b: number, s: number): number {
 }
 
 /** Node values = dual-cell averages of the analytic Gaussian at t₀ (Dirichlet-0 end nodes). */
-function initialNodes(D: number, t0: number, x: Float64Array): Float64Array {
+export function initialNodes(D: number, t0: number, x: Float64Array): Float64Array {
   const n = x.length;
   const s = 2 * Math.sqrt(D * t0);
   const u = new Float64Array(n);
@@ -53,6 +53,29 @@ function initialNodes(D: number, t0: number, x: Float64Array): Float64Array {
     u[j] = gaussMass(xl, xr, s) / (xr - xl);
   }
   return u;
+}
+
+/**
+ * Validates the P1 inputs (report times beyond t₀, domain wide enough for the infinite-domain
+ * analytic reference, probes inside the domain) and returns the sorted report times.
+ */
+export function checkP1Inputs(p: ProblemSpecOf<"P1">["params"]): number[] {
+  const [a, b] = p.domain;
+  const { D, t0 } = p;
+  const times = [...p.times].sort((u, v) => u - v);
+  if (times[0] !== undefined && times[0] <= t0) {
+    throw new SolverInputError(`report times must exceed t0 = ${t0}`);
+  }
+  const sigmaEnd = Math.sqrt(2 * D * (times[times.length - 1] as number));
+  if (!(a < 0 && b > 0) || Math.min(-a, b) < 6 * sigmaEnd) {
+    throw new SolverInputError(
+      `domain [${a}, ${b}] must contain 0 with at least 6σ = ${(6 * sigmaEnd).toPrecision(3)} on each side (the analytic reference is the infinite-domain Gaussian)`,
+    );
+  }
+  for (const x of p.probes) {
+    if (x < a || x > b) throw new SolverInputError(`probe x = ${x} lies outside [${a}, ${b}]`);
+  }
+  return times;
 }
 
 interface Snapshot {
@@ -73,19 +96,7 @@ export function runP1(
   const p = spec.params;
   const [a, b] = p.domain;
   const { D, t0 } = p;
-  const times = [...p.times].sort((u, v) => u - v);
-  if (times[0] !== undefined && times[0] <= t0) {
-    throw new SolverInputError(`report times must exceed t0 = ${t0}`);
-  }
-  const sigmaEnd = Math.sqrt(2 * D * (times[times.length - 1] as number));
-  if (!(a < 0 && b > 0) || Math.min(-a, b) < 6 * sigmaEnd) {
-    throw new SolverInputError(
-      `domain [${a}, ${b}] must contain 0 with at least 6σ = ${(6 * sigmaEnd).toPrecision(3)} on each side (the analytic reference is the infinite-domain Gaussian)`,
-    );
-  }
-  for (const x of p.probes) {
-    if (x < a || x > b) throw new SolverInputError(`probe x = ${x} lies outside [${a}, ${b}]`);
-  }
+  const times = checkP1Inputs(p);
   const dense = linspace(a, b, DENSE_POINTS);
   const tEnd = times[times.length - 1] as number;
   const snapshots: Snapshot[] = [];

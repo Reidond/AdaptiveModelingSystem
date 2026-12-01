@@ -8,6 +8,7 @@ import {
   type ProblemSpec,
   type Resource,
   resolveComplexityConfig,
+  type SolverMode,
   validateProblemSpec,
 } from "../../src/index.ts";
 
@@ -183,4 +184,16 @@ export function loadObjectives(
     );
   }
   return { alpha: w[0], beta: w[1], gamma: w[2] };
+}
+
+/** `--solver real|demo`: the numerical solvers or the synthetic stand-ins. */
+export function solverMode(p: Parsed, fallback: SolverMode = "real"): SolverMode {
+  const v = p.flags.get("solver");
+  if (v === undefined) return fallback;
+  if (v !== "real" && v !== "demo")
+    throw new CliError(
+      "usage",
+      "--solver must be `real` (numerical solvers) or `demo` (synthetic)",
+    );
+  return v;
 }
