@@ -113,8 +113,12 @@ describe("ams train — smoke profile", () => {
     const picked: number[] = [];
     for (const problem of ["P1", "P2", "P3", "P4"]) {
       for (const adaptive of [false, true]) {
-        const i = runs.findIndex((r) => r.problem === problem && (r.method === "AdaptiveFDM") === adaptive);
-        expect(i, `${problem} ${adaptive ? "adaptive" : "uniform"} sample`).toBeGreaterThanOrEqual(0);
+        const i = runs.findIndex(
+          (r) => r.problem === problem && (r.method === "AdaptiveFDM") === adaptive,
+        );
+        expect(i, `${problem} ${adaptive ? "adaptive" : "uniform"} sample`).toBeGreaterThanOrEqual(
+          0,
+        );
         picked.push(i);
       }
     }
