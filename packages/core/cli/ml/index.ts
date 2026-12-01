@@ -6,7 +6,7 @@ import { train } from "./train.ts";
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = { train, predict };
 
 export const ML_USAGE = [
-  "ams train <predictor|ppo|cost|depth-sweep> --profile smoke|full [--seed n] [--out dir] [--source synthetic|kb|both --kb file.json] [--no-warm-start]",
+  "ams train <predictor|ppo|cost|depth-sweep> --profile smoke|full [--seed n] [--out dir] [--source synthetic|kb|both --kb-file file.json] [--no-warm-start]",
   "ams predict <spec|--fixture name> [--strategy json|@file] [--model file]",
   "ams experiment t4.3 --controller heuristic|rl [--model file]   ·   ams experiment depth-sweep [--model report.json]",
   "ams scaling <scenario> --mode dynamic-ml [--cost-model ml|heuristic|file]",

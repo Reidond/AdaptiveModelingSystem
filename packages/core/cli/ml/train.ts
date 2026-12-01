@@ -54,7 +54,7 @@ export async function train(args: string[]): Promise<number> {
   if (!kind || !KINDS.includes(kind)) {
     throw new CliError(
       "usage",
-      `usage: ams train <${KINDS.join("|")}> --profile smoke|full [--seed n] [--out dir] [--source synthetic|kb|both --kb file]`,
+      `usage: ams train <${KINDS.join("|")}> --profile smoke|full [--seed n] [--out dir] [--source synthetic|kb|both --kb-file file]`,
     );
   }
   const profile = profileOf(p.flags.get("profile"));
@@ -75,7 +75,7 @@ export async function train(args: string[]): Promise<number> {
   let summary: Record<string, unknown>;
 
   if (kind === "predictor") {
-    const data = await buildPredictorDataset(profile, seed, source, loadKb(p.flags.get("kb")));
+    const data = await buildPredictorDataset(profile, seed, source, loadKb(p.flags.get("kb-file")));
     const state = fitMlp(predictorMlpConfig(profile, seed), data);
     const model = predictorModel(state, data, profile, source);
     file = write("predictor.json", model);
@@ -102,7 +102,7 @@ export async function train(args: string[]): Promise<number> {
     file = write("policy.json", model);
     summary = describe(model);
   } else {
-    const data = await buildPredictorDataset(profile, seed, source, loadKb(p.flags.get("kb")));
+    const data = await buildPredictorDataset(profile, seed, source, loadKb(p.flags.get("kb-file")));
     const plan = depthSweepPlan(profile);
     const base = predictorMlpConfig(profile, seed);
     const rows: DepthRow[] = [];
