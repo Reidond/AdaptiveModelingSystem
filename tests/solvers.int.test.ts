@@ -172,7 +172,10 @@ describe("P3 — heterogeneous heat conduction", () => {
         expect(adaptive.scalars.dxMax).toBeLessThanOrEqual(1 / 256 + 1e-12);
         expect(adaptive.scalars.dxMin).toBeGreaterThanOrEqual(1 / 2048 - 1e-12);
         expect(adaptive.scalars.Nt).toBe(1000);
-        expect(adaptive.scalars.speedup).toBeGreaterThan(1);
+        // Work-based speedup (reference node-steps / adaptive node-steps) is deterministic; wall-clock
+        // speedup is reported but not asserted, because it is noisy on shared CI runners.
+        expect(adaptive.scalars.costRatio).toBeGreaterThan(1);
+        expect(adaptive.scalars.speedup).toBeGreaterThan(0);
       });
 
       it("reports the coarse run's table columns (Nx, Δx, N_t, time, errors, speedup)", () => {
@@ -181,7 +184,8 @@ describe("P3 — heterogeneous heat conduction", () => {
         expect(coarse.scalars.dxMax).toBeCloseTo(1 / 256, 12);
         expect(coarse.scalars.Nt).toBe(1000);
         expect(coarse.wallTimeMs).toBeGreaterThan(0);
-        expect(coarse.scalars.speedup).toBeGreaterThan(1);
+        expect(coarse.scalars.costRatio).toBeGreaterThan(1);
+        expect(coarse.scalars.speedup).toBeGreaterThan(0);
       });
     });
   }
@@ -537,7 +541,8 @@ describe("ams experiment — thesis tables recomputed", () => {
       expect(ref.l2Percent).toBe(0);
       expect(adaptive.l2Percent).toBeLessThan(coarse.l2Percent);
       expect(adaptive.Nx).toBeLessThan(ref.Nx);
-      expect(adaptive.speedup).toBeGreaterThan(1);
+      expect(adaptive.costRatio).toBeGreaterThan(1);
+      expect(adaptive.speedup).toBeGreaterThan(0);
       expect(adaptive.meanReward).toBeGreaterThan(coarse.meanReward);
       // equal-node uniform baseline is worse than the adaptive mesh
       expect(get("uniform-equal-nodes").l2Percent).toBeGreaterThan(adaptive.l2Percent);
