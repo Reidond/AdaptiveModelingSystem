@@ -58,8 +58,16 @@ export const P1ParamsSchema = z.object({
   probes: z.array(z.number()).min(1).default([-1, -0.5, 0, 0.5, 1]),
   /** Uniform fine reference grid: h = 0.01, Δt = 0.001. */
   uniform: z.object({ h: positive.default(0.01), dt: positive.default(0.001) }).prefault({}),
-  /** Adaptive grid bounds. */
-  adaptive: z.object({ hMin: positive.default(0.01), hMax: positive.default(0.1) }).prefault({}),
+  /** Adaptive grid bounds, split/merge thresholds η_th / η_low and the re-mesh period (steps). */
+  adaptive: z
+    .object({
+      hMin: positive.default(0.01),
+      hMax: positive.default(0.1),
+      splitThreshold: positive.default(0.05),
+      mergeThreshold: positive.default(0.01),
+      remeshEvery: z.number().int().positive().default(5),
+    })
+    .prefault({}),
 });
 
 // ─────────────────────── P2 — 1D diffusion, adaptive mesh ───────────────────────
@@ -77,8 +85,13 @@ export const P2ParamsSchema = z.object({
   /** Split threshold η_th and merge threshold η_low of the refinement indicator. */
   splitThreshold: positive.default(0.05),
   mergeThreshold: positive.default(0.01),
-  /** Uniform comparison grids (thesis table 4.6 shape). */
+  /** Uniform comparison grids (thesis table 4.6 shape): [fine h, coarse h]. */
   uniformSteps: z.array(positive).min(1).default([0.01, 0.05]),
+  /** Time step Δt (thesis 4.5: 0.01) and scheme; all variants share them. */
+  dt: positive.default(0.01),
+  scheme: z.enum(["explicit", "backward-euler", "crank-nicolson"]).default("crank-nicolson"),
+  /** Adaptive mesh: re-mesh period in time steps. */
+  remeshEvery: z.number().int().positive().default(1),
 });
 
 // ─────────────────────── P3 — heterogeneous heat (RL testbed) ───────────────────────
@@ -101,6 +114,32 @@ export const P3ParamsSchema = z.object({
   cflLimit: positive.max(0.5).default(0.45),
   /** Time scheme; implicit variants keep the 4096-node reference tractable. */
   scheme: z.enum(["explicit", "backward-euler", "crank-nicolson"]).default("crank-nicolson"),
+  /** Conductivity scale k₀ (k(x) = k₀·shape(x)); chosen so the run is informative yet takes seconds. */
+  kScale: positive.default(5e-6),
+  /** Implicit schemes: number of time steps N_t (Δt = T/N_t), shared by all variants. */
+  steps: z.number().int().min(1).default(1000),
+  /** Initial condition: Σ_c exp(−(x − c)²/(2·width²)) over the pulse centres (fractions of L), Dirichlet-0 ends. */
+  pulse: z
+    .object({
+      centers: z.array(z.number().min(0).max(1)).min(1).default([0.3, 0.5, 0.7]),
+      width: positive.default(0.005),
+    })
+    .prefault({}),
+  /** Correlated-noise profile D: correlation length ℓ and log-conductivity std σ. */
+  noise: z
+    .object({ correlationLength: positive.default(0.05), sigma: z.number().min(0).default(0.7) })
+    .prefault({}),
+  /** Node (cell) count of the `uniform` variant; defaults to `coarseNodes`. */
+  uniformNodes: z.number().int().min(8).optional(),
+  /** Adaptive variant: Δx ∈ [Δx_coarse / 2^levels, Δx_coarse], thresholds, re-mesh period. */
+  adaptive: z
+    .object({
+      levels: z.number().int().min(1).max(8).default(3),
+      splitThreshold: positive.default(0.05),
+      mergeThreshold: positive.default(0.01),
+      remeshEvery: z.number().int().positive().default(10),
+    })
+    .prefault({}),
 });
 
 // ─────────────────────── P4 — 2D damped wave ───────────────────────
@@ -120,10 +159,19 @@ export const P4ParamsSchema = z.object({
       n: z.number().int().positive().default(1),
     })
     .prefault({}),
-  /** Grid points per axis. */
+  /** Grid intervals along x (the grid has `grid + 1` points per axis incl. boundaries; y scales with Ly/Lx). */
   grid: z.number().int().min(8).default(64),
   /** Report times t = 0.1..0.5. */
   times: z.array(positive).min(1).default([0.1, 0.2, 0.3, 0.4, 0.5]),
+  /** Leapfrog Δt as a fraction of the CFL limit c·Δt·√(1/Δx² + 1/Δy²) ≤ 1. */
+  courant: positive.max(1).default(0.7),
+  /** Adaptive grid selection: start grid and the maximum number of doublings. */
+  adaptive: z
+    .object({
+      startGrid: z.number().int().min(4).default(8),
+      maxDoublings: z.number().int().min(1).max(8).default(5),
+    })
+    .prefault({}),
 });
 
 // ─────────────────────── P5 — TE multilayer optics ───────────────────────
@@ -133,6 +181,8 @@ export const OpticalLayerSchema = z.object({
   n: positive,
   /** Thickness in nm. */
   d: positive,
+  /** Extinction coefficient κ ≥ 0 (complex index ñ = n + iκ); omitted = lossless. */
+  k: z.number().min(0).optional(),
 });
 export type OpticalLayer = z.infer<typeof OpticalLayerSchema>;
 
@@ -147,6 +197,8 @@ export const P5ParamsSchema = z
     /** Incident medium (air) and substrate indices. */
     nIncident: positive.default(1.0),
     nSubstrate: positive.default(1.4),
+    /** Substrate extinction coefficient κ ≥ 0. */
+    kSubstrate: z.number().min(0).default(0),
     /** Layer stack from the incident side: 1.5/100 nm → 2.0/50 nm → 1.7/200 nm. */
     layers: z
       .array(OpticalLayerSchema)
@@ -162,6 +214,17 @@ export const P5ParamsSchema = z
     depthPointsPerLayer: z.number().int().positive().default(100),
     /** Adaptive spectral sampling (refine λ near resonances) vs uniform grid. */
     adaptiveSampling: z.boolean().default(true),
+    /** Adaptive sampler: initial uniform points, interpolation tolerance on T/R, min step (nm), point cap. */
+    adaptive: z
+      .object({
+        initialPoints: z.number().int().min(3).default(41),
+        tolerance: positive.default(0.01),
+        minStepNm: positive.default(0.1),
+        maxPoints: z.number().int().min(8).default(2001),
+      })
+      .prefault({}),
+    /** Dense uniform grid of the `reference` variant (0.1 nm). */
+    referenceSamples: z.number().int().min(11).default(4001),
   })
   .refine((p) => p.lambda[0] > 0, { message: "wavelength must be positive", path: ["lambda"] });
 
