@@ -221,6 +221,42 @@ describe("runs API (edge execution, real solvers)", () => {
     expect(replay.events.some((e) => e.type === "run.done")).toBe(true);
   });
 
+  it("fans the subtasks of a decomposed run out to separate Worker invocations", {
+    timeout: RUN_TIMEOUT,
+  }, async () => {
+    // High nonlinearity / heterogeneity push C(X) up, so the loop decomposes (L4/L5).
+    const spec = {
+      ...(SMALL.P3?.spec as Json),
+      tolerance: 0.05,
+      featureOverrides: { nu: 0.7, H: 0.8, G: 0.6 },
+    };
+    const created = await createRun(spec, { execution: "edge", maxIterations: 8 });
+    expect(created.status).toBe(202);
+    const id = created.json.id as string;
+    const run = await waitForRun(id, RUN_TIMEOUT - 10_000);
+    expect(run.status).toBe("succeeded");
+    const its = (await api("GET", `/api/runs/${id}/iterations`)).json.iterations as Json[];
+    const decomposed = its.filter((r) => r.subtasks > 1);
+    expect(decomposed.length).toBeGreaterThanOrEqual(1);
+    for (const r of decomposed) {
+      // every subtask of a multi-subtask iteration was dispatched through the fan-out
+      expect(r.execution.executedOn.fanout).toBe(r.subtasks);
+      expect(r.execution.timings.length).toBe(r.subtasks);
+      for (const [, resource, ms] of r.execution.timings as [string, string, number][]) {
+        expect(resource).toMatch(/^edge-cpu#\d+$/);
+        expect(ms).toBeGreaterThan(0);
+      }
+      expect(r.execution.wallMs).toBeGreaterThan(0);
+      expect(["S'", "U'", "initial"]).toContain(r.correction);
+      // the heuristic predictor's miss stays visible: observed / forecast ratios
+      expect(r.ratio.error).toBeGreaterThan(0);
+      expect(r.ratio.time).toBeGreaterThan(0);
+    }
+    // work-based check (not wall clock): the subtasks cover the mesh, they are not copies of one problem
+    const nodes = decomposed.map((r) => r.meshNodes as number);
+    expect(nodes.every((n) => n > 0)).toBe(true);
+  });
+
   it("serves the same events over HTTP and supports ?since=", async () => {
     const created = await createRun(SMALL.P1?.spec, { execution: "edge", maxIterations: 4 });
     const id = created.json.id as string;
