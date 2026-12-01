@@ -11,14 +11,14 @@ import {
   type DispatchHooks,
   ModelResultSchema,
   type SubtaskDispatcher,
+  type SubtaskDispatchRequest,
   type SubtaskOutcome,
-  type SubtaskRequest,
 } from "@ams/core";
 import type { BrowserTask, BrowserTaskResult, SolverMode } from "../../shared/api.ts";
 import { withRetry } from "../lib/retry.ts";
 import { runSubtask, type SubtaskCall, type SubtaskReply } from "./subtask-run.ts";
 
-const callOf = (req: SubtaskRequest, solver: SolverMode): SubtaskCall => ({
+const callOf = (req: SubtaskDispatchRequest, solver: SolverMode): SubtaskCall => ({
   spec: req.spec,
   method: req.method,
   params: req.params,
@@ -38,7 +38,7 @@ export class InlineDispatcher implements SubtaskDispatcher {
     private readonly signal?: AbortSignal,
   ) {}
 
-  async dispatch(req: SubtaskRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
+  async dispatch(req: SubtaskDispatchRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
     hooks.started("edge-cpu#0");
     const reply = await runSubtask(callOf(req, this.solver), this.signal);
     return {
@@ -71,7 +71,7 @@ export class FanOutDispatcher implements SubtaskDispatcher {
     this.inline = new InlineDispatcher(solver, signal);
   }
 
-  async dispatch(req: SubtaskRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
+  async dispatch(req: SubtaskDispatchRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
     if (req.batchSize <= 1 || req.subtask.cost < INLINE_COST_MS) {
       return this.inline.dispatch(req, hooks);
     }
@@ -97,7 +97,7 @@ export class FanOutDispatcher implements SubtaskDispatcher {
 }
 
 interface Pending {
-  req: SubtaskRequest;
+  req: SubtaskDispatchRequest;
   task: BrowserTask;
   resolve: (r: BrowserTaskResult) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -159,7 +159,7 @@ export class BrowserDispatcher implements SubtaskDispatcher {
     return this.pending.has(ticket);
   }
 
-  async dispatch(req: SubtaskRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
+  async dispatch(req: SubtaskDispatchRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
     const ticket = `t${++this.seq}-${crypto.randomUUID().slice(0, 8)}`;
     const task: BrowserTask = {
       ticket,

@@ -45,7 +45,7 @@ export interface KnowledgeStore {
 }
 
 /** One subtask handed to a dispatcher (a graph node with a subdomain, plus the attempt's Θ). */
-export interface SubtaskRequest {
+export interface SubtaskDispatchRequest {
   spec: ProblemSpec;
   subtask: Subtask;
   method: MethodId;
@@ -78,7 +78,7 @@ export interface DispatchHooks {
 export interface SubtaskDispatcher {
   /** Subtasks in flight at once (default 1). */
   concurrency: number;
-  dispatch(req: SubtaskRequest, hooks: DispatchHooks): Promise<SubtaskOutcome>;
+  dispatch(req: SubtaskDispatchRequest, hooks: DispatchHooks): Promise<SubtaskOutcome>;
 }
 
 export interface SubtaskEvent {
