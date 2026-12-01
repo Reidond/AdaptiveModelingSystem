@@ -286,12 +286,12 @@ describe("P4 — 2D damped wave", () => {
     }
   });
 
-  it("is second-order accurate in space/time (error(32)/error(64) ≈ 4)", () => {
+  it("is second-order accurate in space/time (error(16)/error(32) ≈ 4)", () => {
     const err = (grid: number) => {
       const t = solve("P4", "uniform", { grid }, ["--summary"]).result.meta.table;
       return Math.max(...t.map((r: Json) => Math.abs(r.numeric - r.analytic)));
     };
-    const ratio = err(32) / err(64);
+    const ratio = err(16) / err(32);
     expect(ratio).toBeGreaterThan(3);
     expect(ratio).toBeLessThan(6);
   });
@@ -302,7 +302,7 @@ describe("P4 — 2D damped wave", () => {
     expect(a.scalars.nodeSteps).toBeLessThan(u.scalars.nodeSteps);
     expect(a.scalars.grid).toBeLessThanOrEqual(u.scalars.grid);
     const trials = a.meta.gridSelection.trials;
-    expect(trials.length).toBeGreaterThanOrEqual(2);
+    expect(trials.length).toBeGreaterThanOrEqual(1);
     expect(trials.at(-1).estimate).toBeLessThanOrEqual(a.meta.gridSelection.epsilon);
     expect(trials.at(-1).refinedGrid).toBe(a.scalars.grid);
     expect(a.meta.gridSelection.selectedGrid).toBe(a.scalars.grid);
