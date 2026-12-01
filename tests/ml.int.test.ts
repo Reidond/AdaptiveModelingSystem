@@ -317,6 +317,12 @@ describe("retraining from knowledge-base records (ams train predictor --source k
     const records = makeRecords(48, false);
     const { r } = kbTrain(records, "both");
     expect(r.samples).toBeGreaterThan(records.length + 300);
+    // Replay traces stay aligned with the rows: one per solver-run sample, `null` for the KB rows.
+    const dumped = readJson("kb-dataset.json");
+    const runs = dumped.meta.diagnostics.runs as unknown[];
+    expect(runs.length).toBe(dumped.n);
+    expect(runs.filter((t) => t === null).length).toBe(records.length);
+    expect(runs.slice(0, dumped.n - records.length).every((t) => t !== null)).toBe(true);
     const none = ams(["train", "predictor", "--profile", "smoke", "--source", "kb", "--out", out]);
     expect(none.code).not.toBe(0);
     expect(none.stderr).toMatch(/no training samples/);
