@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ams, amsJson } from "./ams-cli.ts";
+import { ams, amsJson, tmpJson } from "./ams-cli.ts";
 import type { Json } from "./helpers.ts";
 
 const out = mkdtempSync(path.join(tmpdir(), "ams-ml-"));
@@ -319,6 +319,90 @@ describe("scheduler cost samples", () => {
     // Before the fix the 1/16-length runs were divided by a 16× too large estimate (a systematic
     // ≈ log10(16/2) ≈ 0.9-decade lower ratio than the 1/2-length runs).
     expect(Math.abs(mean(half) - mean(sixteenth))).toBeLessThan(0.4);
+  });
+});
+
+describe("learned models in the adaptive loop and the P3 subtask solver", () => {
+  const p3Subtask = tmpJson({
+    // The training geometry: 256 base cells, 3 refinement levels.
+    spec: { problem: "P3", params: { referenceNodes: 1024, coarseNodes: 256, steps: 200 } },
+    method: "AdaptiveFDM",
+    params: { h: 1 / 256 },
+    subtask: {
+      id: "S-0",
+      subdomain: [[0, 1]],
+      method: "AdaptiveFDM",
+      params: { h: 1 / 256 },
+      cost: 1,
+    },
+  });
+
+  it("ams subtask --policy steers the P3 adaptive mesh with the PPO policy (default: the heuristic)", () => {
+    const heuristic = amsJson(["subtask", p3Subtask]);
+    expect(heuristic.meta.grid.controller).toBe("heuristic");
+    const policy = amsJson(["subtask", p3Subtask, "--policy", file("policy.json")]);
+    expect(policy.meta.grid.controller).toBe("ppo:ppo-smoke");
+    // Same numerical task, valid result, adaptive mesh.
+    expect(policy.scalars.error).toBeGreaterThan(0);
+    expect(policy.scalars.error).toBeLessThan(5 * heuristic.scalars.error);
+    expect(policy.scalars.meshHMin).toBeLessThan(policy.scalars.meshHMax);
+    // Outside the trained mesh geometry (32 base cells instead of 256) the policy defers to the heuristic.
+    const coarseBase = tmpJson({
+      spec: { problem: "P3", params: { referenceNodes: 512, coarseNodes: 64, steps: 100 } },
+      method: "AdaptiveFDM",
+      params: { h: 1 / 32 },
+      subtask: { id: "S-0", subdomain: [[0, 1]], method: "AdaptiveFDM", params: { h: 1 / 32 }, cost: 1 },
+    });
+    const ref = amsJson(["subtask", coarseBase]);
+    const guarded = amsJson(["subtask", coarseBase, "--policy", file("policy.json")]);
+    expect(guarded.scalars.error).toBeCloseTo(ref.scalars.error, 12);
+    expect(guarded.scalars.nodes).toBe(ref.scalars.nodes);
+    // A corrupted policy degrades to the heuristic controller instead of failing.
+    writeFileSync(file("bad-policy2.json"), "{");
+    const fallback = amsJson(["subtask", p3Subtask, "--policy", file("bad-policy2.json")]);
+    expect(fallback.meta.grid.controller).toMatch(/^heuristic/);
+    expect(fallback.scalars.error).toBeCloseTo(heuristic.scalars.error, 12);
+  });
+
+  it("ams run records which models drove every iteration; bad models fall back with a warning", () => {
+    const spec = tmpJson({
+      problem: "P3",
+      tolerance: 0.1,
+      params: { referenceNodes: 512, coarseNodes: 64, steps: 100 },
+    });
+    const withModels = ams([
+      "run",
+      spec,
+      "--max-iterations",
+      "3",
+      "--predictor",
+      file("predictor.json"),
+      "--cost-model",
+      file("cost.json"),
+      "--policy",
+      file("policy.json"),
+    ]);
+    const j = JSON.parse(withModels.stdout);
+    expect(j.models.predictor).toMatch(/^mlp-predictor@predictor-smoke/);
+    expect(j.models.costModel).toMatch(/^ml-cost:cost-smoke/);
+    expect(j.models.controller).toBe("ppo:ppo-smoke");
+    expect(j.trace.length).toBeGreaterThan(0);
+    for (const row of j.trace) expect(row.models).toEqual(j.models);
+    expect(j.trace.some((r: Json) => r.error !== null)).toBe(true);
+
+    const plain = JSON.parse(ams(["run", spec, "--max-iterations", "2"]).stdout);
+    expect(plain.models).toEqual({
+      predictor: "heuristic",
+      costModel: "heuristic",
+      controller: "heuristic",
+    });
+
+    writeFileSync(file("garbage-predictor.json"), "nope");
+    const bad = JSON.parse(
+      ams(["run", spec, "--max-iterations", "2", "--predictor", file("garbage-predictor.json")]).stdout,
+    );
+    expect(bad.models.predictor).toBe("heuristic");
+    expect(bad.warnings.length).toBeGreaterThan(0);
   });
 });
 

@@ -17,6 +17,41 @@ export class SolveAbortedError extends Error {
   }
 }
 
+/** Thrown when a run would exceed `SolveContext.maxNodeSteps` (never retried with a smaller step). */
+export class WorkBudgetError extends Error {
+  readonly code = "work_budget";
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkBudgetError";
+  }
+}
+
+/**
+ * True for a {@link WorkBudgetError}, also after it crossed an RPC / postMessage boundary
+ * (where only name and message survive).
+ */
+export function isWorkBudgetError(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const err = e as { name?: string; message?: string; code?: string };
+  return (
+    err.code === "work_budget" ||
+    err.name === "WorkBudgetError" ||
+    /work budget exceeded/i.test(err.message ?? "")
+  );
+}
+
+/** Throws {@link WorkBudgetError} when `nodeSteps` exceeds the context's budget (if it has one). */
+export function assertWork(ctx: SolveContext, nodeSteps: number, what: string): void {
+  const budget = ctx.maxNodeSteps;
+  if (budget !== undefined && !(nodeSteps <= budget)) {
+    throw new WorkBudgetError(
+      `work budget exceeded: ${what} needs ${
+        Number.isFinite(nodeSteps) ? nodeSteps.toExponential(2) : "∞"
+      } node-steps, the limit is ${budget.toExponential(2)}`,
+    );
+  }
+}
+
 /** Throws {@link SolveAbortedError} when the context's signal is aborted. */
 export function throwIfAborted(ctx: SolveContext): void {
   if (ctx.signal?.aborted) throw new SolveAbortedError(ctx.signal.reason);

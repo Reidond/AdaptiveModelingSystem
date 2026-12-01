@@ -17,14 +17,26 @@ Workers AI.
 | CLI | `ams train`, `ams predict`, `ams experiment t4.3 --controller rl`, `ams experiment depth-sweep`, `ams scaling … --cost-model` |
 | Training Workflow, registry, API | `apps/web/worker/training/*`, `apps/web/worker/routes/models.ts` |
 
-## Using the models from the Worker (for the run platform)
+## Models in the run path (M3a ↔ M3b)
+
+`RunCoordinator` calls `runModels(env, …)` (`worker/training/run-models.ts`) when a run starts and wires the result into `runAdaptive`:
+
+| Learned model | Where it plugs in | Default |
+|---|---|---|
+| ML Predictor (`MLPredictorModel`) | `runAdaptive({ ml })` → Decision Engine forecasts (FDM/AdaptiveFDM; other methods fall back to the heuristic) | active R2 version, else the bundled smoke model, else the heuristic |
+| scheduler cost model (`MLCostModel`) | `runAdaptive({ costModel })` → `dynamic-ml` scheduling / U′ corrections | same chain |
+| PPO policy (`PPOPolicyController`) | the P3 adaptive Δx controller of the edge subtasks (`SolveContext.dxController`, shipped to `SubtaskRunner` as model JSON) | **heuristic**; the policy is used only if a policy version is *explicitly active in the registry* (not the bundled one), the problem is P3, execution is `edge` and the solver is `real` |
+
+* The chosen versions are stored in the coordinator's SQLite, so a resumed run (after an eviction) reloads exactly the same versions.
+* Provenance: every iteration row (`GET /api/runs/:id/iterations`, field `models`) and the KB record (`result.models`) carry `predictor`, `costModel`, `controller` as `kind@version` or `heuristic`.
+* **Policy guard.** The shipped policies are trained on 256 base cells / 3 levels. On a very different base mesh (e.g. a 32-cell sub-domain base) the unguarded policy under-refines (measured error 0.78 vs 0.027 for the heuristic), so `PPOPolicyController` hands states outside 0.5×–2× of the trained base-cell count (or a different level count) to the heuristic (`outOfRangeCalls` counts them).
+* CLI equivalents: `ams run <spec> --predictor|--cost-model|--policy <file|bundled>` (rows carry `models`), `ams subtask <req> --policy <file|bundled>`.
+* KB retraining: `POST /api/models/train {"model":"predictor","source":"kb"|"both"}` reads D1 `kb_records` (the records the runs wrote); K is normalised to the predictor's conventions (step-specific N, sequential time), see DEVIATIONS.md.
 
 ```ts
+// Elsewhere in the Worker (e.g. a new endpoint): the active models, with fallbacks and warnings.
 import { loadActiveModels } from "./training/active-models.ts";
-const { predictor, policy, costModel } = await loadActiveModels(env); // active R2 version, else bundled, else heuristic
-new DecisionEngineImpl({ …, predictor, rl: policy });                  // Decision Engine (MLPredictor + RLController)
-await solveProblem(spec, { variant: "adaptive", controller: policy }); // P3 adaptive variant (Δx controller)
-new HeuristicScheduler({ mode: "dynamic-ml", costModel });             // Scheduler cost hook
+const { predictor, policy, costModel } = await loadActiveModels(env);
 ```
 Every wrapper degrades to the heuristic and exposes `.warning` instead of throwing.
 

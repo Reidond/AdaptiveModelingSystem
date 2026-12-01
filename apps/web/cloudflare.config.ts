@@ -21,13 +21,15 @@ export default defineConfig(({ mode }) => ({
       notFoundHandling: "single-page-application",
       runWorkerFirst: ["/api/*"],
     },
-    // Training Workflows run CPU-heavy steps (solver runs, backprop): raise the per-invocation CPU limit.
-    limits: { cpuMs: 300_000 },
     exports: {
       RunCoordinator: exports.durableObject({ storage: "sqlite" }),
       // M3b: ML/RL training (MLP + PPO trainers of @ams/core run as Workflow steps).
       TrainingWorkflow: exports.workflow({ name: "ams-training" }),
     },
+    // M3a: solver subtasks run for seconds of CPU (the run coordinator's alarm and the fan-out
+    // `SubtaskRunner` invocations; size caps in `worker/lib/limits.ts` keep each one far below this).
+    // M3b: Training Workflow steps run CPU-heavy work (solver runs, backprop): the larger limit applies to both.
+    limits: { cpuMs: 300_000 },
     observability: { enabled: true },
     env: {
       APP_VERSION: bindings.text(pkg.version),
@@ -46,6 +48,12 @@ export default defineConfig(({ mode }) => ({
       }),
       // M3b: admin token for POST /api/models/train and /api/models/:id/activate (secret; `.dev.vars` locally).
       ADMIN_TOKEN: bindings.secret(),
+      // Edge fan-out: the coordinator calls this entrypoint of the same Worker over RPC, one call
+      // per subtask (not reachable from the public internet, so it needs no token).
+      SUBTASKS: bindings.worker({ worker: "ams", exportName: "SubtaskRunner" }),
+      // Request-rate limits per client IP: cheap analysis endpoints and heavy compute starts.
+      RL_COMPUTE: bindings.rateLimit({ namespace: "1001", simple: { limit: 60, period: 60 } }),
+      RL_HEAVY: bindings.rateLimit({ namespace: "1002", simple: { limit: 12, period: 60 } }),
     },
   },
 }));

@@ -43,7 +43,20 @@ export type P3Overrides = RunOverrides & {
    */
   snapshots?: readonly number[];
   onSnapshot?: (t: number, x: Float64Array, u: Float64Array) => void;
+  /** Called after every completed time step (used to record reference boundary traces). */
+  onStep?: (t: number, engine: DiffusionEngine) => void;
 };
+
+type P3Params = ProblemSpecOf<"P3">["params"];
+
+/** Initial condition at one point: Σ_c exp(−(x − c·L)²/(2w²)) over the pulse centres. */
+export function p3Pulse(p: P3Params, x: number): number {
+  let v = 0;
+  for (const c of p.pulse.centers) {
+    v += Math.exp(-((x - c * p.length) ** 2) / (2 * p.pulse.width ** 2));
+  }
+  return v;
+}
 
 /** Name of the series carrying the final-time profile. */
 export const P3_FINAL_SERIES = "u(x,T)";
@@ -67,13 +80,7 @@ export function runP3(
   });
   const ic = (x: Float64Array): Float64Array => {
     const u = new Float64Array(x.length);
-    for (let i = 1; i < x.length - 1; i++) {
-      let v = 0;
-      for (const c of p.pulse.centers) {
-        v += Math.exp(-(((x[i] as number) - c * L) ** 2) / (2 * p.pulse.width ** 2));
-      }
-      u[i] = v;
-    }
+    for (let i = 1; i < x.length - 1; i++) u[i] = p3Pulse(p, x[i] as number);
     return u;
   };
 
@@ -139,6 +146,7 @@ export function runP3(
             onSnapshot: (t: number, e: DiffusionEngine) => onSnapshot(t, e.x, e.u),
           }
         : {}),
+      ...(o.onStep ? { onStep: o.onStep } : {}),
     };
     return march(engine, remesh ? { ...base, remesh, initialValues: ic } : base);
   });

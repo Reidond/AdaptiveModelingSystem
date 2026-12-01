@@ -24,7 +24,12 @@ export {
   type IndicatorKind,
   type MeshState,
 } from "./controller.ts";
-export { SolveAbortedError, SolverInputError } from "./runtime.ts";
+export {
+  isWorkBudgetError,
+  SolveAbortedError,
+  SolverInputError,
+  WorkBudgetError,
+} from "./runtime.ts";
 export { VARIANTS, type Variant } from "./types.ts";
 
 /** Problems the M2a solvers can execute. */

@@ -149,6 +149,8 @@ export const KnowledgeRecordSchema = z.object({
   result: z.object({
     scalars: z.record(z.string(), z.number()),
     blobKey: z.string().optional(),
+    /** Learned models behind the run (`predictor`, `costModel`, `controller` → `kind@version` or `heuristic`). */
+    models: z.record(z.string(), z.string()).optional(),
   }),
   efficiency: EfficiencyVectorSchema,
 });

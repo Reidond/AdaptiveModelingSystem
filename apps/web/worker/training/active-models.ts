@@ -18,7 +18,7 @@ import {
   PPOPolicyController,
   parseModelFile,
 } from "@ams/core";
-import { activeRow } from "./store.ts";
+import { activeRow, getModelRow } from "./store.ts";
 
 type Kind = "mlp-predictor" | "rl-policy" | "scheduler-cost";
 
@@ -119,6 +119,8 @@ export interface ActiveModels {
   policy: PPOPolicyController;
   costModel: MLCostModel;
   info: { predictor: ActiveInfo; policy: ActiveInfo; cost: ActiveInfo };
+  /** Raw JSON of the policy (what the edge subtasks rebuild their Δx controller from). */
+  policyJson: unknown;
 }
 
 export async function loadActiveModels(env: Env): Promise<ActiveModels> {
@@ -132,6 +134,55 @@ export async function loadActiveModels(env: Env): Promise<ActiveModels> {
     policy: r.instance as PPOPolicyController,
     costModel: c.instance as MLCostModel,
     info: { predictor: p.info, policy: r.info, cost: c.info },
+    policyJson: r.json,
+  };
+}
+
+/** Registry ids (or `bundled:{kind}`) of the models a run uses; stored so a resumed run keeps its models. */
+export type ModelRefs = { predictor: string; policy: string; cost: string };
+
+const KIND_OF: Record<keyof ModelRefs, Kind> = {
+  predictor: "mlp-predictor",
+  policy: "rl-policy",
+  cost: "scheduler-cost",
+};
+
+async function loadById(env: Env, kind: Kind, id: string): Promise<Entry> {
+  try {
+    if (id.startsWith("bundled:")) return bundled(kind);
+    const row = await getModelRow(env, id);
+    if (!row?.blobKey || row.kind !== kind || row.status !== "ready") {
+      return bundled(kind, `model ${id} is unavailable; using the bundled model`);
+    }
+    const obj = await env.BLOBS.get(row.blobKey);
+    if (!obj) return bundled(kind, `model blob ${row.blobKey} is missing; using the bundled model`);
+    const json = await obj.json();
+    const parsed = parseModelFile(json, kind as ModelKind);
+    if (!parsed.ok) return bundled(kind, `model ${id} is invalid (${parsed.error}); using the bundled model`);
+    return {
+      info: { kind, id: row.id, version: row.version, source: "r2" },
+      json,
+      instance: build(kind, json),
+    };
+  } catch (e) {
+    return bundled(kind, `cannot load model ${id} (${(e as Error).message}); using the bundled model`);
+  }
+}
+
+/** The active models, or exactly the versions in `refs` (resuming a run keeps its models). */
+export async function loadModels(env: Env, refs?: ModelRefs): Promise<ActiveModels> {
+  if (!refs) return loadActiveModels(env);
+  const [p, r, c] = await Promise.all([
+    loadById(env, KIND_OF.predictor, refs.predictor),
+    loadById(env, KIND_OF.policy, refs.policy),
+    loadById(env, KIND_OF.cost, refs.cost),
+  ]);
+  return {
+    predictor: p.instance as MLPredictorModel,
+    policy: r.instance as PPOPolicyController,
+    costModel: c.instance as MLCostModel,
+    info: { predictor: p.info, policy: r.info, cost: c.info },
+    policyJson: r.json,
   };
 }
 

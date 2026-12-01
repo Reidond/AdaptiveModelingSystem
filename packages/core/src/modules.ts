@@ -15,6 +15,7 @@ import type {
 } from "./control.ts";
 import type { Discretization, Domain, MethodId, MethodParams, TaskFeatures } from "./domain.ts";
 import type { ProblemSpec } from "./problems.ts";
+import type { DxController } from "./solvers/controller.ts";
 import type {
   ComplexityMatrix,
   DecompositionLevel,
@@ -54,6 +55,17 @@ export interface SolveContext {
   signal?: AbortSignalLike;
   /** Monotonic millisecond clock; injected so core stays free of platform timers. */
   now?: () => number;
+  /**
+   * Work budget in node-steps (Σ over time steps of the node count). A solver whose projected or
+   * accumulated work exceeds it throws `WorkBudgetError` instead of burning CPU: the platform
+   * bounds every dispatched subtask this way, whatever time step the strategy asked for.
+   */
+  maxNodeSteps?: number;
+  /**
+   * P3 adaptive variants: Δx controller steering the mesh (the PPO policy of M3b); absent → the
+   * deterministic heuristic. Other problems ignore it.
+   */
+  dxController?: DxController;
 }
 
 // ───────────────────────────── Solver ─────────────────────────────

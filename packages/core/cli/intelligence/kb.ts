@@ -2,7 +2,7 @@
 import {
   buildProblemModel,
   ComplexityEstimatorImpl,
-  createSyntheticSolvers,
+  createDemoRegistry,
   DecisionEngineImpl,
   FIXTURES,
   fixtureSpec,
@@ -11,7 +11,6 @@ import {
   type ProblemSpec,
   ProblemSpecSchema,
   runAdaptive,
-  SolverRegistry,
   type TaskFeatures,
   TaskFeaturesSchema,
 } from "../../src/index.ts";
@@ -50,8 +49,7 @@ export async function seededKnowledgeBase(): Promise<{
   seeds: { id: string; label: string; spec: ProblemSpec; record: KnowledgeRecord }[];
 }> {
   const kb = new InMemoryKnowledgeBase(new ComplexityEstimatorImpl());
-  const registry = new SolverRegistry();
-  for (const s of createSyntheticSolvers()) registry.register(s);
+  const registry = createDemoRegistry();
   const seeds: { id: string; label: string; spec: ProblemSpec; record: KnowledgeRecord }[] = [];
   for (const { label, spec } of seedSpecs()) {
     const before = kb.size();
@@ -130,8 +128,7 @@ export async function kb(args: string[]): Promise<number> {
 
   // Priors → Decision Engine (explainability: neighbours appear in the report; the KB never decides).
   const { resources } = loadResources(p);
-  const registry = new SolverRegistry();
-  for (const s of createSyntheticSolvers()) registry.register(s);
+  const registry = createDemoRegistry();
   const engine = new DecisionEngineImpl({ resources, solvers: registry });
   const spec = fixtureSpec("thesis-dashboard-example");
   const features = buildProblemModel(spec, resources).features;

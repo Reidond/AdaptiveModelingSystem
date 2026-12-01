@@ -135,6 +135,10 @@ export class PPOPolicyController implements DxController, RLController {
   private buf: Float64Array = new Float64Array(0);
   private logits: Float64Array = new Float64Array(0);
   private ws: MlpWorkspace | null = null;
+  /** Mesh geometry the policy was trained on (`coarseNodes` base cells, `levels` refinements). */
+  private readonly trainedOn: { coarseNodes: number; levels: number } | null;
+  /** Decisions delegated to the heuristic because the mesh geometry is outside the trained range. */
+  outOfRangeCalls = 0;
 
   constructor(
     model: MlModelFile | null,
@@ -155,6 +159,13 @@ export class PPOPolicyController implements DxController, RLController {
       }
     }
     this.actor = actor;
+    const env = model?.preprocessing.extra.env as
+      | { coarseNodes?: number; levels?: number }
+      | undefined;
+    this.trainedOn =
+      env && typeof env.coarseNodes === "number" && typeof env.levels === "number"
+        ? { coarseNodes: env.coarseNodes, levels: env.levels }
+        : null;
     this.warning = warning;
     this.id = actor && model ? `ppo:${model.name}` : "heuristic(fallback)";
     this.rng = opts.stochastic ? new Rng(opts.seed ?? 1) : null;
@@ -183,6 +194,10 @@ export class PPOPolicyController implements DxController, RLController {
     const actor = this.actor;
     if (!actor) return this.fallbackDx.decide(state);
     const n = state.cells.length;
+    if (this.outOfRange(state)) {
+      this.outOfRangeCalls++;
+      return this.fallbackDx.decide(state);
+    }
     this.buf = policyFeatures(state, this.buf);
     if (this.logits.length < n * 3) this.logits = new Float64Array(n * 3);
     const cap = 2 ** Math.ceil(Math.log2(Math.max(8, n)));
@@ -205,6 +220,21 @@ export class PPOPolicyController implements DxController, RLController {
       actions[i] = POLICY_ACTIONS[k] as CellAction;
     }
     return actions;
+  }
+
+  /**
+   * The policy only knows the mesh geometry it was trained on (256 base cells, 3 levels in the
+   * shipped models): on a very different base mesh (e.g. a coarse sub-domain base, measured error
+   * 0.78 vs 0.027 for the heuristic) it under-refines, so those states go to the heuristic.
+   */
+  private outOfRange(state: MeshState): boolean {
+    const t = this.trainedOn;
+    if (!t || state.cells.length === 0) return false;
+    const first = state.cells[0] as CellState;
+    const last = state.cells[state.cells.length - 1] as CellState;
+    const baseCells = (last.x1 - first.x0) / state.dxMax;
+    const levels = Math.round(Math.log2(state.dxMax / state.dxMin));
+    return baseCells < t.coarseNodes / 2 || baseCells > t.coarseNodes * 2 || levels !== t.levels;
   }
 
   /**

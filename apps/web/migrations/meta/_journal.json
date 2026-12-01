@@ -15,6 +15,13 @@
       "when": 1796150548321,
       "tag": "0001_models_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796150600000,
+      "tag": "0002_m3a_platform",
+      "breakpoints": true
     }
   ]
 }

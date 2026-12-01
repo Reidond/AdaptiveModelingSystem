@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, inject, it } from "vitest";
 import type { Json } from "./helpers.ts";
+import { api, createRun, SMALL, waitForRun as waitForPlatformRun } from "./platform-helpers.ts";
 
 const base = inject("baseUrl");
 const adminToken = inject("adminToken");
@@ -308,3 +309,70 @@ describe.skipIf(!adminToken)("registry integrity and resilience", () => {
     1_300_000,
   );
 });
+
+describe("learned models in the run path (M3a ↔ M3b)", () => {
+  const runP3 = async () => {
+    const created = await createRun(SMALL.P3?.spec, { execution: "edge", maxIterations: 3 });
+    expect(created.status).toBe(202);
+    const id = created.json.id as string;
+    const run = await waitForPlatformRun(id, 180_000);
+    expect(run.status).toBe("succeeded");
+    const rows = (await api("GET", `/api/runs/${id}/iterations`)).json as Json;
+    const list: Json[] = Array.isArray(rows) ? rows : rows.iterations;
+    expect(list.length).toBeGreaterThan(0);
+    return { id, rows: list };
+  };
+
+  it("records which learned models (kind@version, or heuristic) drove every iteration and the KB record", async () => {
+    const { id, rows } = await runP3();
+    const models = rows[0]?.models as Record<string, string>;
+    expect(models.predictor).toMatch(/^(mlp-predictor@.+|heuristic)$/);
+    expect(models.costModel).toMatch(/^(scheduler-cost@.+|heuristic)$/);
+    // The policy never beats the heuristic (docs/ML.md): the controller is the heuristic unless a
+    // policy version was activated explicitly.
+    expect(models.controller).toMatch(/^(rl-policy@.+|heuristic)$/);
+    for (const r of rows) expect((r.models as Record<string, string>).predictor).toBe(models.predictor);
+    const kb = (await api("GET", `/api/kb/kb-${id}`)).json as Json;
+    expect(kb.record.result.models).toEqual(models);
+  }, 300_000);
+
+  it.skipIf(!adminToken)(
+    "uses an explicitly active policy for P3 adaptive subtasks, and a finished run's KB record feeds a smoke retrain",
+    async () => {
+      // Activate a freshly trained smoke policy explicitly (admin), then run P3.
+      const { json: started } = await call("POST", "/api/models/train", {
+        body: { model: "ppo", profile: "smoke", seed: 21, activate: true },
+        token: adminToken,
+      });
+      expect((await waitForRun(started.runId, 900_000)).status).toBe("complete");
+      const { json: all } = await call("GET", "/api/models?kind=rl-policy");
+      const policy = all.models.find((m: Json) => m.trainingRunId === started.runId);
+      await expectActive("policy", policy.id);
+
+      const { id, rows } = await runP3();
+      const controller = (rows[0] as Json).models.controller as string;
+      expect(controller).toBe(`rl-policy@${policy.version}`);
+
+      // KB retraining: the run's KB record `kb-<id>` joins the synthetic samples (same seed → +records).
+      const train = async (source: string) => {
+        const r = await call("POST", "/api/models/train", {
+          body: { model: "predictor", profile: "smoke", seed: 22, source, activate: false },
+          token: adminToken,
+        });
+        expect(r.res.status).toBe(202);
+        const status = await waitForRun(r.json.runId, 900_000);
+        expect(status.status, JSON.stringify(status).slice(0, 600)).toBe("complete");
+        const list = (await call("GET", "/api/models?kind=mlp-predictor")).json.models;
+        const m = list.find((x: Json) => x.trainingRunId === r.json.runId);
+        return (await call("GET", `/api/models/${m.id}`)).json;
+      };
+      const synthetic = await train("synthetic");
+      const both = await train("both");
+      expect(both.card.samples).toBeGreaterThan(synthetic.card.samples);
+      expect(both.card.source).toBe("both");
+      expect(id).toBeTruthy();
+    },
+    2_400_000,
+  );
+});
+
