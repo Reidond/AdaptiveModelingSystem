@@ -69,7 +69,7 @@ its own PR, and is reviewed + manually tested by the coordinator before merge.
 | M2b | Intelligence: analyzer, complexity, decomposition, method selection, decision engine, scheduler (static/dynamic), monitor/feedback loop, KB kNN, virtual cluster | `m2/intelligence` | M1 | test report, scenario traces |
 | M3a | Platform: API, D1 KB persistence, R2, run DO + WebSocket, edge fan-out, browser worker pool, end-to-end adaptive loop | `m3/platform` | M2a, M2b | URL: create + run tasks via API |
 | M3b | ML/RL: dataset generation, MLP predictor, PPO Δx agent, scheduler cost model, TS inference, exported weights | `m3/ml` | M2a (+ M2b interfaces) | training report + model cards |
-| M4 | UI: dashboard, decomposition, monitoring, history, new task, experiments, KB, ML/RL pages, uk/en | `m4/ui` (stacked on M3a) | M3a, M3b | URL, full UI |
+| M4 | UI (UI SDK `@ui-sdk/react` headless primitives + Tailwind + ECharts; polish pass with the `/better-ui` and `/emil-design-eng` skills): dashboard, decomposition, monitoring, history, new task, experiments, KB, ML/RL pages, uk/en | `m4/ui` (stacked on M3a) | M3a, M3b | URL, full UI |
 | M5 | Hardening: Playwright e2e vs the deployed URL, perf, a11y, docs, final deploy | `m5/release` | M4 | **production URL** |
 
 M2a ∥ M2b and M3a ∥ M3b run in parallel. Dependent chains are managed as `gh stack` stacks;
