@@ -10,6 +10,7 @@ import { z } from "zod";
 import { D1KnowledgeBase, rowToRecord } from "../kb/d1-kb.ts";
 import { errorResponse, readBody } from "../lib/http.ts";
 import { checkSpecLimits, LIMITS } from "../lib/limits.ts";
+import { boundedInt } from "../lib/query.ts";
 import { rateLimit } from "../lib/ratelimit.ts";
 import { resourcesFor } from "../lib/resources.ts";
 import { withRetry } from "../lib/retry.ts";
@@ -30,7 +31,7 @@ const NeighboursBody = z
 
 export const kb = new Hono<{ Bindings: Env }>()
   .get("/", async (c) => {
-    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 25) || 25, 1), LIMITS.pageSize);
+    const limit = boundedInt(c.req.query("limit"), 25, 1, LIMITS.pageSize);
     const cursor = c.req.query("cursor");
     let before: { createdAt: number; id: string } | undefined;
     if (cursor) {
