@@ -8,6 +8,7 @@
 import type {
   ControlDecision,
   EfficiencyVector,
+  IterationRow,
   KnowledgeRecord,
   ModelResult,
   ProblemSpec,
@@ -15,7 +16,7 @@ import type {
   TaskFeatures,
 } from "@ams/core";
 import { sql } from "drizzle-orm";
-import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 const createdAt = () =>
   integer("created_at", { mode: "timestamp_ms" }).notNull().default(sql`(unixepoch() * 1000)`);
@@ -97,8 +98,30 @@ export const runs = sqliteTable(
     startedAt: integer("started_at", { mode: "timestamp_ms" }),
     finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
     createdAt: createdAt(),
+    // ── M3a (additive) ──
+    /** Where subtasks execute: `edge` (inline + fan-out) or `browser` (Web Worker pool). */
+    execution: text("execution").notNull().default("edge"),
+    /** Solver set: `real` (M2a solvers) or `demo` (SyntheticSolver, labelled simulated). */
+    solver: text("solver").notNull().default("real"),
+    /** Run options as submitted (maxIterations, weights, …). */
+    options: text("options", { mode: "json" }).$type<Record<string, unknown>>(),
+    maxIterations: integer("max_iterations"),
+    /** Last started adaptation iteration (live progress). */
+    currentIteration: integer("current_iteration").notNull().default(0),
+    /** Loop outcome: converged | max-iterations | failed | cancelled. */
+    outcome: text("outcome"),
+    /** Dashboard summary of the loop (task / strategy / results cards). */
+    summary: text("summary", { mode: "json" }).$type<Record<string, unknown>>(),
+    /** SHA-256 prefix of the client IP (abuse limits; never the address itself). */
+    ipHash: text("ip_hash"),
+    /** Liveness stamp refreshed by the run coordinator; stale runs stop counting as active. */
+    heartbeatAt: integer("heartbeat_at"),
   },
-  (t) => [index("runs_task_idx").on(t.taskId), index("runs_status_idx").on(t.status)],
+  (t) => [
+    index("runs_task_idx").on(t.taskId),
+    index("runs_status_idx").on(t.status),
+    index("runs_created_idx").on(t.createdAt),
+  ],
 );
 
 /** One adaptation iteration of a run (feeds the adaptation-history table and charts). */
@@ -121,11 +144,17 @@ export const iterations = sqliteTable(
     error: real("error"),
     timeMs: real("time_ms"),
     criteriaMet: integer("criteria_met", { mode: "boolean" }),
-    /** Correction applied after this iteration: none | local (U') | strategy (S'). */
+    /** Correction applied after this iteration: initial | U' (local) | S' (strategy). */
     correction: text("correction"),
     createdAt: createdAt(),
+    // ── M3a (additive) ──
+    tier: text("tier"),
+    /** Real wall-clock time of the iteration's subtask execution. */
+    wallMs: real("wall_ms"),
+    /** The full adaptation-history row (thesis screens Д1–Д5). */
+    row: text("row", { mode: "json" }).$type<IterationRow>(),
   },
-  (t) => [index("iterations_run_idx").on(t.runId, t.k)],
+  (t) => [uniqueIndex("iterations_run_k_uq").on(t.runId, t.k)],
 );
 
 /** Generic metric samples (utilization, error, memory …) for monitoring charts. */
@@ -168,7 +197,12 @@ export const kbRecords = sqliteTable(
     efficiency: text("efficiency", { mode: "json" }).$type<EfficiencyVector>().notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index("kb_problem_idx").on(t.problem), index("kb_created_idx").on(t.createdAt)],
+  (t) => [
+    index("kb_problem_idx").on(t.problem),
+    index("kb_created_idx").on(t.createdAt),
+    // SQL prefilter of the kNN lookup: same problem, nearest complexity.
+    index("kb_problem_complexity_idx").on(t.problem, t.complexity),
+  ],
 );
 
 /** Trained model registry (ML predictor, RL policy, scheduler cost model); weights live in R2. */
@@ -190,4 +224,25 @@ export const models = sqliteTable(
     createdAt: createdAt(),
   },
   (t) => [index("models_kind_idx").on(t.kind, t.active)],
+);
+
+/**
+ * Computed thesis experiments (SPEC §8.6). One row per (experiment, params, code version); the
+ * payload (tables, spectra …) is stored in R2 under `blobKey` because it can exceed D1's row limit.
+ */
+export const experimentCache = sqliteTable(
+  "experiment_cache",
+  {
+    /** `<experiment>:<params hash>:<code version>`. */
+    id: text("id").primaryKey(),
+    experiment: text("experiment").notNull(),
+    params: text("params", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    codeVersion: text("code_version").notNull(),
+    blobKey: text("blob_key").notNull(),
+    bytes: integer("bytes").notNull(),
+    /** Time the computation took (ms). */
+    computeMs: real("compute_ms").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("experiment_cache_exp_idx").on(t.experiment, t.codeVersion)],
 );

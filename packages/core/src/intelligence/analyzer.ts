@@ -20,6 +20,7 @@
 import type { Discretization, Domain, TaskFeatures } from "../domain.ts";
 import type { ProblemAnalyzer } from "../modules.ts";
 import type { ProblemId, ProblemSpec } from "../problems.ts";
+import { RESOLVE_POINTS } from "../solvers/p4.ts";
 import type { Resource } from "../strategy.ts";
 import { defaultResources, resourceCapacity } from "./config.ts";
 import { clamp, mulberry32 } from "./prng.ts";
@@ -43,6 +44,13 @@ export interface ProblemModel {
   tau(h: number): number | undefined;
   /** Hard bounds of the local step (AdaptiveFDM hMin/hMax), when the problem defines them. */
   hBounds: { min?: number; max?: number };
+  /**
+   * Largest space step that still resolves the solution's shortest feature (P4: the mode's
+   * half-wavelength over `RESOLVE_POINTS`, 6 points). The strategy generator never proposes a
+   * coarser mesh, the pilot is clamped to it and the decomposition never coarsens beyond it: a mesh
+   * that cannot represent the solution would "converge" on aliased values.
+   */
+  hResolve?: number;
   /** Local complexity indicator ℓ(u) ∈ [0, 1] at normalized coordinates u ∈ [0,1]ᵈ. */
   field(u: readonly number[]): number;
   /** Features at the reference mesh, overrides applied. */
@@ -298,6 +306,8 @@ function buildP4(spec: Extract<ProblemSpec, { problem: "P4" }>): ModelPart {
     horizon: T,
     tau: (h) => (0.7 * h) / (p.c * Math.SQRT2),
     hBounds: {},
+    // half-wavelength of the initial mode along each axis: Lx/m and Ly/n
+    hResolve: Math.min(p.Lx / p.mode.m, p.Ly / p.mode.n) / RESOLVE_POINTS,
     field: (u) => {
       const x = (u[0] ?? 0) * Math.PI;
       const y = (u[1] ?? 0) * Math.PI;

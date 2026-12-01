@@ -332,6 +332,8 @@ export function decompose(input: DecomposeInput): Decomposition {
     const extent = Math.min(...bounds.map(([lo, hi]) => hi - lo));
     let h = input.h * Math.exp((1 - local) * lnCoarsen - local * lnRefine);
     h = Math.min(h, extent / 3);
+    // a subdomain coarsened beyond what resolves the solution would solve aliased values
+    if (model.hResolve !== undefined) h = Math.min(h, model.hResolve);
     if (hMinBound !== undefined) h = Math.max(h, hMinBound);
     const H = clamp(model.features.H * (0.5 + local));
     const nu = clamp(model.features.nu * (0.5 + local));

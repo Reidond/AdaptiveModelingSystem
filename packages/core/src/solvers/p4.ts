@@ -21,10 +21,10 @@ import { relativePointError } from "../metrics/index.ts";
 import type { SolveContext } from "../modules.ts";
 import type { ProblemSpecOf } from "../problems.ts";
 import { linspace } from "./math.ts";
-import { checkpoint, clockOf, SolverInputError } from "./runtime.ts";
+import { assertWork, checkpoint, clockOf, SolverInputError } from "./runtime.ts";
 import type { RunOverrides, Variant } from "./types.ts";
 
-type P4Params = ProblemSpecOf<"P4">["params"];
+export type P4Params = ProblemSpecOf<"P4">["params"];
 
 /** Analytic amplitude T(t) of the mode (m, n) for u_t(0) = 0. */
 export function analyticAmplitudeP4(p: P4Params, t: number): number {
@@ -37,8 +37,21 @@ export function analyticAmplitudeP4(p: P4Params, t: number): number {
     const wd = Math.sqrt(disc);
     return decay * (Math.cos(wd * t) + (half / wd) * Math.sin(wd * t));
   }
+  // Over-damped: e^{−γt/2}(cosh βt + (γ/2β) sinh βt) with β < γ/2, written with exponents ≤ 0 only
+  // (cosh/sinh of βt alone overflow once γt/2 exceeds ≈ 710).
   const beta = Math.sqrt(-disc);
-  return decay * (Math.cosh(beta * t) + (half / beta) * Math.sinh(beta * t));
+  return (
+    0.5 * (1 + half / beta) * Math.exp((beta - half) * t) +
+    0.5 * (1 - half / beta) * Math.exp(-(beta + half) * t)
+  );
+}
+
+/** Grid points per half-wavelength a mesh needs to resolve the initial standing mode (≥ 2 is Nyquist). */
+export const RESOLVE_POINTS = 6;
+
+/** Points per half-wavelength of the mode on an `nx × ny` grid of the whole rectangle. */
+export function pointsPerHalfWaveP4(p: P4Params, nx: number, ny: number): number {
+  return Math.min(nx / p.mode.m, ny / p.mode.n);
 }
 
 interface LeapfrogResult {
@@ -93,6 +106,7 @@ function leapfrog(
   const dt = last / totalSteps;
   const stride = nx + 1;
   const size = stride * (ny + 1);
+  assertWork(ctx, size * totalSteps, "the leapfrog march");
   let prev = new Float64Array(size);
   let cur = new Float64Array(size);
   let next = new Float64Array(size);
@@ -106,6 +120,20 @@ function leapfrog(
       shape[j * stride + i] = s;
       norm += s * s;
     }
+  }
+  // A grid that samples the mode only at its zeros (e.g. 16 intervals for m = 16) cannot represent
+  // it at all: the discrete field stays 0, the modal projection divides by 0.
+  if (!(norm > 1e-9 * size)) {
+    throw new SolverInputError(
+      `P4: a ${nx}×${ny} grid cannot represent the mode (${p.mode.m}, ${p.mode.n}) — its nodal values are all zero; use at least ${RESOLVE_POINTS} points per half-wavelength`,
+    );
+  }
+  // Below the Nyquist limit (2 points per half-wavelength) the grid aliases the mode to a longer
+  // wave: whatever it computes is not a solution of the requested problem.
+  if (pointsPerHalfWaveP4(p, nx, ny) < 2) {
+    throw new SolverInputError(
+      `P4: a ${nx}×${ny} grid cannot resolve the mode (${p.mode.m}, ${p.mode.n}) — below the Nyquist limit of 2 points per half-wavelength; use at least ${RESOLVE_POINTS}`,
+    );
   }
   const rx = (p.c * dt) ** 2 / (hx * hx);
   const ry = (p.c * dt) ** 2 / (hy * hy);
@@ -191,6 +219,9 @@ export function runP4(
     if (variant === "adaptive") {
       // Grid selection: double until the Richardson estimate of the finer solution's error ≤ ε.
       let n = p.adaptive.startGrid;
+      // Start on a grid that resolves the mode: refining an aliased one only converges on garbage.
+      const intervalsY = (g: number): number => Math.max(2, Math.round((g * p.Ly) / p.Lx));
+      while (pointsPerHalfWaveP4(p, n, intervalsY(n)) < RESOLVE_POINTS && n < 4096) n *= 2;
       let coarse = leapfrog(p, n, times, ctx, false);
       totalNodeSteps += (coarse.nx + 1) * (coarse.ny + 1) * coarse.steps;
       for (let d = 0; d < p.adaptive.maxDoublings; d++) {
@@ -207,9 +238,12 @@ export function runP4(
         const estimate = diff / 3; // second-order scheme: e_fine ≈ (u_fine − u_coarse)/3
         trials.push({ grid: n, refinedGrid: 2 * n, estimate });
         run = fine;
+        // The estimate says nothing about a pair of grids that cannot resolve the mode (both
+        // alias to the same wrong field): only accept convergence once the coarse one does.
+        const resolved = pointsPerHalfWaveP4(p, coarse.nx, coarse.ny) >= RESOLVE_POINTS;
         n *= 2;
         coarse = fine;
-        if (estimate <= epsilon) break;
+        if (estimate <= epsilon && resolved) break;
       }
       selectedGrid = n;
     } else {

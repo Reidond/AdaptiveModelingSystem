@@ -11,6 +11,7 @@ import { run } from "./run.ts";
 import { scaling } from "./scaling.ts";
 import { schedule } from "./schedule.ts";
 import { CliError, print } from "./shared.ts";
+import { subtask } from "./subtask.ts";
 
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   analyze,
@@ -19,17 +20,19 @@ const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   schedule,
   scaling,
   run,
+  subtask,
   kb,
   fixtures,
 };
 
 export const INTELLIGENCE_USAGE = [
   "ams analyze <spec|--fixture name> [--thresholds C1,C2] [--c-weights N,G,H,nu,R] [--cores n]",
-  "ams decide <spec> [--weights alpha,beta,gamma] [--cores n] [--unavailable ids] [--allow-simulated] [--top n] [--correct]",
+  "ams decide <spec> [--weights alpha,beta,gamma] [--cores n] [--unavailable ids] [--allow-simulated] [--top n] [--correct] [--solver demo|real]",
   "ams decompose <spec> [--level L3|L4|L5] [--method id] [--windows n]",
   "ams schedule <spec|graph> --mode static|dynamic|dynamic-ml --p <n> [--rebalance]",
   "ams scaling <hotspots|multilayer|multiphysics> --p 1,2,4,8,16,32 [--modes ...]",
-  "ams run <spec> [--max-iterations n] [--inject-failure it,it] [--fail-methods M] [--kb]",
+  "ams run <spec> [--solver real|demo] [--work-budget n] [--max-iterations n] [--inject-failure it,it] [--fail-methods M] [--kb]",
+  "ams subtask <request.json|spec.json|-> [--subtask <json>] [--method M] [--params <json>] [--iteration n] [--attempt n] [--timeout-ms n]",
   "ams kb demo [--query features.json] [--k n] [--cores n] [--unavailable ids]",
   "ams fixtures [name]",
 ];

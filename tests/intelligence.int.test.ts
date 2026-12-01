@@ -476,9 +476,9 @@ describe("virtual cluster scaling", () => {
   });
 });
 
-describe("adaptive loop (SyntheticSolver)", () => {
+describe("adaptive loop (demo mode: SyntheticSolver)", () => {
   it("converges on the fixture within the iteration bound and switches strategy", () => {
-    const r = ams(["run", "--fixture", FIXTURE]);
+    const r = ams(["run", "--solver", "demo", "--fixture", FIXTURE]);
     expect(r.code).toBe(0);
     const out = JSON.parse(r.stdout);
     expect(out.status).toBe("converged");
@@ -532,11 +532,13 @@ describe("adaptive loop (SyntheticSolver)", () => {
   });
 
   it("is deterministic", () => {
-    expect(amsJson(["run", "--fixture", FIXTURE])).toEqual(amsJson(["run", "--fixture", FIXTURE]));
+    expect(amsJson(["run", "--solver", "demo", "--fixture", FIXTURE])).toEqual(
+      amsJson(["run", "--solver", "demo", "--fixture", FIXTURE]),
+    );
   });
 
   it("recovers from a transient solver failure by retrying with a smaller step", () => {
-    const r = ams(["run", "--fixture", FIXTURE, "--inject-failure", "1"]);
+    const r = ams(["run", "--solver", "demo", "--fixture", FIXTURE, "--inject-failure", "1"]);
     expect(r.code).toBe(0);
     const out = JSON.parse(r.stdout);
     expect(out.status).toBe("converged");
@@ -547,7 +549,15 @@ describe("adaptive loop (SyntheticSolver)", () => {
   });
 
   it("routes around a persistently failing method without crashing", () => {
-    const r = ams(["run", "--fixture", FIXTURE, "--fail-methods", "AdaptiveFDM"]);
+    const r = ams([
+      "run",
+      "--solver",
+      "demo",
+      "--fixture",
+      FIXTURE,
+      "--fail-methods",
+      "AdaptiveFDM",
+    ]);
     expect([0, 1]).toContain(r.code); // never an internal error
     const out = JSON.parse(r.stdout);
     expect(out.events.map((e: Json) => e.kind)).toContain("method-blocked");
@@ -561,17 +571,17 @@ describe("adaptive loop (SyntheticSolver)", () => {
   });
 
   it("accepts a pluggable RL controller whose proposals still pass χ", () => {
-    const r = ams(["run", "--fixture", FIXTURE, "--rl", "threshold"]);
+    const r = ams(["run", "--solver", "demo", "--fixture", FIXTURE, "--rl", "threshold"]);
     expect(r.code).toBe(0);
     const out = JSON.parse(r.stdout);
     expect(out.status).toBe("converged");
     for (const row of out.trace)
       expect(["heuristic", "rl", "kb", "ml", "user"]).toContain(row.source);
-    expect(ams(["run", "--fixture", FIXTURE, "--rl", "ppo"]).code).toBe(2);
+    expect(ams(["run", "--solver", "demo", "--fixture", FIXTURE, "--rl", "ppo"]).code).toBe(2);
   });
 
   it("stops at the iteration bound and reports it", () => {
-    const r = ams(["run", "--fixture", FIXTURE, "--max-iterations", "1"]);
+    const r = ams(["run", "--solver", "demo", "--fixture", FIXTURE, "--max-iterations", "1"]);
     expect(r.code).toBe(1);
     const out = JSON.parse(r.stdout);
     expect(out.status).toBe("max-iterations");
@@ -580,7 +590,7 @@ describe("adaptive loop (SyntheticSolver)", () => {
 
   it("runs every catalog problem to completion", () => {
     for (const p of amsJson(["catalog", "problems"]) as Json[]) {
-      const r = ams(["run", tmpJson(p.defaultSpec)]);
+      const r = ams(["run", "--solver", "demo", tmpJson(p.defaultSpec)]);
       expect([0, 1], `${p.id}: ${r.stderr}`).toContain(r.code);
       const out = JSON.parse(r.stdout);
       expect(out.trace.length).toBeGreaterThan(0);
@@ -652,7 +662,7 @@ describe("Knowledge Base", () => {
   });
 
   it("run --kb uses neighbours and stores the outcome", () => {
-    const out = amsJson(["run", "--fixture", FIXTURE, "--kb"]);
+    const out = amsJson(["run", "--solver", "demo", "--fixture", FIXTURE, "--kb"]);
     expect(out.kb.neighbours).toBeGreaterThan(0);
     expect(out.kb.stored).toMatch(/^kb-P6-/);
   });
