@@ -217,6 +217,44 @@ describe("P3 — heterogeneous heat conduction", () => {
     expect(tight.result.scalars.cflMax).toBeLessThanOrEqual(0.2 + 1e-12);
   });
 
+  it("honours the time-step override τ (--tau): implicit N_t = ⌈T/τ⌉, explicit τ only lowers the CFL step", () => {
+    const run = (params: object, tau?: number) =>
+      solve("P3", "coarse", params, [
+        "--summary",
+        "--no-compare",
+        ...(tau === undefined ? [] : ["--tau", String(tau)]),
+      ]).result;
+    // implicit (Crank–Nicolson): the step is τ instead of T/steps (T = 1)
+    const base = run({});
+    expect(base.scalars.Nt).toBe(1000);
+    const fine = run({}, 1 / 4000);
+    const rough = run({}, 0.01);
+    expect(rough.scalars.Nt).toBe(100);
+    expect(rough.scalars.dtMax).toBeCloseTo(0.01, 12);
+    expect(fine.scalars.Nt).toBe(4000);
+    expect(fine.scalars.nodeSteps).toBeGreaterThan(base.scalars.nodeSteps);
+    expect(rough.scalars.nodeSteps).toBeLessThan(base.scalars.nodeSteps);
+    expect(rough.scalars.uMax).not.toBe(base.scalars.uMax); // the discretisation really changed
+    // explicit: τ is an upper bound for the CFL-limited step, never a way past CFL ≤ 0.45
+    const free = run({ scheme: "explicit" });
+    const tau = free.scalars.dtMax / 4;
+    const capped = run({ scheme: "explicit" }, tau);
+    expect(capped.scalars.dtMax).toBeLessThanOrEqual(tau * (1 + 1e-9));
+    expect(capped.scalars.Nt).toBeGreaterThanOrEqual(free.scalars.Nt * 3.5);
+    expect(capped.scalars.cflMax).toBeLessThanOrEqual(0.45 + 1e-12);
+    const loose = run({ scheme: "explicit" }, free.scalars.dtMax * 100);
+    expect(loose.scalars.Nt).toBe(free.scalars.Nt);
+    expect(loose.scalars.cflMax).toBeLessThanOrEqual(0.45 + 1e-12);
+  });
+
+  it("rejects a non-positive --tau (usage) and --tau for problems without a time step override", () => {
+    expect(ams(["solve", "P3", "--tau", "0"]).code).toBe(2);
+    expect(ams(["solve", "P3", "--tau", "abc"]).code).toBe(2);
+    const p4 = ams(["solve", "P4", "--tau", "0.01"]);
+    expect(p4.code).toBe(1);
+    expect(JSON.parse(p4.stdout).error.code).toBe("unsupported_option");
+  });
+
   it("is deterministic and seeded (profile D)", () => {
     const strip = (o: Json) => ({
       s: o.result.series,
@@ -310,6 +348,57 @@ describe("P4 — 2D damped wave", () => {
     expect(trials.at(-1).estimate).toBeLessThanOrEqual(a.meta.gridSelection.epsilon);
     expect(trials.at(-1).refinedGrid).toBe(a.scalars.grid);
     expect(a.meta.gridSelection.selectedGrid).toBe(a.scalars.grid);
+  });
+
+  it("report times never dictate Δt: [0.1, 0.123456789] runs a CFL-sized step count", () => {
+    const last = 0.123456789;
+    const times = [0.1, last];
+    // CFL step from first principles: unit square, 64 intervals, c = 0.5, courant 0.7 (defaults)
+    const dtCfl = 1 / (0.5 * Math.sqrt(2 * 64 * 64));
+    const expectedSteps = Math.ceil(last / (0.7 * dtCfl));
+    for (const variant of ["uniform", "adaptive"]) {
+      // generous budget: before the fix this asked for ~1.2e8 steps and aborted here
+      const out = solve("P4", variant, { times }, ["--summary", "--timeout-ms", "60000"]).result;
+      if (variant === "uniform") {
+        expect(out.scalars.steps).toBeGreaterThanOrEqual(expectedSteps);
+        expect(out.scalars.steps).toBeLessThanOrEqual(expectedSteps + 1);
+        expect(out.scalars.dt).toBeLessThanOrEqual(0.7 * dtCfl * (1 + 1e-9));
+        expect(out.scalars.courantNumber).toBeLessThanOrEqual(0.7 + 1e-9);
+      } else {
+        expect(out.scalars.nodeSteps).toBeLessThan(1e8);
+      }
+      expect(out.meta.table.map((r: Json) => r.t)).toEqual(times);
+      for (const r of out.meta.table) {
+        expect(r.analytic).toBeCloseTo(analytic(r.t), 12);
+        expect(r.relativeErrorPercent).toBeLessThan(2);
+      }
+    }
+  });
+
+  it("interpolated report times stay second-order accurate for arbitrary t", () => {
+    const times = [0.037, 0.0912345678, 0.2718281828, 0.4999999999, 0.5];
+    const err = (grid: number) => {
+      const t = solve("P4", "uniform", { grid, times }, ["--summary"]).result.meta.table;
+      return Math.max(...t.map((r: Json) => Math.abs(r.numeric - analytic(r.t))));
+    };
+    const e32 = err(32);
+    expect(e32).toBeLessThan(0.02);
+    expect(e32 / err(64)).toBeGreaterThan(3);
+  });
+
+  it("duplicate report times each get the same, non-zero amplitude", () => {
+    for (const variant of ["uniform", "adaptive"]) {
+      const times = [0.2, 0.1, 0.1, 0.2, 0.2];
+      const table = solve("P4", variant, { times }, ["--summary"]).result.meta.table;
+      expect(table.map((r: Json) => r.t)).toEqual([0.1, 0.1, 0.2, 0.2, 0.2]);
+      expect(table[1].numeric).toBe(table[0].numeric);
+      expect(table[3].numeric).toBe(table[2].numeric);
+      expect(table[4].numeric).toBe(table[2].numeric);
+      for (const r of table) {
+        expect(r.numeric).toBeGreaterThan(0.5);
+        expect(r.relativeErrorPercent).toBeLessThan(2);
+      }
+    }
   });
 
   it("returns the final field and handles other modes / damping regimes", () => {
