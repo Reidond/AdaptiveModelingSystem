@@ -1,0 +1,68 @@
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { type Dict, type DictKey, en, uk } from "./dict.ts";
+
+export type Lang = "uk" | "en";
+const STORAGE_KEY = "ams.lang";
+const DICTS: Record<Lang, Dict> = { uk, en };
+
+type Vars = Record<string, string | number>;
+export type Translate = (key: DictKey, vars?: Vars) => string;
+
+interface I18nValue {
+  lang: Lang;
+  setLang: (lang: Lang) => void;
+  t: Translate;
+}
+
+const I18nContext = createContext<I18nValue | null>(null);
+
+function initialLang(): Lang {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "uk"; // Ukrainian by default
+  } catch {
+    return "uk";
+  }
+}
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Lang>(initialLang);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      /* storage unavailable: keep in-memory choice */
+    }
+  }, []);
+
+  const value = useMemo<I18nValue>(() => {
+    const dict = DICTS[lang];
+    const t: Translate = (key, vars) => {
+      const raw = dict[key];
+      if (!vars) return raw;
+      return raw.replace(/\{(\w+)\}/g, (m, name: string) => String(vars[name] ?? m));
+    };
+    return { lang, setLang, t };
+  }, [lang, setLang]);
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) throw new Error("useI18n must be used inside <I18nProvider>");
+  return ctx;
+}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>AMS — Інтелектуальна система адаптивного чисельного моделювання</title>
+    <script>
+      // Apply persisted language/theme before first paint (no flash).
+      (() => {
+        try {
+          const lang = localStorage.getItem("ams.lang");
+          document.documentElement.lang = lang === "en" ? "en" : "uk";
+          const theme = localStorage.getItem("ams.theme");
+          const dark = theme ? theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.classList.toggle("dark", dark);
+        } catch {
+          /* storage unavailable: fall back to defaults */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
