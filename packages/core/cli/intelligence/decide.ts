@@ -5,8 +5,11 @@ import {
   ComplexityEstimatorImpl,
   createSyntheticSolvers,
   DecisionEngineImpl,
+  type EfficiencyVector,
   hReference,
+  type ProblemSpec,
   SolverRegistry,
+  type Strategy,
 } from "../../src/index.ts";
 import {
   CliError,
@@ -57,6 +60,38 @@ export function candidateView(c: CandidateEvaluation): Record<string, unknown> {
   };
 }
 
+const strategyView = (s: Strategy) => ({
+  method: s.method,
+  level: s.level,
+  h: s.params.h ?? null,
+  resources: s.resources.map((r) => ({ id: r.id, units: r.capacity })),
+});
+
+/**
+ * `--correct`: the `DecisionEngine` interface path D(z, spec) → U followed by
+ * U_{t+1} = U_t + ΔU for an assumed failed run (error = 2ε, the other criteria met).
+ */
+function correctionDemo(engine: DecisionEngineImpl, spec: ProblemSpec): Record<string, unknown> {
+  // `engine` must be fresh: only the interface calls below may have told it about `spec`.
+  const { state } = engine.stateProcessor.process(spec);
+  const previous = engine.decide(state, spec);
+  const efficiency: EfficiencyVector = {
+    timeMs: spec.timeBudgetMs / 2,
+    utilization: {},
+    memoryMB: 0,
+    error: 2 * spec.tolerance,
+    converged: false,
+    criteria: { error: false, time: true, memory: true },
+    admissible: false,
+  };
+  const corrected = engine.correct(previous, { ...state, t: 1, efficiency });
+  return {
+    assumedEfficiency: efficiency,
+    previous: { ...strategyView(previous.strategy), correction: previous.correction },
+    corrected: { ...strategyView(corrected.strategy), correction: corrected.correction },
+  };
+}
+
 export async function decide(args: string[]): Promise<number> {
   const p = parseArgs(args);
   const { spec, fixture } = loadSpec(p);
@@ -64,7 +99,9 @@ export async function decide(args: string[]): Promise<number> {
   const estimator = new ComplexityEstimatorImpl(loadComplexityConfig(p));
   const solvers = new SolverRegistry();
   for (const s of createSyntheticSolvers()) solvers.register(s);
-  const engine = new DecisionEngineImpl({ estimator, resources, solvers, allowSimulated });
+  const makeEngine = () =>
+    new DecisionEngineImpl({ estimator, resources, solvers, allowSimulated });
+  const engine = makeEngine();
   const mult = numberFlag(p, "h-scale");
   const model = buildProblemModel(spec, resources);
   const report = engine.decideWithReport(spec, {
@@ -122,6 +159,7 @@ export async function decide(args: string[]): Promise<number> {
             : null,
         }
       : null,
+    ...(p.flags.has("correct") ? { correction: correctionDemo(makeEngine(), spec) } : {}),
     candidates: top === undefined ? candidates : candidates.slice(0, top),
     candidatesShown: top === undefined ? candidates.length : Math.min(top, candidates.length),
   });
