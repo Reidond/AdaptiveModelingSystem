@@ -15,7 +15,7 @@
  */
 import type { ModelResult } from "../../control.ts";
 import type { ProblemSpecOf } from "../../problems.ts";
-import { alignedStep, analyticAmplitudeP4, type P4Params } from "../p4.ts";
+import { analyticAmplitudeP4, type P4Params } from "../p4.ts";
 import { checkpoint, clockOf } from "../runtime.ts";
 import {
   boxOf,
@@ -65,7 +65,11 @@ export function leapfrogBox(
   const hx = (box.x1 - box.x0) / nx;
   const hy = (box.y1 - box.y0) / ny;
   const dtCfl = 1 / (p.c * Math.sqrt(1 / (hx * hx) + 1 / (hy * hy)));
-  const dt = alignedStep(times, Math.min(p.courant * dtCfl, dtMax));
+  // Same rule as the whole-problem run: the largest stable step (≤ dtMax) that divides the last
+  // report time into whole steps; the subtask only reports the field at that last time.
+  const lastTime = Math.max(...times);
+  const dt =
+    lastTime / Math.max(1, Math.ceil(lastTime / Math.min(p.courant * dtCfl, dtMax) - 1e-9));
   const stride = nx + 1;
   const size = stride * (ny + 1);
   const sx = new Float64Array(nx + 1);

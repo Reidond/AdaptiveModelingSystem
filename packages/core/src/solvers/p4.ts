@@ -55,17 +55,6 @@ interface LeapfrogResult {
   courantNumber: number;
 }
 
-/** Greatest common step so that all report times are integer multiples of Δt (≤ dt0). */
-export function alignedStep(times: readonly number[], dt0: number): number {
-  const unit = 1e-9;
-  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
-  let g = 0;
-  for (const t of times) g = gcd(g, Math.round(t / unit));
-  const base = g * unit;
-  const k = Math.max(1, Math.ceil(base / dt0 - 1e-9));
-  return base / k;
-}
-
 /**
  * Amplitude at time `t` from the per-step history (index k ↔ t = k·dt) by cubic Lagrange
  * interpolation on the four nearest steps (error O(Δt⁴), below the scheme's O(Δt²)); exact at the
