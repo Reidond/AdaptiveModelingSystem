@@ -686,6 +686,7 @@ export class DecisionEngineImpl implements DecisionEngine {
 
   /** DecisionEngine interface: D(z, spec) → U. */
   decide(state: ControlState, spec: ProblemSpec): ControlDecision {
+    this.lastSpec = spec; // `correct()` targets the spec of the latest decision
     const report = this.decideFromState(state, spec, {});
     if (!report.decision)
       throw new NoStrategyError("no executable strategy exists for this problem");
@@ -707,6 +708,21 @@ export class DecisionEngineImpl implements DecisionEngine {
     if (!report.decision)
       throw new NoStrategyError("no executable strategy exists for this problem");
     return report.decision;
+  }
+
+  /**
+   * Resolve a recorded strategy's resources against the current inventory: unknown or unavailable
+   * entries are dropped, the rest take the current resource's properties with capacity clamped to
+   * what exists now.
+   */
+  private reconcileResources(recorded: readonly Resource[]): Resource[] {
+    const out: Resource[] = [];
+    for (const r of recorded) {
+      const current = this.resources.find((x) => x.id === r.id);
+      if (!current?.available) continue;
+      out.push({ ...current, capacity: Math.min(r.capacity, current.capacity) });
+    }
+    return out;
   }
 
   /** Full pipeline from a spec: state → candidates → χ → Q → S* → U. */
@@ -782,12 +798,13 @@ export class DecisionEngineImpl implements DecisionEngine {
     for (const n of neighbours.slice(0, 3)) {
       const s = n.record.strategy;
       const mult = (s.params.h ?? href) / href;
-      const resourcesOk = s.resources
-        .map((r) => this.resources.find((x) => x.id === r.id))
-        .every(Boolean);
-      if (!resourcesOk) continue;
+      // The record's resources are historical: resolve them against the *current* inventory so a
+      // KB candidate never uses hardware that is gone / unavailable or more units than exist.
+      const resources = this.reconcileResources(s.resources);
+      if (resources.length === 0) continue;
       const adopted: Strategy = {
         ...s,
+        resources,
         source: "kb",
         params: { ...s.params, epsilon: spec.tolerance },
       };

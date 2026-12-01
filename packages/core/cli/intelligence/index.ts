@@ -25,12 +25,12 @@ const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
 
 export const INTELLIGENCE_USAGE = [
   "ams analyze <spec|--fixture name> [--thresholds C1,C2] [--c-weights N,G,H,nu,R] [--cores n]",
-  "ams decide <spec> [--weights alpha,beta,gamma] [--cores n] [--allow-simulated] [--top n]",
+  "ams decide <spec> [--weights alpha,beta,gamma] [--cores n] [--unavailable ids] [--allow-simulated] [--top n] [--correct]",
   "ams decompose <spec> [--level L3|L4|L5] [--method id] [--windows n]",
   "ams schedule <spec|graph> --mode static|dynamic|dynamic-ml --p <n> [--rebalance]",
   "ams scaling <hotspots|multilayer|multiphysics> --p 1,2,4,8,16,32 [--modes ...]",
   "ams run <spec> [--max-iterations n] [--inject-failure it,it] [--fail-methods M] [--kb]",
-  "ams kb demo [--query features.json] [--k n]",
+  "ams kb demo [--query features.json] [--k n] [--cores n] [--unavailable ids]",
   "ams fixtures [name]",
 ];
 

@@ -210,6 +210,20 @@ describe("Decision Engine", () => {
     expect(out.selected.rationale.length).toBeGreaterThan(0);
   });
 
+  it("DecisionEngine interface: decide(state, spec) then correct(previous, state) works (--correct)", () => {
+    const out = amsJson(["decide", "--fixture", FIXTURE, "--correct", "--top", "1"]);
+    const c = out.correction;
+    expect(c.assumedEfficiency.admissible).toBe(false);
+    expect(c.previous.correction).toBe(false);
+    expect(c.corrected.correction).toBe(true);
+    expect(typeof c.corrected.method).toBe("string");
+    // other problems go through the same interface path
+    for (const problem of ["P1", "P3", "P4"]) {
+      const o = amsJson(["decide", tmpJson({ problem }), "--correct", "--top", "1"]);
+      expect(o.correction.corrected.correction, problem).toBe(true);
+    }
+  });
+
   it("accepts user priorities (--weights) and changes the objective weights", () => {
     const base = amsJson(["decide", "--fixture", FIXTURE, "--top", "1"]);
     const timeFirst = amsJson([
@@ -320,6 +334,54 @@ describe("Scheduler", () => {
     expect(out.rebalance.validation.valid).toBe(true);
     expect(out.rebalance.makespanAfter).toBeLessThanOrEqual(out.rebalance.makespanBefore + 1e-9);
     expect(out.rebalance.makespanAfter).toBeLessThan(out.rebalance.makespanBefore); // imbalanced static plan improves
+  });
+
+  it("zero-cost tasks complete at their start: setup(0) → compute(1) schedules in every mode", () => {
+    const node = (id: string, cost: number) => ({
+      id,
+      method: "FDM",
+      params: { epsilon: 0.001, r: 1 },
+      cost,
+      parallelizable: true,
+    });
+    const graphs = {
+      "setup → compute": {
+        nodes: [node("setup", 0), node("compute", 1)],
+        edges: [{ from: "setup", to: "compute" }],
+      },
+      "zero-cost fan-out, join and tail": {
+        nodes: [node("a", 0), node("b", 1), node("c", 2), node("d", 0), node("e", 1)],
+        edges: [
+          { from: "a", to: "b" },
+          { from: "a", to: "c" },
+          { from: "b", to: "d" },
+          { from: "c", to: "d" },
+          { from: "d", to: "e" },
+        ],
+      },
+      "only zero-cost tasks": {
+        nodes: [node("x", 0), node("y", 0)],
+        edges: [{ from: "x", to: "y" }],
+      },
+    };
+    for (const [label, graph] of Object.entries(graphs)) {
+      for (const mode of ["static", "dynamic", "dynamic-ml"]) {
+        const out = amsJson(["schedule", tmpJson(graph), "--mode", mode, "--p", "2"]);
+        const where = `${label} / ${mode}`;
+        expect(out.validation.valid, where).toBe(true);
+        expect(out.plan.assignments.length, where).toBe(graph.nodes.length);
+        const a = new Map<string, Json>(out.plan.assignments.map((x: Json) => [x.subtaskId, x]));
+        for (const e of graph.edges)
+          expect((a.get(e.to) as Json).start, where).toBeGreaterThanOrEqual(
+            (a.get(e.from) as Json).finish - 1e-9,
+          );
+        // the makespan lies between the critical path and the serial total (comm. overheads aside)
+        const critical = label === "setup → compute" ? 1 : label === "only zero-cost tasks" ? 0 : 3;
+        const total = label === "setup → compute" ? 1 : label === "only zero-cost tasks" ? 0 : 4;
+        expect(out.plan.makespan, where).toBeGreaterThanOrEqual(critical - 1e-9);
+        expect(out.plan.makespan, where).toBeLessThan(total + 1);
+      }
+    }
   });
 
   it("accepts an explicit task graph and rejects a cyclic one", () => {
@@ -560,6 +622,33 @@ describe("Knowledge Base", () => {
     expect(out.priors.selectedWithPriors).toBeTruthy();
     expect(out.priors.kbCandidates.length).toBeGreaterThan(0);
     for (const c of out.priors.kbCandidates) expect(typeof c.admissible).toBe("boolean"); // χ still applies
+  });
+
+  it("adopts KB strategies only on the current inventory (capacity clamped, unavailable dropped)", () => {
+    const check = (flags: string[], maxUnits: number, allowed: string[]) => {
+      const out = amsJson(["kb", "demo", ...flags]);
+      expect(out.priors.kbCandidates.length, flags.join(" ")).toBeGreaterThan(0);
+      for (const c of out.priors.kbCandidates) {
+        expect(c.resources.length).toBeGreaterThan(0);
+        for (const r of c.resources) {
+          expect(allowed, `${c.id} uses ${r.id}`).toContain(r.id);
+          expect(r.available).toBe(true);
+          expect(r.units, `${c.id} on ${r.id}`).toBeLessThanOrEqual(maxUnits);
+        }
+      }
+      return out;
+    };
+    // the seeds were recorded on 4 edge + 4 browser units: a 1-core inventory must clamp them
+    check(["--cores", "1"], 1, ["edge-cpu", "browser-cpu"]);
+    check(["--cores", "2"], 2, ["edge-cpu", "browser-cpu"]);
+    // hardware that is no longer available is dropped from the adopted strategy
+    check(["--cores", "2", "--unavailable", "browser-cpu"], 2, ["edge-cpu"]);
+    // and a strategy whose hardware is all gone is not a candidate at all
+    const gone = amsJson(["kb", "demo", "--unavailable", "edge-cpu,browser-cpu"]);
+    expect(gone.priors.kbCandidates).toEqual([]);
+    expect(
+      gone.priors.selectedWithPriors === null || !gone.priors.selectedWithPriors.startsWith("kb:"),
+    ).toBe(true);
   });
 
   it("run --kb uses neighbours and stores the outcome", () => {
