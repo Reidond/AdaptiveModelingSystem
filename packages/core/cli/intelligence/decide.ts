@@ -3,10 +3,9 @@ import {
   buildProblemModel,
   type CandidateEvaluation,
   ComplexityEstimatorImpl,
-  createSyntheticSolvers,
+  createRegistry,
   DecisionEngineImpl,
   hReference,
-  SolverRegistry,
 } from "../../src/index.ts";
 import {
   CliError,
@@ -18,6 +17,7 @@ import {
   parseArgs,
   print,
   round,
+  solverMode,
 } from "./shared.ts";
 
 export function candidateView(c: CandidateEvaluation): Record<string, unknown> {
@@ -62,8 +62,9 @@ export async function decide(args: string[]): Promise<number> {
   const { spec, fixture } = loadSpec(p);
   const { resources, allowSimulated } = loadResources(p);
   const estimator = new ComplexityEstimatorImpl(loadComplexityConfig(p));
-  const solvers = new SolverRegistry();
-  for (const s of createSyntheticSolvers()) solvers.register(s);
+  // The explanation covers every problem (P6 included): `demo` registers all methods, `real` only
+  // what the numerical solvers can run.
+  const solvers = createRegistry({ mode: solverMode(p, "demo") });
   const engine = new DecisionEngineImpl({ estimator, resources, solvers, allowSimulated });
   const mult = numberFlag(p, "h-scale");
   const model = buildProblemModel(spec, resources);

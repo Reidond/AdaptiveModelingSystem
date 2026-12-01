@@ -9,6 +9,7 @@ export * from "./fixtures.ts";
 export * from "./methods.ts";
 export * from "./monitor.ts";
 export * from "./predictor.ts";
+export * from "./registries.ts";
 export * from "./rl.ts";
 export * from "./solver-registry.ts";
 export * from "./synthetic-solver.ts";
