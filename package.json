@@ -1,0 +1,29 @@
+{
+  "name": "ams",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Adaptive Modeling System — Intelligent Adaptive Numerical Modeling System (thesis implementation on Cloudflare)",
+  "packageManager": "pnpm@10.34.5",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @ams/web dev",
+    "build": "pnpm --filter @ams/core build && pnpm --filter @ams/web build",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
+    "typecheck": "pnpm -r --if-present typecheck && tsc -p tests/tsconfig.json && tsc -p e2e/tsconfig.json",
+    "test:int": "vitest run --config tests/vitest.config.ts",
+    "e2e": "playwright test --config e2e/playwright.config.ts",
+    "deploy:dry-run": "pnpm --filter @ams/web deploy:dry-run"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.11.0",
+    "@biomejs/biome": "2.6.9",
+    "@playwright/test": "1.65.1",
+    "@types/node": "^22.20.7",
+    "typescript": "~5.9.3",
+    "vitest": "5.1.2"
+  }
+}
