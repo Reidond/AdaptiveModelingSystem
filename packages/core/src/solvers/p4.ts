@@ -1,0 +1,297 @@
+/**
+ * P4 — 2D damped wave equation on a rectangle with Dirichlet boundaries (thesis 4.3, table 4.4).
+ *
+ *   u_tt + γ u_t = c² Δu  on [0, Lx]×[0, Ly],  u = 0 on the boundary,
+ *   u(x,y,0) = sin(mπx/Lx)·sin(nπy/Ly),  u_t(x,y,0) = 0.
+ *
+ * The initial mode is an eigenfunction, so the analytic solution is u = φ(x,y)·T(t) with
+ *   T(t) = e^{−γt/2} [cos ω_d t + (γ / 2ω_d) sin ω_d t],  ω_d = sqrt(ω² − γ²/4),  ω² = c²π²(m²/Lx² + n²/Ly²)
+ * (critically damped / overdamped branches handled). "Amplitude" is the modal amplitude a(t), the
+ * discrete L2 projection of u(·,t) on the initial mode shape, compared with T(t).
+ *
+ * Numerics: second-order central differences in space (5-point Laplacian), explicit leapfrog in
+ * time with the damping term centred, Δt = courant · Δt_CFL (CFL: cΔt·sqrt(1/Δx²+1/Δy²) ≤ 1).
+ * Variants: `uniform` (grid), `coarse` (grid/4), `adaptive` (grid selection: start at a coarse
+ * grid, double it until the self-convergence estimate of the amplitude error — a Richardson
+ * estimate for this second-order scheme — drops below ε; the cost of every trial is included),
+ * `reference` (analytic).
+ */
+import type { ModelResult } from "../control.ts";
+import { relativePointError } from "../metrics/index.ts";
+import type { SolveContext } from "../modules.ts";
+import type { ProblemSpecOf } from "../problems.ts";
+import { linspace } from "./math.ts";
+import { checkpoint, clockOf, SolverInputError } from "./runtime.ts";
+import type { RunOverrides, Variant } from "./types.ts";
+
+type P4Params = ProblemSpecOf<"P4">["params"];
+
+/** Analytic amplitude T(t) of the mode (m, n) for u_t(0) = 0. */
+export function analyticAmplitudeP4(p: P4Params, t: number): number {
+  const w2 = (p.c * Math.PI) ** 2 * ((p.mode.m / p.Lx) ** 2 + (p.mode.n / p.Ly) ** 2);
+  const half = p.gamma / 2;
+  const decay = Math.exp(-half * t);
+  const disc = w2 - half * half;
+  if (Math.abs(disc) < 1e-12 * Math.max(w2, 1)) return decay * (1 + half * t);
+  if (disc > 0) {
+    const wd = Math.sqrt(disc);
+    return decay * (Math.cos(wd * t) + (half / wd) * Math.sin(wd * t));
+  }
+  const beta = Math.sqrt(-disc);
+  return decay * (Math.cosh(beta * t) + (half / beta) * Math.sinh(beta * t));
+}
+
+interface LeapfrogResult {
+  nx: number;
+  ny: number;
+  dt: number;
+  steps: number;
+  /** Modal amplitude at each requested time. */
+  amplitudes: number[];
+  /** Modal amplitude after every step (index k ↔ t = k·dt), for the amplitude(t) curve. */
+  history: Array<[number, number]>;
+  field: Float64Array;
+  peak: number;
+  courantNumber: number;
+}
+
+/** Greatest common step so that all report times are integer multiples of Δt (≤ dt0). */
+function alignedStep(times: readonly number[], dt0: number): number {
+  const unit = 1e-9;
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  let g = 0;
+  for (const t of times) g = gcd(g, Math.round(t / unit));
+  const base = g * unit;
+  const k = Math.max(1, Math.ceil(base / dt0 - 1e-9));
+  return base / k;
+}
+
+function leapfrog(
+  p: P4Params,
+  n: number,
+  times: readonly number[],
+  ctx: SolveContext,
+  keepField: boolean,
+): LeapfrogResult {
+  const nx = n;
+  const ny = Math.max(2, Math.round((n * p.Ly) / p.Lx));
+  const hx = p.Lx / nx;
+  const hy = p.Ly / ny;
+  const dtCfl = 1 / (p.c * Math.sqrt(1 / (hx * hx) + 1 / (hy * hy)));
+  const dt = alignedStep(times, p.courant * dtCfl);
+  const stride = nx + 1;
+  const size = stride * (ny + 1);
+  let prev = new Float64Array(size);
+  let cur = new Float64Array(size);
+  let next = new Float64Array(size);
+  const shape = new Float64Array(size);
+  let norm = 0;
+  for (let j = 0; j <= ny; j++) {
+    for (let i = 0; i <= nx; i++) {
+      const s =
+        Math.sin((p.mode.m * Math.PI * i * hx) / p.Lx) *
+        Math.sin((p.mode.n * Math.PI * j * hy) / p.Ly);
+      shape[j * stride + i] = s;
+      norm += s * s;
+    }
+  }
+  const rx = (p.c * dt) ** 2 / (hx * hx);
+  const ry = (p.c * dt) ** 2 / (hy * hy);
+  const lap = (u: Float64Array, idx: number): number =>
+    rx * ((u[idx - 1] as number) - 2 * (u[idx] as number) + (u[idx + 1] as number)) +
+    ry * ((u[idx - stride] as number) - 2 * (u[idx] as number) + (u[idx + stride] as number));
+  // u⁰ = φ, u¹ = u⁰ + ½ Δt² c² Δu⁰ (u_t(0) = 0).
+  prev.set(shape);
+  for (let j = 1; j < ny; j++) {
+    for (let i = 1; i < nx; i++) {
+      const idx = j * stride + i;
+      cur[idx] = (prev[idx] as number) + 0.5 * lap(prev, idx);
+    }
+  }
+  const amplitude = (u: Float64Array): number => {
+    let s = 0;
+    for (let k = 0; k < size; k++) s += (u[k] as number) * (shape[k] as number);
+    return s / norm;
+  };
+  const alpha = (p.gamma * dt) / 2;
+  const last = Math.max(...times);
+  const totalSteps = Math.round(last / dt);
+  const stepOf = new Map<number, number>();
+  for (const t of times) stepOf.set(Math.round(t / dt), times.indexOf(t));
+  const amplitudes: number[] = new Array(times.length).fill(0);
+  const history: Array<[number, number]> = [[0, 1]];
+  const checkpointEvery = Math.max(1, Math.floor(totalSteps / 20));
+  for (let step = 1; step <= totalSteps; step++) {
+    // `cur` holds u^step, `prev` u^{step−1}; compute u^{step+1} into `next`.
+    if (stepOf.has(step)) amplitudes[stepOf.get(step) as number] = amplitude(cur);
+    history.push([step * dt, amplitude(cur)]);
+    if (step === totalSteps) break;
+    for (let j = 1; j < ny; j++) {
+      for (let i = 1; i < nx; i++) {
+        const idx = j * stride + i;
+        next[idx] =
+          (2 * (cur[idx] as number) - (1 - alpha) * (prev[idx] as number) + lap(cur, idx)) /
+          (1 + alpha);
+      }
+    }
+    const tmp = prev;
+    prev = cur;
+    cur = next;
+    next = tmp;
+    if (step % checkpointEvery === 0) checkpoint(ctx, step / totalSteps, "time-step", { step });
+  }
+  let peak = 0;
+  for (let k = 0; k < size; k++) peak = Math.max(peak, Math.abs(cur[k] as number));
+  return {
+    nx,
+    ny,
+    dt,
+    steps: totalSteps,
+    amplitudes,
+    history,
+    field: keepField ? cur : new Float64Array(0),
+    peak,
+    courantNumber: p.c * dt * Math.sqrt(1 / (hx * hx) + 1 / (hy * hy)),
+  };
+}
+
+export function runP4(
+  spec: ProblemSpecOf<"P4">,
+  variant: Variant,
+  ctx: SolveContext,
+  o: RunOverrides = {},
+): ModelResult {
+  const p = spec.params;
+  const times = [...p.times].sort((a, b) => a - b);
+  if (variant === "reference" && o.h !== undefined) {
+    throw new SolverInputError("variant 'reference' takes no step override");
+  }
+  const now = clockOf(ctx);
+  checkpoint(ctx, 0, "setup");
+
+  const analytic = times.map((t) => analyticAmplitudeP4(p, t));
+  let run: LeapfrogResult | undefined;
+  let wallMs = 0;
+  let numeric: number[];
+  const trials: Array<{ grid: number; refinedGrid: number; estimate: number }> = [];
+  let selectedGrid = 0;
+  let totalNodeSteps = 0;
+  const epsilon = o.epsilon ?? spec.tolerance;
+
+  if (variant === "reference") {
+    numeric = analytic;
+  } else {
+    const t0 = now();
+    if (variant === "adaptive") {
+      // Grid selection: double until the Richardson estimate of the finer solution's error ≤ ε.
+      let n = p.adaptive.startGrid;
+      let coarse = leapfrog(p, n, times, ctx, false);
+      totalNodeSteps += (coarse.nx + 1) * (coarse.ny + 1) * coarse.steps;
+      for (let d = 0; d < p.adaptive.maxDoublings; d++) {
+        checkpoint(ctx, (d + 1) / (p.adaptive.maxDoublings + 1), "refine", { grid: n });
+        const fine = leapfrog(p, 2 * n, times, ctx, true);
+        totalNodeSteps += (fine.nx + 1) * (fine.ny + 1) * fine.steps;
+        let diff = 0;
+        for (let i = 0; i < times.length; i++) {
+          diff = Math.max(
+            diff,
+            Math.abs((fine.amplitudes[i] as number) - (coarse.amplitudes[i] as number)),
+          );
+        }
+        const estimate = diff / 3; // second-order scheme: e_fine ≈ (u_fine − u_coarse)/3
+        trials.push({ grid: n, refinedGrid: 2 * n, estimate });
+        run = fine;
+        n *= 2;
+        coarse = fine;
+        if (estimate <= epsilon) break;
+      }
+      selectedGrid = n;
+    } else {
+      const grid =
+        o.h !== undefined
+          ? Math.max(4, Math.round(p.Lx / o.h))
+          : variant === "coarse"
+            ? Math.max(4, Math.round(p.grid / 4))
+            : p.grid;
+      run = leapfrog(p, grid, times, ctx, true);
+      totalNodeSteps = (run.nx + 1) * (run.ny + 1) * run.steps;
+    }
+    wallMs = Math.max(0, now() - t0);
+    numeric = (run as LeapfrogResult).amplitudes;
+  }
+
+  checkpoint(ctx, 0.95, "postprocess");
+  const rows = times.map((t, i) => {
+    const a = analytic[i] as number;
+    const m = numeric[i] as number;
+    const e = relativePointError(m, a, { scale: 1, nearZero: 1e-3 });
+    return {
+      t,
+      analytic: a,
+      numeric: m,
+      relativeErrorPercent: e.percent,
+      fallback: e.fallback,
+    };
+  });
+  const maxRel = Math.max(...rows.map((r) => r.relativeErrorPercent));
+  const dense = linspace(0, Math.max(...times), 201);
+  const series: ModelResult["series"] = [
+    {
+      name: "amplitude analytic",
+      x: Array.from(dense),
+      y: Array.from(dense, (t) => analyticAmplitudeP4(p, t)),
+      unit: { x: "t", y: "a" },
+    },
+    {
+      name: "amplitude numeric",
+      x: run ? run.history.map(([t]) => t) : times,
+      y: run ? run.history.map(([, a]) => a) : numeric,
+      unit: { x: "t", y: "a" },
+    },
+  ];
+  const fields: ModelResult["fields"] = [];
+  if (run && run.field.length > 0) {
+    fields.push({
+      name: "u(x,y,T)",
+      shape: [run.nx + 1, run.ny + 1],
+      data: Array.from(run.field),
+    });
+  }
+  const nodes = run ? (run.nx + 1) * (run.ny + 1) : 0;
+  checkpoint(ctx, 1, "done");
+  return {
+    problem: "P4",
+    method: variant === "adaptive" ? "AdaptiveFDM" : "FDM",
+    scalars: {
+      grid: run?.nx ?? 0,
+      nodes,
+      steps: run?.steps ?? 0,
+      dt: run?.dt ?? 0,
+      courantNumber: run?.courantNumber ?? 0,
+      nodeSteps: totalNodeSteps,
+      maxRelativeErrorPercent: maxRel,
+      peak: run?.peak ?? 0,
+    },
+    series,
+    fields,
+    wallTimeMs: wallMs,
+    simulated: false,
+    meta: {
+      variant,
+      scheme: variant === "reference" ? "analytic" : "leapfrog",
+      amplitude:
+        "modal amplitude a(t) = <u, φ>/<φ, φ> (discrete L2 projection on the initial mode)",
+      table: rows,
+      gridSelection:
+        variant === "adaptive"
+          ? {
+              epsilon,
+              trials,
+              selectedGrid,
+              converged: (trials.at(-1)?.estimate ?? Number.POSITIVE_INFINITY) <= epsilon,
+            }
+          : null,
+      times,
+    },
+  };
+}

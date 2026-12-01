@@ -4,6 +4,9 @@
  *   ams catalog problems          problem catalog P1–P6 (defaults + param JSON Schemas)
  *   ams catalog methods           method catalog M (with `executable` flag)
  *   ams validate <file.json|->    validate + normalize a ProblemSpec (`-` reads stdin)
+ *   ams solve <P1..P5> …          run a numerical solver (commands/solve.ts)
+ *   ams experiment <id> …         recompute a thesis experiment (commands/experiment.ts)
+ *   ams metrics <json|@file|->    SPEC §3.9 metrics (commands/metrics.ts)
  *   ams --version | --help
  *
  * Exit codes: 0 success · 1 input was read but is invalid · 2 usage / IO error.
@@ -13,6 +16,9 @@
  */
 import { readFileSync } from "node:fs";
 import { methodCatalog, problemCatalog, validateProblemSpec } from "../src/index.ts";
+import { runExperimentCommand } from "./commands/experiment.ts";
+import { runMetrics } from "./commands/metrics.ts";
+import { runSolve } from "./commands/solve.ts";
 import {
   INTELLIGENCE_USAGE,
   isIntelligenceCommand,
@@ -45,7 +51,7 @@ function readInput(path: string): string {
   }
 }
 
-function run(argv: string[]): number {
+async function run(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
 
   switch (command) {
@@ -60,6 +66,9 @@ function run(argv: string[]): number {
           "ams catalog problems",
           "ams catalog methods",
           "ams validate <file.json|->",
+          "ams solve <P1|P2|P3|P4|P5> [--params <json|@file>] [--variant <reference|uniform|coarse|adaptive>] [--summary]",
+          "ams experiment <t4.1|t4.2|t4.3|t4.4|t4.6|optics> [--summary]",
+          "ams metrics <json|@file|->",
           ...INTELLIGENCE_USAGE,
           "ams --version",
         ],
@@ -115,6 +124,15 @@ function run(argv: string[]): number {
       return 1;
     }
 
+    case "solve":
+      return runSolve(rest);
+
+    case "experiment":
+      return runExperimentCommand(rest);
+
+    case "metrics":
+      return runMetrics(rest);
+
     default:
       throw new UsageError("usage", `unknown command: ${command}. Try: ams --help`);
   }
@@ -122,7 +140,7 @@ function run(argv: string[]): number {
 
 try {
   const argv = process.argv.slice(2);
-  process.exitCode = isIntelligenceCommand(argv[0]) ? await runIntelligence(argv) : run(argv);
+  process.exitCode = isIntelligenceCommand(argv[0]) ? await runIntelligence(argv) : await run(argv);
 } catch (e) {
   if (e instanceof UsageError) {
     process.stderr.write(`${JSON.stringify({ error: { code: e.code, message: e.message } })}\n`);

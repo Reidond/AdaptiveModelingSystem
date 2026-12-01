@@ -5,8 +5,11 @@
 export * from "./catalog.ts";
 export * from "./control.ts";
 export * from "./domain.ts";
+export * from "./experiments/index.ts";
+export * from "./metrics/index.ts";
 export * from "./modules.ts";
 export * from "./problems.ts";
+export * from "./solvers/index.ts";
 export * from "./strategy.ts";
 export { type ValidationIssue, type ValidationResult, validateProblemSpec } from "./validate.ts";
 
