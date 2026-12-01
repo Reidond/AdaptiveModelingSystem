@@ -252,6 +252,33 @@ describe("retraining from knowledge-base records (ams train predictor --source k
 });
 
 describe("scheduler cost samples", () => {
+  it("run the solver with the same time step the cost estimate assumes", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ams-coststeps-"));
+    amsJson([
+      "train",
+      "cost",
+      "--profile",
+      "smoke",
+      "--seed",
+      "2",
+      "--out",
+      dir,
+      "--dump-dataset",
+      file("cost-dataset-steps.json"),
+    ]);
+    const j = readJson("cost-dataset-steps.json");
+    const { runSteps, estimateSteps } = j.meta.diagnostics as {
+      runSteps: number[];
+      estimateSteps: number[];
+    };
+    expect(runSteps.length).toBe(j.n);
+    expect(estimateSteps.length).toBe(j.n);
+    runSteps.forEach((run, i) => {
+      const est = estimateSteps[i] as number;
+      expect(Math.abs(run - est)).toBeLessThanOrEqual(Math.max(1, 0.02 * est));
+    });
+  });
+
   it("estimate the cost over the sampled subdomain: equal-node subdomains of different extent give the same ratio", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "ams-costds-"));
     amsJson([

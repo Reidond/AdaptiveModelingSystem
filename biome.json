@@ -7,6 +7,7 @@
       "!docs/thesis",
       "!**/*.md",
       "!**/migrations/meta",
+      "!**/ml/bundled",
       "!**/.cloudflare",
       "!**/dist",
       "!**/node_modules",

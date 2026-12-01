@@ -129,5 +129,21 @@ export function concatDatasets(parts: readonly Dataset[]): Dataset {
     y.set(p.y.subarray(0, p.n * p.outputDim), row * first.outputDim);
     row += p.n;
   }
-  return { ...first, n, x, y, meta: { ...first.meta, parts: parts.length } };
+  // Per-row provenance arrays (`meta.diagnostics`) stay aligned with the rows.
+  const diag = parts.map((p) => p.meta.diagnostics as Record<string, number[]> | undefined);
+  const merged: Record<string, number[]> | undefined = diag.every((d) => d !== undefined)
+    ? Object.fromEntries(
+        Object.keys(diag[0] as Record<string, number[]>).map((key) => [
+          key,
+          diag.flatMap((d) => (d as Record<string, number[]>)[key] ?? []),
+        ]),
+      )
+    : undefined;
+  return {
+    ...first,
+    n,
+    x,
+    y,
+    meta: { ...first.meta, parts: parts.length, ...(merged ? { diagnostics: merged } : {}) },
+  };
 }

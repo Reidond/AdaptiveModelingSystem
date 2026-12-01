@@ -496,6 +496,9 @@ export async function generateCostBatch(
 ): Promise<Dataset> {
   const rng = new Rng((seed * 6151 + batch * 92821 + 29) >>> 0);
   const builder = newCostBuilder({ seed, batch, count });
+  /** Per row: time steps the solver ran vs. the steps the heuristic estimate assumes (provenance). */
+  const runSteps: number[] = [];
+  const estimateSteps: number[] = [];
   for (let i = 0; i < count; i++) {
     const adaptive = rng.next() < 0.5;
     const isP3 = rng.next() < 0.7;
@@ -503,53 +506,47 @@ export async function generateCostBatch(
     const k = isP3 ? rng.pick([1, 2, 4, 8, 16]) : 1;
     const piece = 1 / k;
     const contrast = rng.logUniform(3, 100);
-    let spec: ProblemSpec;
+    let params: Record<string, unknown>;
     let h: number;
     let hMin: number | undefined;
     let hMax: number | undefined;
-    let runOverrides: RunOverrides;
-    let variant: Variant;
     if (isP3) {
-      const steps = 100 * (1 + rng.int(8));
-      spec = ProblemSpecSchema.parse({
-        problem: "P3",
-        params: {
-          profile: rng.pick(["A", "B", "C", "D"]),
-          contrast,
-          length: piece,
-          kScale: rng.logUniform(2e-6, 2e-5) * piece * piece,
-          seed: 1 + rng.int(1000),
-          steps,
-          pulse: { width: rng.uniform(0.003, 0.012) * piece },
-        },
-      }) as ProblemSpec;
-      const cells = rng.pick([32, 64, 128, 256, 512]);
-      h = piece / cells;
+      params = {
+        profile: rng.pick(["A", "B", "C", "D"]),
+        contrast,
+        length: piece,
+        kScale: rng.logUniform(2e-6, 2e-5) * piece * piece,
+        seed: 1 + rng.int(1000),
+        pulse: { width: rng.uniform(0.003, 0.012) * piece },
+      };
+      h = piece / rng.pick([32, 64, 128, 256, 512]);
       if (adaptive) {
         hMax = piece / rng.pick([16, 32, 64]);
         hMin = hMax / 2 ** rng.pick([2, 3]);
-        runOverrides = { hMin, hMax };
-        variant = "adaptive";
-      } else {
-        runOverrides = { h };
-        variant = "uniform";
       }
     } else {
-      spec = ProblemSpecSchema.parse({
-        problem: "P2",
-        params: { D: rng.logUniform(0.005, 0.03), T: rng.uniform(0.05, 0.2) },
-      }) as ProblemSpec;
+      params = { D: rng.logUniform(0.005, 0.03), T: rng.uniform(0.05, 0.2) };
       h = rng.pick([0.0125, 0.025, 0.05, 0.1]);
       if (adaptive) {
         hMin = rng.pick([0.005, 0.01]);
         hMax = rng.pick([0.05, 0.1]);
-        runOverrides = { hMin, hMax };
-        variant = "adaptive";
-      } else {
-        runOverrides = { h };
-        variant = "uniform";
       }
     }
+    const problem = isP3 ? "P3" : "P2";
+    const nominalH = adaptive ? (hMax as number) : h;
+    // One τ for estimate *and* run: the Decision Engine's τ(h) of the nominal step.
+    const model0 = buildProblemModel(ProblemSpecSchema.parse({ problem, params }) as ProblemSpec);
+    const tau = model0.tau(nominalH);
+    const nominalSteps =
+      model0.timeDependent && tau !== undefined ? Math.max(1, model0.horizon / tau) : 1;
+    // P3 (implicit, shared grid) takes its step from `steps`; P2 takes `tau` as an override.
+    const spec = ProblemSpecSchema.parse({
+      problem,
+      params: isP3 ? { ...params, steps: Math.max(1, Math.round(nominalSteps)) } : params,
+    }) as ProblemSpec;
+    const runOverrides: RunOverrides = adaptive ? { hMin, hMax } : { h };
+    if (!isP3 && tau !== undefined) runOverrides.tau = tau;
+    const variant: Variant = adaptive ? "adaptive" : "uniform";
     const { result } = await solveProblem(
       spec,
       { variant, compare: false, overrides: runOverrides },
@@ -557,16 +554,11 @@ export async function generateCostBatch(
     );
     const nodeSteps = Math.max(1, result.scalars.nodeSteps as number);
     const actual = workMs(spec.problem, adaptive, nodeSteps);
-    // Heuristic estimate exactly as the decomposition module computes it (nodes at the nominal step).
-    const model = buildProblemModel(spec);
     const method = adaptive ? "AdaptiveFDM" : "FDM";
     const profile = METHOD_PROFILES[method];
-    const nominalH = adaptive ? (hMax as number) : h;
+    const model = buildProblemModel(spec);
     // The decomposition module's estimate, over the extent of *this* subdomain (decomposition.ts: nodesIn(bounds, h)).
     const nodes = Math.max(2, Math.floor(piece / nominalH + 1e-9) + 1);
-    const tau = model.tau(nominalH);
-    const nominalSteps =
-      model.timeDependent && tau !== undefined ? Math.max(1, model.horizon / tau) : 1;
     const cost =
       nodes *
       nominalSteps *
@@ -588,7 +580,14 @@ export async function generateCostBatch(
       parallelizable: true,
       communication: Math.min(1, Math.max(0, 2 / nodes)),
     };
+    const before = builder.size;
     builder.add(costInputs(subtask), [Math.log10(actual / cost)]);
+    if (builder.size > before) {
+      runSteps.push((result.scalars.Nt ?? result.scalars.steps) as number);
+      estimateSteps.push(nominalSteps);
+    }
   }
-  return builder.build();
+  const data = builder.build();
+  data.meta = { ...data.meta, diagnostics: { runSteps, estimateSteps } };
+  return data;
 }
