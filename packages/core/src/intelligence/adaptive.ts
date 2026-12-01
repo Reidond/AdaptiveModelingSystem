@@ -19,8 +19,8 @@ import type { MethodId, MethodParams, TaskFeatures } from "../domain.ts";
 import type { Neighbour } from "../kb/memory.ts";
 import type { AbortSignalLike, MLPredictor, ResultAggregator, RLController } from "../modules.ts";
 import type { ObjectiveWeights, ProblemId, ProblemSpec } from "../problems.ts";
-import { expandUnits, type SchedMode } from "../scheduler/listsched.ts";
 import type { CostModel } from "../scheduler/cost-model.ts";
+import { expandUnits, type SchedMode } from "../scheduler/listsched.ts";
 import { HeuristicScheduler, planFromResult, summarizeSchedule } from "../scheduler/scheduler.ts";
 import type { DxController } from "../solvers/controller.ts";
 import { isWorkBudgetError } from "../solvers/runtime.ts";
@@ -426,7 +426,9 @@ function localDispatcher(deps: AdaptiveDeps): SubtaskDispatcher {
         subtask: req.subtask,
         iteration: req.iteration,
         attempt: req.attempt,
-        ...(deps.dxController && req.spec.problem === "P3" ? { dxController: deps.dxController } : {}),
+        ...(deps.dxController && req.spec.problem === "P3"
+          ? { dxController: deps.dxController }
+          : {}),
         ...(deps.signal ? { signal: deps.signal } : {}),
         ...(deps.workBudget?.subtaskNodeSteps === undefined
           ? {}

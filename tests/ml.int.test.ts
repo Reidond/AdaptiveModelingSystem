@@ -368,7 +368,13 @@ describe("learned models in the adaptive loop and the P3 subtask solver", () => 
       spec: { problem: "P3", params: { referenceNodes: 512, coarseNodes: 64, steps: 100 } },
       method: "AdaptiveFDM",
       params: { h: 1 / 32 },
-      subtask: { id: "S-0", subdomain: [[0, 1]], method: "AdaptiveFDM", params: { h: 1 / 32 }, cost: 1 },
+      subtask: {
+        id: "S-0",
+        subdomain: [[0, 1]],
+        method: "AdaptiveFDM",
+        params: { h: 1 / 32 },
+        cost: 1,
+      },
     });
     const ref = amsJson(["subtask", coarseBase]);
     const guarded = amsJson(["subtask", coarseBase, "--policy", file("policy.json")]);
@@ -416,7 +422,8 @@ describe("learned models in the adaptive loop and the P3 subtask solver", () => 
 
     writeFileSync(file("garbage-predictor.json"), "nope");
     const bad = JSON.parse(
-      ams(["run", spec, "--max-iterations", "2", "--predictor", file("garbage-predictor.json")]).stdout,
+      ams(["run", spec, "--max-iterations", "2", "--predictor", file("garbage-predictor.json")])
+        .stdout,
     );
     expect(bad.models.predictor).toBe("heuristic");
     expect(bad.warnings.length).toBeGreaterThan(0);

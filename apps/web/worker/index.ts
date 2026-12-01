@@ -14,8 +14,8 @@ import { runs } from "./routes/runs.ts";
 import { validate } from "./routes/validate.ts";
 
 export { RunCoordinator } from "./run-coordinator.ts";
-export { TrainingWorkflow } from "./training/workflow.ts";
 export { SubtaskRunner } from "./subtask-runner.ts";
+export { TrainingWorkflow } from "./training/workflow.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 

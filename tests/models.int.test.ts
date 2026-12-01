@@ -331,7 +331,8 @@ describe("learned models in the run path (M3a ↔ M3b)", () => {
     // The policy never beats the heuristic (docs/ML.md): the controller is the heuristic unless a
     // policy version was activated explicitly.
     expect(models.controller).toMatch(/^(rl-policy@.+|heuristic)$/);
-    for (const r of rows) expect((r.models as Record<string, string>).predictor).toBe(models.predictor);
+    for (const r of rows)
+      expect((r.models as Record<string, string>).predictor).toBe(models.predictor);
     const kb = (await api("GET", `/api/kb/kb-${id}`)).json as Json;
     expect(kb.record.result.models).toEqual(models);
   }, 300_000);
@@ -375,7 +376,11 @@ describe("learned models in the run path (M3a ↔ M3b)", () => {
       expect(real.result.simulated).toBe(false);
 
       // Demo (simulated) runs are modelled numbers: their KB records are flagged and never train models.
-      const demo = await createRun(SMALL.P3?.spec, { execution: "edge", solver: "demo", maxIterations: 2 });
+      const demo = await createRun(SMALL.P3?.spec, {
+        execution: "edge",
+        solver: "demo",
+        maxIterations: 2,
+      });
       expect(demo.status).toBe(202);
       expect((await waitForPlatformRun(demo.json.id, 180_000)).status).toBe("succeeded");
       const demoRecord = (await api("GET", `/api/kb/kb-${demo.json.id}`)).json.record;
@@ -386,4 +391,3 @@ describe("learned models in the run path (M3a ↔ M3b)", () => {
     2_400_000,
   );
 });
-

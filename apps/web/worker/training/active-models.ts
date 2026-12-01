@@ -158,14 +158,18 @@ async function loadById(env: Env, kind: Kind, id: string): Promise<Entry> {
     if (!obj) return bundled(kind, `model blob ${row.blobKey} is missing; using the bundled model`);
     const json = await obj.json();
     const parsed = parseModelFile(json, kind as ModelKind);
-    if (!parsed.ok) return bundled(kind, `model ${id} is invalid (${parsed.error}); using the bundled model`);
+    if (!parsed.ok)
+      return bundled(kind, `model ${id} is invalid (${parsed.error}); using the bundled model`);
     return {
       info: { kind, id: row.id, version: row.version, source: "r2" },
       json,
       instance: build(kind, json),
     };
   } catch (e) {
-    return bundled(kind, `cannot load model ${id} (${(e as Error).message}); using the bundled model`);
+    return bundled(
+      kind,
+      `cannot load model ${id} (${(e as Error).message}); using the bundled model`,
+    );
   }
 }
 

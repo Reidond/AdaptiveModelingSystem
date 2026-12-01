@@ -9,7 +9,7 @@
  * iteration row and on the KB record. Never throws: any failure degrades to the heuristics.
  */
 import type { CostModel, MLPredictor } from "@ams/core";
-import { type ModelRefs, loadModels } from "./active-models.ts";
+import { loadModels, type ModelRefs } from "./active-models.ts";
 
 export interface RunModels {
   ml?: MLPredictor;
