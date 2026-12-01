@@ -21,6 +21,7 @@ import type { AbortSignalLike, MLPredictor, ResultAggregator, RLController } fro
 import type { ObjectiveWeights, ProblemId, ProblemSpec } from "../problems.ts";
 import { expandUnits, type SchedMode } from "../scheduler/listsched.ts";
 import { HeuristicScheduler, planFromResult, summarizeSchedule } from "../scheduler/scheduler.ts";
+import { isWorkBudgetError } from "../solvers/runtime.ts";
 import type { DecompositionLevel, Resource, Strategy, StrategyTier, Subtask } from "../strategy.ts";
 import { axisNodesFor, buildProblemModel, hReference, nodesFor } from "./analyzer.ts";
 import { defaultResources } from "./config.ts";
@@ -140,6 +141,15 @@ export interface AdaptiveDeps {
   dispatcher?: SubtaskDispatcher;
   /** Cooperative cancellation: checked between iterations and before every dispatch. */
   signal?: AbortSignalLike;
+  /**
+   * Bound on the dispatched work, in node-steps (nodes × time steps of the strategy's own Θ).
+   * A strategy whose decomposition plans more than `subtaskNodeSteps` for one subtask or
+   * `iterationNodeSteps` for the iteration is rejected before anything is dispatched (it counts as
+   * a failed strategy and the engine decides again); solvers also get `subtaskNodeSteps` as
+   * `SolveContext.maxNodeSteps`, which stops a subtask whose real work overshoots the plan.
+   * Absent → unbounded (CLI, tests).
+   */
+  workBudget?: { subtaskNodeSteps?: number; iterationNodeSteps?: number };
   onSubtask?: (event: SubtaskEvent) => void;
   /** Called with the decision of an iteration right before its subtasks are dispatched. */
   onIterationStart?: (info: {
@@ -238,7 +248,13 @@ export interface ExecutionStats {
 
 export interface RunEvent {
   iteration: number;
-  kind: "solver-error" | "retry" | "method-blocked" | "scheduler-correction" | "no-strategy";
+  kind:
+    | "solver-error"
+    | "retry"
+    | "method-blocked"
+    | "scheduler-correction"
+    | "no-strategy"
+    | "work-budget";
   message: string;
 }
 
@@ -327,6 +343,34 @@ interface Execution {
   stats: ExecutionStats;
   failedMethod?: MethodId;
   message?: string;
+  /** The failure was the work budget (a strategy problem, not a broken method). */
+  workBudget?: boolean;
+}
+
+/**
+ * Work planned by a decomposition (Σ nodes × steps per subtask, from the strategy's own h and τ)
+ * against the budget; returns the reason when it is over, else `undefined`.
+ */
+export function plannedWorkViolation(
+  decomposition: Decomposition,
+  budget: AdaptiveDeps["workBudget"],
+): string | undefined {
+  if (!budget) return undefined;
+  let total = 0;
+  let max = 0;
+  for (const s of decomposition.subdomains) {
+    const work = s.nodes * s.steps * decomposition.windows;
+    total += work;
+    max = Math.max(max, work);
+  }
+  const fmt = (x: number): string => (Number.isFinite(x) ? x.toExponential(2) : "∞");
+  if (budget.subtaskNodeSteps !== undefined && !(max <= budget.subtaskNodeSteps)) {
+    return `work budget exceeded: a subtask plans ${fmt(max)} node-steps (nodes × T/τ of the strategy), the limit is ${fmt(budget.subtaskNodeSteps)}`;
+  }
+  if (budget.iterationNodeSteps !== undefined && !(total <= budget.iterationNodeSteps)) {
+    return `work budget exceeded: the iteration plans ${fmt(total)} node-steps, the limit is ${fmt(budget.iterationNodeSteps)}`;
+  }
+  return undefined;
 }
 
 /** Monotonic clock of the platform (frozen between I/O in Workers; dispatchers tick before reading). */
@@ -349,6 +393,9 @@ function localDispatcher(deps: AdaptiveDeps): SubtaskDispatcher {
         iteration: req.iteration,
         attempt: req.attempt,
         ...(deps.signal ? { signal: deps.signal } : {}),
+        ...(deps.workBudget?.subtaskNodeSteps === undefined
+          ? {}
+          : { maxNodeSteps: deps.workBudget.subtaskNodeSteps }),
       };
       const t0 = now();
       const result = await solver.solve(req.spec, req.params, ctx);
@@ -403,7 +450,7 @@ async function executeSubtasks(
       };
     }
   }
-  let failure: { method: MethodId; message: string } | undefined;
+  let failure: { method: MethodId; message: string; workBudget?: boolean } | undefined;
   let cursor = 0;
   const t0 = now();
 
@@ -461,6 +508,11 @@ async function executeSubtasks(
         events.push({ iteration, kind: "solver-error", message });
         if (!startedEmitted) emit({ phase: "start" });
         emit({ phase: "end", ok: false, error: (e as Error).message });
+        if (isWorkBudgetError(e)) {
+          // Halving τ would only add work: the strategy is too expensive, the method is fine.
+          failure ??= { method: node.method, message, workBudget: true };
+          return;
+        }
         if (attempt < maxRetries) {
           events.push({
             iteration,
@@ -506,6 +558,7 @@ async function executeSubtasks(
       stats,
       failedMethod: failure.method,
       message: failure.message,
+      ...(failure.workBudget ? { workBudget: true } : {}),
     };
   }
   return { ok: true, results, actual, stats };
@@ -658,9 +711,24 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         subtasks: decomposition.subtaskCount,
         resources: resourceUse(strategy),
       });
-      const exec = await executeSubtasks(spec, decomposition, deps, t, events);
+      // Bound the work the strategy's own (h, τ) would dispatch — before anything runs.
+      const overBudget = plannedWorkViolation(decomposition, deps.workBudget);
+      let exec: Execution;
+      if (overBudget) {
+        events.push({ iteration: t, kind: "work-budget", message: overBudget });
+        exec = {
+          ok: false,
+          results: new Map(),
+          actual: {},
+          stats: { wallMs: 0, subtaskMs: 0, parallelism: 1, executedOn: {}, timings: [] },
+          message: overBudget,
+          workBudget: true,
+        };
+      } else {
+        exec = await executeSubtasks(spec, decomposition, deps, t, events);
+      }
       if (!exec.ok) {
-        if (exec.failedMethod) {
+        if (exec.failedMethod && !exec.workBudget) {
           blocked.add(exec.failedMethod);
           events.push({
             iteration: t,
@@ -824,7 +892,9 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
     ? "cancelled"
     : converged
       ? "converged"
-      : noStrategy
+      : // No strategy left, or not a single iteration produced a result (e.g. every strategy was
+        // over the work budget): nothing to report as an outcome.
+        noStrategy || !finalResult
         ? "failed"
         : "max-iterations";
   const last = [...trace].reverse().find((r) => r.status === "ok");

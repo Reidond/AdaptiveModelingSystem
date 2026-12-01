@@ -21,7 +21,7 @@ import { relativePointError } from "../metrics/index.ts";
 import type { SolveContext } from "../modules.ts";
 import type { ProblemSpecOf } from "../problems.ts";
 import { linspace } from "./math.ts";
-import { checkpoint, clockOf, SolverInputError } from "./runtime.ts";
+import { assertWork, checkpoint, clockOf, SolverInputError } from "./runtime.ts";
 import type { RunOverrides, Variant } from "./types.ts";
 
 export type P4Params = ProblemSpecOf<"P4">["params"];
@@ -93,6 +93,7 @@ function leapfrog(
   const dt = last / totalSteps;
   const stride = nx + 1;
   const size = stride * (ny + 1);
+  assertWork(ctx, size * totalSteps, "the leapfrog march");
   let prev = new Float64Array(size);
   let cur = new Float64Array(size);
   let next = new Float64Array(size);

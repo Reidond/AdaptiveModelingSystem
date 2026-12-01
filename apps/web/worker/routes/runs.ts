@@ -345,7 +345,8 @@ export const runs = new Hono<{ Bindings: Env }>()
     if (found.row.execution !== "browser") {
       return errorResponse(c, 409, "not_a_browser_run", "Only browser runs accept subtask results");
     }
-    const body = await readBody(c, ResultBody);
+    // Results carry fields/series: their own, larger bound than ordinary JSON requests.
+    const body = await readBody(c, ResultBody, { maxBytes: LIMITS.subtaskResultBytes });
     if (!body.ok) return body.response;
     const res = await withRetry(() =>
       coordinator(c.env, found.id).submitResult(body.value as BrowserTaskResult),

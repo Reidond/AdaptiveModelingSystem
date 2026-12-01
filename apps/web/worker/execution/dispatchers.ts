@@ -15,6 +15,7 @@ import {
   type SubtaskOutcome,
 } from "@ams/core";
 import type { BrowserTask, BrowserTaskResult, SolverMode } from "../../shared/api.ts";
+import { WORK_BUDGET } from "../../shared/budget.ts";
 import { withRetry } from "../lib/retry.ts";
 import { runSubtask, type SubtaskCall, type SubtaskReply } from "./subtask-run.ts";
 
@@ -176,6 +177,7 @@ export class BrowserDispatcher implements SubtaskDispatcher {
       method: req.method,
       params: req.params as Record<string, unknown>,
       subtask: req.subtask,
+      ...(this.opt.solver === "real" ? { maxNodeSteps: WORK_BUDGET.subtaskNodeSteps } : {}),
     };
     hooks.started("browser-cpu");
     const answer = await new Promise<BrowserTaskResult>((resolve) => {
@@ -194,7 +196,8 @@ export class BrowserDispatcher implements SubtaskDispatcher {
       return { ...out, executedOn: "edge-fallback" };
     };
     if (!answer.ok) {
-      if (answer.error && answer.error !== "timeout" && answer.error !== "disposed") {
+      const silent = ["timeout", "disposed", "undeliverable"]; // no result to learn from → edge
+      if (answer.error && !silent.includes(answer.error)) {
         // The client ran the solver and it failed: a genuine solver error, let the loop retry.
         throw new Error(answer.error);
       }

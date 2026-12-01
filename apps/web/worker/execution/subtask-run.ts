@@ -8,6 +8,7 @@
  */
 import type { MethodId, MethodParams, ModelResult, ProblemSpec, Subtask } from "@ams/core";
 import type { SolverMode } from "../../shared/api.ts";
+import { WORK_BUDGET } from "../../shared/budget.ts";
 import { createRegistry } from "../../shared/registry.ts";
 
 /** Everything a subtask invocation needs (JSON-serializable; also the browser pool's input). */
@@ -46,6 +47,8 @@ export async function runSubtask(call: SubtaskCall, signal?: AbortSignal): Promi
     iteration: call.iteration,
     attempt: call.attempt,
     ...(signal ? { signal } : {}),
+    // Real solvers refuse (WorkBudgetError) a subtask whose work would exceed the budget.
+    ...(call.solver === "real" ? { maxNodeSteps: WORK_BUDGET.subtaskNodeSteps } : {}),
   } as Parameters<typeof solver.solve>[2]);
   await tick();
   const elapsed = Date.now() - t0;

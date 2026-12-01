@@ -3,7 +3,7 @@
  * events over WebSocket, and — for `execution: "browser"` — executes the coordinator's subtasks in
  * the Web Worker pool and posts the results back.
  */
-import type { ProblemSpecInput } from "@ams/core";
+import type { ModelResult, ProblemSpecInput } from "@ams/core";
 import { ProblemSpecSchema } from "@ams/core";
 import type {
   ApiErrorBody,
@@ -47,6 +47,20 @@ export type RunListener = (
 ) => void;
 
 const TERMINAL = new Set(["run.done", "run.failed", "run.cancelled"]);
+
+/**
+ * What the coordinator needs from a subtask result is its scalars: the loop aggregates `error`,
+ * `nodes`, `memoryMB` … Fields and series (a P4 field is ~80 KB for 63×63 and grows with the grid)
+ * stay in the browser, which keeps requests small whatever the grid.
+ */
+function compactResult(r: ModelResult): ModelResult {
+  return {
+    ...r,
+    series: [],
+    fields: [],
+    meta: JSON.stringify(r.meta).length > 8192 ? {} : r.meta,
+  };
+}
 
 /** Everything the UI needs to run and watch one run. */
 export class RunClient {
@@ -94,6 +108,8 @@ export class RunClient {
     listener: RunListener,
     opts: {
       execute?: { spec: ProblemSpecInput; solver?: "real" | "demo"; poolSize?: number };
+      /** Called when a result could not be delivered / was rejected (never silently ignored). */
+      onWarning?: (message: string) => void;
     } = {},
   ): Promise<RunEvent> {
     const exec = opts.execute;
@@ -121,7 +137,7 @@ export class RunClient {
           listener(ev);
           if (ev.type === "browser.work" && exec && spec) {
             for (const task of ev.tasks)
-              void this.execute(id, ws, spec, exec.solver ?? "real", task);
+              void this.execute(id, spec, exec.solver ?? "real", task, opts.onWarning);
           }
           if (TERMINAL.has(ev.type)) {
             this.closed = true;
@@ -141,10 +157,10 @@ export class RunClient {
 
   private async execute(
     runId: string,
-    ws: WebSocket,
     spec: ReturnType<typeof ProblemSpecSchema.parse>,
     solver: "real" | "demo",
     task: BrowserTask,
+    warn?: (message: string) => void,
   ): Promise<void> {
     let res: BrowserTaskResult;
     try {
@@ -156,11 +172,12 @@ export class RunClient {
         iteration: task.iteration,
         attempt: task.attempt,
         solver,
+        ...(task.maxNodeSteps === undefined ? {} : { maxNodeSteps: task.maxNodeSteps }),
       });
       res = {
         ticket: task.ticket,
         ok: true,
-        result: out.result,
+        result: compactResult(out.result),
         wallMs: out.wallMs,
         resource: out.resource,
       };
@@ -168,16 +185,46 @@ export class RunClient {
       res = { ticket: task.ticket, ok: false, error: e instanceof Error ? e.message : String(e) };
     }
     // Results go over HTTP (reliable, no size limit worries); the socket stays a one-way event feed.
-    try {
-      await fetch(`${this.base}/api/runs/${runId}/subtasks`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(res),
-      });
-    } catch {
-      /* the coordinator times the task out and computes it on the edge */
+    await this.postResult(runId, res, warn);
+  }
+
+  /**
+   * Delivers a task result. Network errors, 429 and 5xx are retried with back-off; 410 (the ticket
+   * expired, the coordinator moved on) is final and quiet; any other non-2xx is surfaced through
+   * `warn` and reported to the coordinator as `undeliverable`, so it computes the task on the edge
+   * at once instead of waiting for its timeout.
+   */
+  private async postResult(
+    runId: string,
+    res: BrowserTaskResult,
+    warn?: (message: string) => void,
+  ): Promise<void> {
+    const url = `${this.base}/api/runs/${runId}/subtasks`;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const r = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(res),
+        });
+        if (r.ok || r.status === 410) return;
+        if (r.status !== 429 && r.status < 500) {
+          warn?.(`result of ${res.ticket} rejected by the server: HTTP ${r.status}`);
+          if (res.ok) {
+            await this.postResult(
+              runId,
+              { ticket: res.ticket, ok: false, error: "undeliverable" },
+              warn,
+            );
+          }
+          return;
+        }
+      } catch {
+        /* network error: retry */
+      }
+      await new Promise((r) => setTimeout(r, 200 * 2 ** attempt));
     }
-    void ws;
+    warn?.(`result of ${res.ticket} could not be delivered`);
   }
 
   dispose(): void {

@@ -15,6 +15,8 @@ export interface PoolJob {
   iteration: number;
   attempt: number;
   solver: SolverMode;
+  /** Work budget in node-steps, as given by the coordinator's `browser.work` task. */
+  maxNodeSteps?: number;
 }
 
 export interface PoolOutcome {

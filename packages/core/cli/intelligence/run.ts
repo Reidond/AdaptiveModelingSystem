@@ -69,11 +69,19 @@ export async function run(args: string[]): Promise<number> {
       `${spec.problem} has no executable solver; use --solver demo or \`ams scaling\``,
     );
   const kb = p.flags.has("kb") ? (await seededKnowledgeBase()).kb : undefined;
+  // `--work-budget n`: refuse strategies whose planned subtask work (nodes × T/τ) exceeds n
+  // node-steps (iteration total 4n) and stop solvers that would overshoot it. Default: unbounded.
+  const workBudget = numberFlag(p, "work-budget");
+  if (workBudget !== undefined && !(workBudget > 0))
+    throw new CliError("usage", "--work-budget must be a positive number of node-steps");
   const result = await runAdaptive(spec, {
     solvers: registry,
     resources,
     allowSimulated,
     maxIterations,
+    ...(workBudget === undefined
+      ? {}
+      : { workBudget: { subtaskNodeSteps: workBudget, iterationNodeSteps: 4 * workBudget } }),
     weights: loadObjectives(p),
     kb,
     probe: !p.flags.has("no-probe"),

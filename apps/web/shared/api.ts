@@ -128,6 +128,8 @@ export interface BrowserTask {
   method: string;
   params: Record<string, unknown>;
   subtask: unknown;
+  /** Work budget for this subtask (node-steps); the pool's solver stops when it would exceed it. */
+  maxNodeSteps?: number;
 }
 
 /** Body of `POST /api/runs/:id/subtasks` (browser runs). */

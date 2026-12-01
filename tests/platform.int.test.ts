@@ -534,6 +534,19 @@ const OVERSIZED: [name: string, spec: Json, path: string][] = [
     { problem: "P5", params: { referenceSamples: 1_000_000 } },
     "params.referenceSamples",
   ],
+  // The analyzer derives its own τ from the stability limit; extreme coefficients would make the
+  // dispatched work astronomical even though every user-set size parameter is small.
+  ["P1 stability-limited step (D = 1e10)", { problem: "P1", params: { D: 1e10 } }, "params.D"],
+  ["P2 stability-limited step (D = 1e10)", { problem: "P2", params: { D: 1e10 } }, "params.D"],
+  [
+    "P3 explicit scheme (τ from the CFL limit)",
+    { problem: "P3", params: { scheme: "explicit" } },
+    "params.scheme",
+  ],
+  ["P3 conductivity contrast", { problem: "P3", params: { contrast: 1e9 } }, "params.contrast"],
+  ["P3 conductivity scale", { problem: "P3", params: { kScale: 100 } }, "params.kScale"],
+  ["P4 wave speed (1e9)", { problem: "P4", params: { c: 1e9 } }, "params.c"],
+  ["P4 damping", { problem: "P4", params: { gamma: 1e12 } }, "params.gamma"],
   ["P6 subtasks", { problem: "P6", params: { subtasks: 1_000_000 } }, "params.subtasks"],
   ["P6 mesh", { problem: "P6", params: { mesh: 1_000_000 } }, "params.mesh"],
 ];
@@ -573,6 +586,83 @@ describe("size caps on every allocation-driving parameter", () => {
     const r = await api("POST", "/api/analyze", huge);
     expect(r.status).toBe(413);
     expect(r.json.error.code).toBe("payload_too_large");
+  });
+});
+
+describe("extreme coefficients never become a CPU blow-up", () => {
+  it("accepted-but-heavy and extreme-constant runs still finish (bounded, no hang)", {
+    timeout: RUN_TIMEOUT,
+  }, async () => {
+    const heavy: [string, Json][] = [
+      // near the accepted limit of the stability-limited step: the loop may try finer meshes, which
+      // the work budget refuses before dispatch
+      ["P1 D = 10", { problem: "P1", tolerance: 0.01, params: { D: 10 } }],
+      [
+        "P4 fast wave",
+        { problem: "P4", tolerance: 0.01, params: { c: 500, grid: 32, times: [0.01, 0.02] } },
+      ],
+      // extreme optical constants: no time stepping, a bounded sample count — must end, not hang
+      [
+        "P5 extreme constants",
+        {
+          problem: "P5",
+          tolerance: 0.1,
+          params: {
+            layers: [
+              { n: 1e6, d: 1e6 },
+              { n: 1e-6, d: 1e-6 },
+            ],
+            lambda: [1e-3, 1e9],
+            samples: 101,
+            referenceSamples: 801,
+          },
+        },
+      ],
+    ];
+    for (const [name, spec] of heavy) {
+      const created = await createRun(spec, { execution: "edge", maxIterations: 4 });
+      // either refused by the caps, or accepted and bounded — never a hang
+      expect([202, 422], `${name}: ${JSON.stringify(created.json?.error)}`).toContain(
+        created.status,
+      );
+      if (created.status === 202) {
+        const run = await waitForRun(created.json.id as string, RUN_TIMEOUT - 30_000);
+        expect(["succeeded", "failed"], name).toContain(run.status);
+        const rows = (await api("GET", `/api/runs/${run.id}/iterations`)).json.iterations as Json[];
+        for (const r of rows) {
+          // every iteration either ran (finite timings) or was refused for its work, never both
+          if (r.status === "solver-error") expect(String(r.message)).toMatch(/\S/);
+          else expect(Number.isFinite(r.execution.wallMs)).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe("browser subtask results have their own, larger bound", () => {
+  it("accepts a ~1 MiB result body (410 for an unknown ticket, not 413) and refuses > 4 MiB", {
+    timeout: RUN_TIMEOUT,
+  }, async () => {
+    const created = await createRun(SMALL.P1?.spec, { execution: "browser", maxIterations: 2 });
+    expect(created.status).toBe(202);
+    const id = created.json.id as string;
+    const post = (padding: number) =>
+      api("POST", `/api/runs/${id}/subtasks`, {
+        ticket: "unknown-ticket",
+        ok: true,
+        wallMs: 1,
+        result: { fields: [{ name: "u", shape: [1], data: new Array(padding).fill(0.123456789) }] },
+      });
+    const mid = await post(60_000); // ≈ 1.2 MB of JSON: far over the 64 KiB request limit
+    expect(mid.status).toBe(410);
+    expect(mid.json.error.code).toBe("ticket_expired");
+    const big = await post(400_000); // ≈ 8 MB
+    expect(big.status).toBe(413);
+    expect(big.json.error.code).toBe("payload_too_large");
+    // an ordinary request is still bound by the small limit
+    const small = await api("POST", "/api/analyze", { problem: "P1", title: "x".repeat(100_000) });
+    expect(small.status).toBe(413);
+    await waitForRun(id); // no browser attached: the coordinator computes it on the edge
   });
 });
 

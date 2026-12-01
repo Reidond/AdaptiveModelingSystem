@@ -20,7 +20,7 @@
 import type { SolveContext } from "../modules.ts";
 import type { CellAction, CellState, DxController, MeshState } from "./controller.ts";
 import { TridiagonalSolver } from "./math.ts";
-import { checkpoint, SolverInputError, throwIfAborted } from "./runtime.ts";
+import { assertWork, checkpoint, SolverInputError, throwIfAborted } from "./runtime.ts";
 
 export type Scheme = "explicit" | "backward-euler" | "crank-nicolson";
 
@@ -566,10 +566,18 @@ export function march(engine: DiffusionEngine, opt: MarchOptions): MarchStats {
     stats.nodesMax = engine.nodes;
   }
 
+  // Work budget: refuse up front when the projected work (current nodes × steps at the step the
+  // scheme will take) is over it — a huge coefficient makes the stable step tiny — and keep
+  // counting while marching (re-meshing can add nodes).
+  const stepEstimate =
+    (opt.T - opt.t0) /
+    (opt.scheme === "explicit" ? Math.min(opt.dt, engine.stableDt(opt.cflLimit)) : opt.dt);
+  assertWork(ctx, engine.nodes * stepEstimate, "the time march");
   const progressEvery = Math.max(1, Math.floor((opt.T - opt.t0) / opt.dt / 40));
   let t = opt.t0;
   while (t < opt.T - eps) {
     throwIfAborted(ctx);
+    if (ctx.maxNodeSteps !== undefined) assertWork(ctx, stats.nodeSteps, "the time march");
     const target = snaps[snapIdx] as number;
     let dt = Math.min(opt.dt, target - t);
     if (opt.scheme === "explicit") dt = Math.min(dt, engine.stableDt(opt.cflLimit));

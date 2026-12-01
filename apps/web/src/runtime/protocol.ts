@@ -12,6 +12,8 @@ export interface PoolRequest {
   iteration: number;
   attempt: number;
   solver: SolverMode;
+  /** Work budget in node-steps (the solver throws `WorkBudgetError` beyond it). */
+  maxNodeSteps?: number;
 }
 
 export type PoolResponse =

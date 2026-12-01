@@ -30,6 +30,7 @@ import {
   SubtaskSchema,
   type SubtaskSolveContext,
   validateProblemSpec,
+  WorkBudgetError,
 } from "../../src/index.ts";
 import { CliError, numberFlag, type Parsed, parseArgs, print, readJson } from "./shared.ts";
 
@@ -145,11 +146,15 @@ export async function subtask(args: string[]): Promise<number> {
   const budget = numberFlag(p, "timeout-ms");
   if (budget !== undefined && !(budget >= 0))
     throw new CliError("usage", "--timeout-ms must be a non-negative number");
+  const maxNodeSteps = numberFlag(p, "max-node-steps");
+  if (maxNodeSteps !== undefined && !(maxNodeSteps > 0))
+    throw new CliError("usage", "--max-node-steps must be a positive number");
   const started = performance.now();
   const controller = new AbortController();
   try {
     const ctx: SubtaskSolveContext = {
       ...(subtaskNode ? { subtask: subtaskNode } : {}),
+      ...(maxNodeSteps === undefined ? {} : { maxNodeSteps }),
       ...(iteration === undefined ? {} : { iteration }),
       ...(attempt === undefined ? {} : { attempt }),
       now: () => performance.now(),
@@ -169,6 +174,7 @@ export async function subtask(args: string[]): Promise<number> {
     return 0;
   } catch (e) {
     if (e instanceof SolverInputError) throw new CliError(e.code, e.message, 1);
+    if (e instanceof WorkBudgetError) throw new CliError(e.code, e.message, 1);
     if (e instanceof SolveAbortedError) {
       process.stderr.write(
         `${JSON.stringify({ error: { code: "aborted", message: `time budget of ${budget} ms exceeded` } })}\n`,

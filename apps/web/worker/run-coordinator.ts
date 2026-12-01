@@ -32,6 +32,7 @@ import type {
   RunOptions,
   RunState,
 } from "../shared/api.ts";
+import { WORK_BUDGET } from "../shared/budget.ts";
 import { createRegistry } from "../shared/registry.ts";
 import { BrowserDispatcher, FanOutDispatcher } from "./execution/dispatchers.ts";
 import { D1KnowledgeBase } from "./kb/d1-kb.ts";
@@ -392,6 +393,8 @@ export class RunCoordinator extends DurableObject<Env> {
       signal: abort.signal,
       maxIterations: options.maxIterations,
       ...(options.weights ? { weights: options.weights } : {}),
+      // Real solvers: bound the work of every strategy before it is dispatched (demo is modelled).
+      ...(options.solver === "real" ? { workBudget: WORK_BUDGET } : {}),
       resume: cp,
       onIterationStart: async (info) => {
         // Real parallelism follows the strategy: subtasks run on as many lanes as units were assigned.
@@ -582,6 +585,10 @@ export class RunCoordinator extends DurableObject<Env> {
     }
     await this.finish(status, {
       outcome: run.status,
+      // Why a failed run failed: the last problem the loop recorded (work budget, no strategy …).
+      ...(status === "failed"
+        ? { error: run.trace.at(-1)?.message ?? run.events.at(-1)?.message ?? "run failed" }
+        : {}),
       simulated: run.simulated,
       summary: { ...run.summary, strategySwitches: run.strategySwitches, kb: run.kb, blobs: sizes },
       result: last ? { scalars: last.result.scalars, wallTimeMs: last.result.wallTimeMs } : null,

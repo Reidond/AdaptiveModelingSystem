@@ -33,7 +33,7 @@ All errors: `{ "error": { "code", "message", "issues?" } }`. Codes: `invalid_jso
 | `GET /api/runs/:id/result` | Z summary + E + links to R2 blobs (`/blobs/result.json`, `/blobs/trace.json`) |
 | `POST /api/runs/:id/cancel` | cooperative cancel (`202`) |
 | `GET /api/runs/:id/ws` | WebSocket; `?since=<seq>` replays history first |
-| `POST /api/runs/:id/subtasks` | browser runs: a subtask result `{ticket, ok, result, wallMs, resource}` |
+| `POST /api/runs/:id/subtasks` | browser runs: a subtask result `{ticket, ok, result, wallMs, resource}` — own bound of 4 MiB (the client posts compact results: scalars, no fields/series, and retries/surfaces non-2xx; `error: "undeliverable"` makes the coordinator compute the task on the edge at once) |
 | `GET /api/experiments`, `/:id` | `t4.1 t4.2 t4.3 t4.4 t4.6 optics scaling`; computed once, cached (D1 row + R2 payload) by id + params + code version; `?refresh=1`, `?full=1`, `?repeat=n` |
 | `GET /api/kb`, `GET /api/kb/:id`, `POST /api/kb/neighbours` | paged records (`cursor`), one record, kNN for a spec or X |
 
@@ -91,7 +91,18 @@ makespan of the measured subtask durations on the assigned units (the scheduler'
   reference boundary-trace table —, `uniformNodes`, finest adaptive cells; P4 `grid`, aspect ratio, adaptive grid), time
   steps and node-steps (CFL-limited for explicit schemes; P4 from `c`), array lengths (times, probes, pulse centres,
   layers, processors), the P5 field map (samples × layers × depth points) and spectral/noise mode counts;
-  `maxIterations ≤ 12`; tolerance ≥ 1e-9; JSON bodies ≤ 64 KiB (`413`).
+  `maxIterations ≤ 12`; tolerance ≥ 1e-9; JSON bodies ≤ 64 KiB (`413`; browser subtask results 4 MiB).
+* **Work budget — bounds what is actually dispatched** (`shared/budget.ts`: 4·10⁸ node-steps per subtask, 1.5·10⁹ per
+  iteration; node-steps = Σ nodes × time steps). The analyzer derives its own time step τ from the stability limit
+  (P1/P2 `0.4h²/D`, P3 CFL on k_max, P4 `0.7h/(c√2)`) and the subtask solvers run with that Θ.τ, so a coefficient such as
+  `D = 1e10` would otherwise multiply the work without touching any size parameter. Three layers: (1) the up-front caps
+  include the physical coefficients (`D`, `contrast`, `kScale`, `c`, `γ`) and the reference-mesh work `nodes × T/τ` from the
+  analyzer's own model (422); (2) `runAdaptive({ workBudget })` rejects, before anything is dispatched, a strategy whose
+  decomposition plans more than the budget (it counts as a failed strategy — the engine decides again; the method is not
+  blocked; a run in which no iteration produced a result ends `failed` with the reason); (3) every real solver receives
+  `SolveContext.maxNodeSteps` and throws `WorkBudgetError` — up front from the projected `nodes × steps`, and while
+  marching — when its real work would exceed it (never retried with a smaller τ). The same budget applies in the browser
+  pool (`BrowserTask.maxNodeSteps`). CLI: `ams run --work-budget n`, `ams subtask --max-node-steps n`.
 * Request rate per client IP via the Workers rate-limiting binding (`RL_COMPUTE` 60/min: analyze, decide, kb neighbours;
   `RL_HEAVY` 12/min: runs, experiment cache misses) → `429 rate_limited`.
 * Active runs: ≤ 8 globally and ≤ 2 per client (hashed IP), enforced atomically in D1 (`INSERT … SELECT … WHERE count <`);

@@ -16,7 +16,7 @@
 import type { ModelResult } from "../../control.ts";
 import type { ProblemSpecOf } from "../../problems.ts";
 import { analyticAmplitudeP4, type P4Params } from "../p4.ts";
-import { checkpoint, clockOf } from "../runtime.ts";
+import { assertWork, checkpoint, clockOf } from "../runtime.ts";
 import {
   boxOf,
   epsilonOf,
@@ -72,6 +72,7 @@ export function leapfrogBox(
     lastTime / Math.max(1, Math.ceil(lastTime / Math.min(p.courant * dtCfl, dtMax) - 1e-9));
   const stride = nx + 1;
   const size = stride * (ny + 1);
+  assertWork(ctx, size * Math.max(1, Math.round(lastTime / dt)), "the sub-box leapfrog march");
   const sx = new Float64Array(nx + 1);
   const sy = new Float64Array(ny + 1);
   for (let i = 0; i <= nx; i++) sx[i] = Math.sin((p.mode.m * Math.PI * (box.x0 + i * hx)) / p.Lx);

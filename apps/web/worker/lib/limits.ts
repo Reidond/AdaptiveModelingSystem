@@ -8,7 +8,7 @@
  * whole run finishes in seconds to a few minutes. Caps are checked on the *normalized* spec
  * (defaults applied) by every endpoint that accepts a spec.
  */
-import type { ProblemSpec } from "@ams/core";
+import { buildProblemModel, hReference, nodesFor, type ProblemSpec } from "@ams/core";
 
 export const LIMITS = {
   /** Upper bound of `options.maxIterations`. */
@@ -28,6 +28,12 @@ export const LIMITS = {
   pageSize: 100,
   /** Largest accepted JSON request body (bytes). */
   bodyBytes: 64 * 1024,
+  /**
+   * Largest accepted subtask result posted by a browser pool (bytes): sized from the accepted
+   * problem caps — a P4 grid of 70 000 nodes serializes to ≈ 1.5 MB of JSON as a field. The
+   * browser client additionally drops series/fields (the coordinator only needs scalars).
+   */
+  subtaskResultBytes: 4 * 1024 * 1024,
 } as const;
 
 export interface LimitIssue {
@@ -81,6 +87,7 @@ function collect(spec: ProblemSpec, c: Caps): void {
       c.atMost("params.adaptive.hMin", finest, 8000, "finest adaptive cells (domain/hMin)");
       c.atMost("params.uniform.dt", steps, 40_000, "time steps (T/dt)");
       c.atMost("params", Math.max(cells, finest) * steps, 6e7, "node-steps");
+      c.atMost("params.D", p.D, 100, "diffusion coefficient D");
       break;
     }
     case "P2": {
@@ -96,6 +103,7 @@ function collect(spec: ProblemSpec, c: Caps): void {
       c.atMost("params", cells * steps, 6e7, "node-steps");
       // The spectral reference sums ≈ 10/(π·width) Fourier modes.
       c.atLeast("params.bump.width", p.bump.width, 0.004, "bump width");
+      c.atMost("params.D", p.D, 100, "diffusion coefficient D");
       break;
     }
     case "P3": {
@@ -116,17 +124,10 @@ function collect(spec: ProblemSpec, c: Caps): void {
         2000,
         "noise Fourier modes",
       );
-      if (p.scheme === "explicit") {
-        // Explicit time stepping is CFL-limited on the finest cell: Δt ≤ cfl·h²/k_max.
-        const kmax = p.kScale * Math.max(p.contrast, 2, Math.exp(3 * p.noise.sigma));
-        const h = p.length / maxCells;
-        c.atMost(
-          "params.scheme",
-          (p.T * kmax) / (p.cflLimit * h * h),
-          40_000,
-          "explicit time steps (CFL-limited)",
-        );
-      }
+      // Physical coefficients that drive the stability-limited step τ (see `modelWork`).
+      c.atMost("params.contrast", p.contrast, 1e6, "conductivity contrast");
+      c.atMost("params.kScale", p.kScale, 1, "conductivity scale k₀");
+      c.atMost("params.noise.sigma", p.noise.sigma, 3, "log-conductivity spread σ");
       break;
     }
     case "P4": {
@@ -137,6 +138,8 @@ function collect(spec: ProblemSpec, c: Caps): void {
       c.atMost("params.times", p.times.length, 20, "report times");
       c.atMost("params.times", tEnd, 5, "final report time");
       c.atMost("params.Lx", aspect, 10, "rectangle aspect ratio");
+      c.atMost("params.c", p.c, 1e4, "wave speed c");
+      c.atMost("params.gamma", p.gamma, 1e6, "damping γ");
       c.atMost("params.grid", p.grid, 128, "grid intervals per axis");
       c.atMost("params.adaptive.maxDoublings", gridMax, 256, "largest adaptive grid");
       for (const n of new Set([p.grid, gridMax])) {
@@ -182,10 +185,40 @@ function collect(spec: ProblemSpec, c: Caps): void {
   }
 }
 
+/**
+ * Work of the *generated* discretization: the analyzer derives its own time step τ(h) from the
+ * stability limit (P1/P2: 0.4h²/D, P3: CFL on k_max or one step per two cells, P4: 0.7h/(c√2)) and
+ * the subtask solvers run with that Θ.τ, whatever user parameters were set. So the steps and
+ * node-steps of the reference mesh — nodes(h_ref) × T/τ(h_ref) — are checked here from the
+ * analyzer's own model; finer meshes the Decision Engine might try are bounded again right before
+ * dispatch (`workBudget` of the adaptive loop and `SolveContext.maxNodeSteps` in the solvers).
+ */
+function modelWork(spec: ProblemSpec, c: Caps): void {
+  if (spec.problem === "P5" || spec.problem === "P6") return; // not time stepped by us
+  const path =
+    spec.problem === "P3"
+      ? spec.params.scheme === "explicit"
+        ? "params.scheme"
+        : "params.contrast"
+      : spec.problem === "P4"
+        ? "params.c"
+        : "params.D";
+  const model = buildProblemModel(spec);
+  if (!model.timeDependent) return;
+  const href = hReference(model);
+  const tau = model.tau(href);
+  if (tau === undefined) return;
+  const steps = model.horizon / tau;
+  c.atMost(path, steps, 2e6, "time steps T/τ of the stability-limited step");
+  c.atMost(path, nodesFor(model, href) * steps, 5e8, "reference-mesh node-steps (nodes × T/τ)");
+}
+
 /** Caps violated by a spec (empty = accepted). The paths are the spec's own parameter paths. */
 export function checkSpecLimits(spec: ProblemSpec): LimitIssue[] {
   const c = new Caps();
   collect(spec, c);
+  // Only when the plain caps passed: the analyzer must not be fed absurd sizes.
+  if (c.issues.length === 0) modelWork(spec, c);
   c.atLeast("tolerance", spec.tolerance, 1e-9, "tolerance");
   return c.issues;
 }

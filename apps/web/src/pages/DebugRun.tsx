@@ -65,7 +65,12 @@ export function DebugRun() {
           if (ev.type === "run.failed") setStatus("failed");
           if (ev.type === "run.cancelled") setStatus("cancelled");
         },
-        execution === "browser" ? { execute: { spec: spec as never, solver, poolSize } } : {},
+        {
+          onWarning: (m) => log(`! ${m}`),
+          ...(execution === "browser"
+            ? { execute: { spec: spec as never, solver, poolSize } }
+            : {}),
+        },
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

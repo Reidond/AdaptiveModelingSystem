@@ -29,6 +29,7 @@ scope.onmessage = async (ev) => {
       subtask: m.subtask,
       iteration: m.iteration,
       attempt: m.attempt,
+      ...(m.maxNodeSteps === undefined ? {} : { maxNodeSteps: m.maxNodeSteps }),
     } as Parameters<typeof solver.solve>[2]);
     const wallMs = m.solver === "demo" ? result.wallTimeMs : performance.now() - t0;
     scope.postMessage({ type: "done", id: m.id, result, wallMs });

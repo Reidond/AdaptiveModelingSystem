@@ -21,25 +21,43 @@ export function errorResponse(
   return c.json(errorBody(code, message, issues), status, headers);
 }
 
+/** Reads and discards the rest of the request body (bounded), without buffering it. */
+async function drain(c: Ctx, limit = 32 * 1024 * 1024): Promise<void> {
+  const body = c.req.raw.body;
+  if (!body) return;
+  const reader = body.getReader();
+  let seen = 0;
+  try {
+    while (seen < limit) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      seen += value.byteLength;
+    }
+  } catch {
+    /* the client went away */
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
 /** Reads and validates a JSON body with a Zod schema; failures become 400 `validation_error`. */
 export async function readBody<S extends z.ZodType>(
   c: Ctx,
   schema: S,
-  opts: { allowEmpty?: boolean } = {},
+  opts: { allowEmpty?: boolean; maxBytes?: number } = {},
 ): Promise<Body<z.output<S>>> {
   let input: unknown;
+  const maxBytes = opts.maxBytes ?? LIMITS.bodyBytes;
   const tooLarge = (): Body<never> => ({
     ok: false,
-    response: errorResponse(
-      c,
-      413,
-      "payload_too_large",
-      `Request body exceeds ${LIMITS.bodyBytes} bytes`,
-    ),
+    response: errorResponse(c, 413, "payload_too_large", `Request body exceeds ${maxBytes} bytes`),
   });
-  if (Number(c.req.header("content-length") ?? 0) > LIMITS.bodyBytes) return tooLarge();
+  if (Number(c.req.header("content-length") ?? 0) > maxBytes) {
+    await drain(c); // answering before the upload ends can reset the connection under the client
+    return tooLarge();
+  }
   const text = await c.req.text();
-  if (text.length > LIMITS.bodyBytes) return tooLarge();
+  if (text.length > maxBytes) return tooLarge();
   if (text.trim() === "" && opts.allowEmpty) input = {};
   else {
     try {
