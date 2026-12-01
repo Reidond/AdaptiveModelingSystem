@@ -486,8 +486,11 @@ async function executeSubtasks(
   const lanes = Math.max(1, Math.min(dispatcher.concurrency, compute.length));
   await Promise.all(Array.from({ length: compute.length ? lanes : 0 }, lane));
 
-  const wallMs = Math.max(0, now() - t0);
   const subtaskMs = timings.reduce((a, t) => a + t[2], 0);
+  // Simulated (synthetic) results carry modelled durations: report them as a serial run so the
+  // trace stays deterministic. Real results are timed against the clock.
+  const modelled = results.size > 0 && [...results.values()].every((r) => r.simulated);
+  const wallMs = modelled ? subtaskMs : Math.max(0, now() - t0);
   const stats: ExecutionStats = {
     wallMs,
     subtaskMs,

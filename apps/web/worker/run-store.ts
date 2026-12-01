@@ -160,6 +160,9 @@ export async function touchRun(
     status?: RunState;
     currentIteration?: number;
     startedAt?: number;
+    /** Live dashboard data: latest strategy S and efficiency E (replaced by the final summary). */
+    summary?: unknown;
+    efficiency?: unknown;
   } = {},
 ): Promise<void> {
   const sets = ["heartbeat_at = ?"];
@@ -175,6 +178,14 @@ export async function touchRun(
   if (patch.startedAt !== undefined) {
     sets.push("started_at = COALESCE(started_at, ?)");
     args.push(patch.startedAt);
+  }
+  if (patch.summary !== undefined) {
+    sets.push("summary = ?");
+    args.push(JSON.stringify(patch.summary));
+  }
+  if (patch.efficiency !== undefined) {
+    sets.push("efficiency = ?");
+    args.push(JSON.stringify(patch.efficiency));
   }
   await db
     .prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`)

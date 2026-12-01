@@ -84,13 +84,12 @@ export class FanOutDispatcher implements SubtaskDispatcher {
       const t0 = Date.now();
       const reply = await withRetry(() => svc.run(call));
       const roundTrip = Date.now() - t0;
-      // The callee's own measurement excludes dispatch overhead; never report more than the
-      // round trip (a defensive bound against timer queueing in serialized environments).
+      // The callee's own measurement excludes dispatch overhead; fall back to the round trip when
+      // the callee's clock did not advance, and never report more than the round trip.
+      const own = reply.wallMs > 0 ? reply.wallMs : roundTrip;
       const wallMs =
-        this.solver === "demo"
-          ? reply.wallMs
-          : Math.min(reply.wallMs, Math.max(roundTrip, reply.wallMs > 0 ? 0 : roundTrip));
-      return { result: reply.result, wallMs: wallMs || roundTrip, resource, executedOn: "fanout" };
+        this.solver === "demo" ? reply.wallMs : Math.min(own, Math.max(roundTrip, 1e-3));
+      return { result: reply.result, wallMs, resource, executedOn: "fanout" };
     } finally {
       this.free.push(lane);
     }
@@ -171,6 +170,7 @@ export class BrowserDispatcher implements SubtaskDispatcher {
       params: req.params as Record<string, unknown>,
       subtask: req.subtask,
     };
+    hooks.started("browser-cpu");
     const answer = await new Promise<BrowserTaskResult>((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(ticket);
@@ -182,13 +182,13 @@ export class BrowserDispatcher implements SubtaskDispatcher {
 
     const fallback = async (why: string): Promise<SubtaskOutcome> => {
       this.opt.onValidation?.(`${req.subtask.id}: ${why}; computed on the edge instead`);
-      const out = await this.inline.dispatch(req, hooks);
+      // The start was already announced when the task was published; run it silently on the edge.
+      const out = await this.inline.dispatch(req, { started() {} });
       return { ...out, executedOn: "edge-fallback" };
     };
     if (!answer.ok) {
       if (answer.error && answer.error !== "timeout" && answer.error !== "disposed") {
         // The client ran the solver and it failed: a genuine solver error, let the loop retry.
-        hooks.started(answer.resource ?? this.nextLane());
         throw new Error(answer.error);
       }
       return fallback(answer.error ?? "no result");
@@ -206,7 +206,6 @@ export class BrowserDispatcher implements SubtaskDispatcher {
     const resource = /^browser-cpu#\d{1,3}$/.test(answer.resource ?? "")
       ? (answer.resource as string)
       : this.nextLane();
-    hooks.started(resource);
     const every = this.opt.verifyEvery ?? 0;
     if (every > 0 && (this.seq + req.iteration) % every === 0) {
       // Spot check: re-compute on the edge and compare the headline scalars.

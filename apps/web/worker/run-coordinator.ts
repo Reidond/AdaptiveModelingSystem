@@ -414,7 +414,36 @@ export class RunCoordinator extends DurableObject<Env> {
         }
         await this.persistStrategy(runId, init.taskId, next);
         this.write("checkpoint", JSON.stringify(next));
-        await withRetry(() => touchRun(db, runId, { currentIteration: next.nextIteration }));
+        const latest = next.trace.filter((r) => r.status === "ok").at(-1);
+        await withRetry(() =>
+          touchRun(db, runId, {
+            currentIteration: next.nextIteration,
+            ...(latest
+              ? {
+                  summary: {
+                    live: true,
+                    strategy: {
+                      method: latest.method,
+                      h: latest.h,
+                      tau: latest.tau ?? null,
+                      level: latest.level,
+                      tier: latest.tier,
+                      subtasks: latest.subtasks,
+                      resources: latest.resources,
+                      threads: latest.threads,
+                      schedulerMode: latest.schedulerMode,
+                    },
+                    results: {
+                      error: latest.error,
+                      timeMs: latest.timeMs,
+                      criteria: latest.criteria,
+                    },
+                  },
+                  efficiency: next.last?.efficiency,
+                }
+              : {}),
+          }),
+        );
         await this.ctx.storage.setAlarm(Date.now() + this.watchdogMs());
         if (delay > 0) await new Promise((r) => setTimeout(r, delay));
       },
