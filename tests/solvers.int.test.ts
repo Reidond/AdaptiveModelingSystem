@@ -382,6 +382,11 @@ describe("P5 — multilayer optics (TMM)", () => {
     expect(field.shape).toEqual([401, 300]);
     expect(field.data).toHaveLength(401 * 300);
     expect(field.data.every((v: number) => Number.isFinite(v) && v >= 0)).toBe(true);
+    expect(series(out, "λ of |E| map").y).toEqual(series(out, "T(λ)").x);
+    // the dense reference scan keeps the map at the uniform 401-wavelength grid
+    const ref = solve("P5", "reference", {}, ["--summary"]).result;
+    expect(ref.scalars.samples).toBe(4001);
+    expect(ref.fields[0].shape).toEqual([401, 300]);
     const nz = series(out, "n(z)");
     expect(nz.y.filter((n) => n === 1.5)).toHaveLength(2);
     expect(new Set(nz.y)).toEqual(new Set([1, 1.5, 2, 1.7, 1.4]));

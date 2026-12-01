@@ -104,7 +104,11 @@ export class DiffusionEngine {
   private rhs: Float64Array = new Float64Array(0);
   private un: Float64Array = new Float64Array(0);
   private readonly tri = new TridiagonalSolver();
-  private kCache = new Map<number, { x1: number; k: number }>();
+  /** max_j (c_{j−1} + c_j) / (2 V_j) of the current mesh (CFL number per unit Δt). */
+  private maxRate = 0;
+  private capacity = 0;
+  private prevX: Float64Array = new Float64Array(0);
+  private prevK: Float64Array = new Float64Array(0);
 
   constructor(private readonly cfg: EngineConfig) {}
 
@@ -115,33 +119,47 @@ export class DiffusionEngine {
     this.u = u;
     this.n = mesh.lev.length;
     const n = this.n;
-    if (this.c.length !== n) {
-      this.kc = new Float64Array(n);
-      this.c = new Float64Array(n);
-      this.vol = new Float64Array(n + 1);
-      this.lower = new Float64Array(n + 1);
-      this.diag = new Float64Array(n + 1);
-      this.upper = new Float64Array(n + 1);
-      this.rhs = new Float64Array(n + 1);
-      this.un = new Float64Array(n + 1);
+    if (n + 1 > this.capacity) {
+      // Scratch arrays only grow (geometrically), so re-meshing does not reallocate every time.
+      const cap = Math.max(n + 1, Math.ceil(this.capacity * 1.5));
+      this.capacity = cap;
+      this.kc = new Float64Array(cap);
+      this.c = new Float64Array(cap);
+      this.vol = new Float64Array(cap);
+      this.lower = new Float64Array(cap);
+      this.diag = new Float64Array(cap);
+      this.upper = new Float64Array(cap);
+      this.rhs = new Float64Array(cap);
+      this.un = new Float64Array(cap);
     }
     const x = this.x;
-    // Cells that survive a re-mesh keep their conductivity (keyed by their left node).
-    const previous = this.kCache;
-    const next = new Map<number, { x1: number; k: number }>();
+    // Cells that survive a re-mesh keep their conductivity: both meshes are sorted, so a single
+    // merge walk over the previous (x, k) finds cells with identical end nodes.
+    const prevX = this.prevX;
+    const prevK = this.prevK;
+    const prevN = prevK.length;
+    let j = 0;
     for (let i = 0; i < n; i++) {
       const x0 = x[i] as number;
       const x1 = x[i + 1] as number;
-      const hit = previous.get(x0);
-      const k = hit && hit.x1 === x1 ? hit.k : this.cfg.conductivity(x0, x1);
-      next.set(x0, { x1, k });
+      while (j < prevN && (prevX[j] as number) < x0) j++;
+      const k =
+        j < prevN && prevX[j] === x0 && prevX[j + 1] === x1
+          ? (prevK[j] as number)
+          : this.cfg.conductivity(x0, x1);
       this.kc[i] = k;
       this.c[i] = k / (x1 - x0);
     }
-    this.kCache = next;
+    this.prevX = x;
+    this.prevK = Float64Array.from(this.kc.subarray(0, n));
+    let maxRate = 0;
     for (let j = 1; j < n; j++) {
-      this.vol[j] = 0.5 * ((x[j + 1] as number) - (x[j - 1] as number));
+      const v = 0.5 * ((x[j + 1] as number) - (x[j - 1] as number));
+      this.vol[j] = v;
+      const rate = ((this.c[j - 1] as number) + (this.c[j] as number)) / (2 * v);
+      if (rate > maxRate) maxRate = rate;
     }
+    this.maxRate = maxRate;
   }
 
   get nodes(): number {
@@ -154,18 +172,12 @@ export class DiffusionEngine {
 
   /** max_j Δt·(c_{j−1} + c_j) / (2 V_j) — the explicit-Euler CFL number (αΔt/Δx² on uniform meshes). */
   cfl(dt: number): number {
-    const { c, vol } = this;
-    let m = 0;
-    for (let j = 1; j < this.n; j++) {
-      const r = ((c[j - 1] as number) + (c[j] as number)) / (2 * (vol[j] as number));
-      if (r > m) m = r;
-    }
-    return dt * m;
+    return dt * this.maxRate;
   }
 
   /** Largest Δt with CFL number ≤ `limit` on the current mesh. */
   stableDt(limit: number): number {
-    return limit / this.cfl(1);
+    return limit / this.maxRate;
   }
 
   stepExplicit(dt: number): void {

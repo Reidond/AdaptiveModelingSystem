@@ -13,6 +13,7 @@
 import type { ModelResult } from "../control.ts";
 import type { SolveContext } from "../modules.ts";
 import type { ProblemSpecOf } from "../problems.ts";
+import { linspace } from "./math.ts";
 import { recommendFor } from "./recommend.ts";
 import { checkpoint, SolverInputError, timed } from "./runtime.ts";
 import {
@@ -67,6 +68,8 @@ export function runP5(
   let samples: SpectralSamples | undefined;
   let map: Float64Array = new Float64Array(0);
   let zGrid: Float64Array = new Float64Array(0);
+  /** Wavelengths of the |E| map: the sample grid (the reference uses the uniform `samples` grid). */
+  let mapLambda: number[] = [];
   const run = timed(ctx, () => {
     if (variant === "reference") {
       samples = uniformSamples(stack, lo, hi, p.referenceSamples);
@@ -79,10 +82,10 @@ export function runP5(
       });
     }
     checkpoint(ctx, 0.5, "field-map");
-    const nl = samples.lambda.length;
-    map = new Float64Array(nl * nz);
-    for (let i = 0; i < nl; i++) {
-      const f = fieldAt(stack, samples.lambda[i] as number, pts);
+    mapLambda = variant === "reference" ? Array.from(linspace(lo, hi, p.samples)) : samples.lambda;
+    map = new Float64Array(mapLambda.length * nz);
+    for (let i = 0; i < mapLambda.length; i++) {
+      const f = fieldAt(stack, mapLambda[i] as number, pts);
       map.set(f.absE, i * nz);
       if (i === 0) zGrid = f.z;
     }
@@ -118,13 +121,14 @@ export function runP5(
   let eMaxLambda = lo;
   let eMaxZ = 0;
   let eSum = 0;
-  for (let i = 0; i < nl; i++) {
+  const nMap = mapLambda.length;
+  for (let i = 0; i < nMap; i++) {
     for (let q = 0; q < nz; q++) {
       const v = map[i * nz + q] as number;
       eSum += v;
       if (v > eMax) {
         eMax = v;
-        eMaxLambda = s.lambda[i] as number;
+        eMaxLambda = mapLambda[i] as number;
         eMaxZ = zGrid[q] as number;
       }
     }
@@ -183,7 +187,7 @@ export function runP5(
       fieldMaxLambdaNm: eMaxLambda,
       fieldMaxZNm: eMaxZ,
       fieldMaxLayer: eMaxLayer + 1,
-      fieldMeanAbsE: eSum / Math.max(1, nl * nz),
+      fieldMeanAbsE: eSum / Math.max(1, nMap * nz),
       extrema: extrema.length,
       peakErrorNm: peakErrorNm ?? -1,
       missedPeaks,
@@ -199,6 +203,12 @@ export function runP5(
       },
       { name: "n(z)", x: stepZ, y: stepN, unit: { x: "nm", y: "n" } },
       {
+        name: "λ of |E| map",
+        x: mapLambda.map((_, i) => i),
+        y: mapLambda,
+        unit: { x: "index", y: "nm" },
+      },
+      {
         name: "z grid",
         x: Array.from(zGrid, (_, i) => i),
         y: Array.from(zGrid),
@@ -211,7 +221,7 @@ export function runP5(
         unit: { x: "nm", y: "n" },
       },
     ],
-    fields: [{ name: "|E|(λ,z)", shape: [nl, nz], data: Array.from(map) }],
+    fields: [{ name: "|E|(λ,z)", shape: [nMap, nz], data: Array.from(map) }],
     wallTimeMs: run.ms,
     simulated: false,
     meta: {

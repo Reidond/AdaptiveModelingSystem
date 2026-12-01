@@ -37,9 +37,15 @@ export function checkpoint(
   throwIfAborted(ctx);
 }
 
-/** Monotonic-ish millisecond clock: the injected one, else `Date.now`. */
+/** `performance.now` where the platform has it (Node, browsers, Workers), else `Date.now`. */
+const platformClock: () => number = (() => {
+  const perf = (globalThis as { performance?: { now(): number } }).performance;
+  return perf && typeof perf.now === "function" ? () => perf.now() : Date.now;
+})();
+
+/** Millisecond clock: the injected `ctx.now`, else the platform's monotonic clock. */
 export function clockOf(ctx: SolveContext): () => number {
-  return ctx.now ?? Date.now;
+  return ctx.now ?? platformClock;
 }
 
 /** Runs `fn` and returns its value with the elapsed wall time in ms. */
