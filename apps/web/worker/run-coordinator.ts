@@ -33,10 +33,10 @@ import type {
   RunOptions,
   RunState,
 } from "../shared/api.ts";
+import { createRegistry } from "../shared/registry.ts";
 import { BrowserDispatcher, FanOutDispatcher } from "./execution/dispatchers.ts";
 import { D1KnowledgeBase } from "./kb/d1-kb.ts";
 import { LIMITS } from "./lib/limits.ts";
-import { createRegistry } from "./lib/registry.ts";
 import { resourcesFor } from "./lib/resources.ts";
 import { withRetry } from "./lib/retry.ts";
 import { saveIteration, touchRun } from "./run-store.ts";

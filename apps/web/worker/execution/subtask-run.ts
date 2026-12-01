@@ -8,7 +8,7 @@
  */
 import type { MethodId, MethodParams, ModelResult, ProblemSpec, Subtask } from "@ams/core";
 import type { SolverMode } from "../../shared/api.ts";
-import { createRegistry } from "../lib/registry.ts";
+import { createRegistry } from "../../shared/registry.ts";
 
 /** Everything a subtask invocation needs (JSON-serializable; also the browser pool's input). */
 export interface SubtaskCall {

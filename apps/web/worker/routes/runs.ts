@@ -16,10 +16,10 @@ import { ComplexityEstimatorImpl, ProblemAnalyzerImpl, validateProblemSpec } fro
 import { Hono } from "hono";
 import { z } from "zod";
 import type { BrowserTaskResult, RunOptions } from "../../shared/api.ts";
+import { createRegistry } from "../../shared/registry.ts";
 import { type Ctx, clientIp, errorResponse, hashIp, readBody } from "../lib/http.ts";
 import { checkSpecLimits, LIMITS } from "../lib/limits.ts";
 import { rateLimit } from "../lib/ratelimit.ts";
-import { createRegistry } from "../lib/registry.ts";
 import { resourcesFor } from "../lib/resources.ts";
 import { withRetry } from "../lib/retry.ts";
 import type { RunCoordinator, RunInit } from "../run-coordinator.ts";

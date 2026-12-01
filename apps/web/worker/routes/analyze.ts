@@ -8,11 +8,11 @@ import {
 } from "@ams/core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { createRegistry } from "../../shared/registry.ts";
 import { D1KnowledgeBase } from "../kb/d1-kb.ts";
 import { type Ctx, errorResponse, readBody } from "../lib/http.ts";
 import { checkSpecLimits, LIMITS } from "../lib/limits.ts";
 import { rateLimit } from "../lib/ratelimit.ts";
-import { createRegistry } from "../lib/registry.ts";
 import { resourcesFor } from "../lib/resources.ts";
 
 const round = (x: number, digits = 6): number => {
