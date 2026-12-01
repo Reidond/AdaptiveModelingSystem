@@ -182,7 +182,10 @@ export interface SubtaskResultInput {
 /** Packs a subtask run into the `ModelResult` contract (`simulated: false`, `meta.solver: "real"`). */
 export function subtaskResult(input: SubtaskResultInput): ModelResult {
   const scalars: Record<string, number> = {};
-  for (const [k, v] of Object.entries(input.scalars)) scalars[k] = finite(v);
+  // `error` stays raw: a NaN/∞ error must reach the solver wrapper, which rejects it — clamping it
+  // to a large finite number (as `finite` does for the informational scalars) would let a broken
+  // solve pass as a (terrible but valid) result.
+  for (const [k, v] of Object.entries(input.scalars)) scalars[k] = k === "error" ? v : finite(v);
   return {
     problem: input.problem,
     method: input.method,

@@ -122,6 +122,101 @@ describe("non-finite numerics never become a result", () => {
   });
 });
 
+/**
+ * The P4 error used to be evaluated at the solver's nodes only. A mesh that samples the initial
+ * mode where it vanishes (16 intervals for the mode m = 16: sin(16π·i/16) = 0 at every node) gives
+ * a numerical field of exactly 0 and a reference that is 0 at the same points: error ≈ 1e-15, and
+ * the loop "converged" on garbage. The error is now measured against the continuous reference on
+ * an independent sampling grid, meshes that cannot resolve the mode are never proposed, and a
+ * Richardson estimate counts only once the coarse grid resolves it.
+ */
+describe("meshes that cannot resolve the solution (P4 standing mode)", () => {
+  const UNRESOLVED = { problem: "P4", params: { grid: 16, mode: { m: 16, n: 1 } } };
+  const band = (h: number) =>
+    JSON.stringify({
+      id: "S-0",
+      subdomain: [
+        [0, 1],
+        [0, 1],
+      ],
+      params: { h },
+    });
+
+  it("the whole-problem solver refuses a grid whose nodes are all at zeros of the mode", () => {
+    const r = ams(["subtask", tmpJson(UNRESOLVED)]);
+    expect(r.code).toBe(1);
+    expect(parse(r.stdout).error.message).toMatch(/cannot represent the mode/);
+  });
+
+  it("a subtask on that mesh reports an error of ~1, not ~1e-15; a resolving mesh a small one", () => {
+    const coarse = parse(ams(["subtask", tmpJson(UNRESOLVED), "--subtask", band(1 / 16)]).stdout);
+    expect(coarse.scalars.error).toBeGreaterThan(0.5);
+    expect(coarse.scalars.pointsPerHalfWave).toBeLessThan(2);
+    const fine = parse(ams(["subtask", tmpJson(UNRESOLVED), "--subtask", band(1 / 128)]).stdout);
+    expect(fine.scalars.pointsPerHalfWave).toBeGreaterThanOrEqual(6);
+    expect(fine.scalars.error).toBeGreaterThan(1e-9); // a real measurement, never the blind ~0
+    expect(fine.scalars.error).toBeLessThan(0.05);
+    // refining the mesh reduces the error (second-order scheme)
+    const mid = parse(ams(["subtask", tmpJson(UNRESOLVED), "--subtask", band(1 / 64)]).stdout);
+    expect(mid.scalars.error).toBeGreaterThan(fine.scalars.error);
+  });
+
+  it("the loop never picks a mesh below 6 points per half-wavelength and converges on a real error", {
+    timeout: 120_000,
+  }, () => {
+    // the spec's own grid (65 intervals) has only 4 points per half-wavelength; its pilot would be
+    // the 16-interval mesh above
+    const spec = { problem: "P4", tolerance: 0.05, params: { grid: 65, mode: { m: 16, n: 1 } } };
+    const r = ams(["run", tmpJson(spec)]);
+    expect(r.code).toBe(0);
+    const out = parse(r.stdout);
+    expect(out.status).toBe("converged");
+    const hResolve = 1 / 16 / 6;
+    for (const row of out.trace as Json[]) {
+      expect(row.h, `iteration ${row.iteration}`).toBeLessThanOrEqual(hResolve * (1 + 1e-9));
+      if (row.status === "ok") expect(row.error).toBeGreaterThan(1e-9);
+    }
+    const last = out.trace.at(-1) as Json;
+    expect(last.error).toBeLessThanOrEqual(0.05);
+  });
+
+  it("a mode no accepted grid can resolve is a solver input error, not a run", () => {
+    const spec = { problem: "P4", params: { grid: 16, mode: { m: 100, n: 1 } } };
+    expect(ams(["subtask", tmpJson(spec)]).code).toBe(1);
+  });
+});
+
+describe("a non-finite subtask error is never clamped into a result", () => {
+  // k = 1e300 overflows the conductivities: the solution is NaN. The informational scalars used to
+  // be clamped to ~1.8e308 (finite!), which let the NaN error through as a huge but valid number.
+  const OVERFLOW = {
+    problem: "P3",
+    params: { kScale: 1e300, contrast: 1e10, steps: 50, referenceNodes: 64, coarseNodes: 16 },
+  };
+
+  it("ams subtask (whole problem and band) rejects it", () => {
+    for (const args of [[], ["--subtask", JSON.stringify({ id: "S-0", subdomain: [[0, 1]] })]]) {
+      const r = ams(["subtask", tmpJson(OVERFLOW), ...args]);
+      expect(r.code, args.join(" ")).toBe(1);
+      expect(parse(r.stdout).error.message).toMatch(/not finite/);
+    }
+  });
+
+  it("ams run ends failed: no row reports a finite error for a NaN solution", {
+    timeout: 60_000,
+  }, () => {
+    const r = ams(["run", tmpJson(OVERFLOW), "--max-iterations", "3"]);
+    expect(r.code).toBe(1);
+    const out = parse(r.stdout);
+    expect(out.status).toBe("failed");
+    for (const row of out.trace as Json[]) {
+      expect(row.status).toBe("solver-error");
+      expect(row.error).toBeNull();
+    }
+    expect(JSON.stringify(out)).not.toMatch(/1\.79e\+?308|1\.7976931348623157e\+?308/);
+  });
+});
+
 describe("work meter inside the solvers (ams subtask --max-node-steps)", () => {
   it("stops a diffusion solve whose projected work exceeds the budget", () => {
     // D = 1e10 makes the explicit-stable step astronomically small: the projection refuses at once.

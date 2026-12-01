@@ -559,6 +559,10 @@ const OVERSIZED: [name: string, spec: Json, path: string][] = [
     "params.layers",
   ],
   ["P5 wavelength range", { problem: "P5", params: { lambda: [1, 800] } }, "params.lambda"],
+  // a standing mode that even the largest accepted grid cannot resolve (< 4 points per half-wave)
+  ["P4 unresolvable mode", { problem: "P4", params: { mode: { m: 100, n: 1 } } }, "params.mode"],
+  // e^{γT/2} must stay far from the double range (the over-damped amplitude)
+  ["P4 damping exponent γT/2", { problem: "P4", params: { gamma: 5000 } }, "params.gamma"],
   ["P6 subtasks", { problem: "P6", params: { subtasks: 1_000_000 } }, "params.subtasks"],
   ["P6 mesh", { problem: "P6", params: { mesh: 1_000_000 } }, "params.mesh"],
 ];
@@ -679,6 +683,30 @@ describe("extreme coefficients never become a CPU blow-up", () => {
         }
       }
     }
+  });
+});
+
+describe("meshes that cannot resolve the solution", () => {
+  it("a P4 run whose own grid aliases the mode converges on a real error, on a resolving mesh", {
+    timeout: RUN_TIMEOUT,
+  }, async () => {
+    // 65 intervals = 4 points per half-wavelength for m = 16; the pilot (÷4) would be 16 intervals,
+    // where sin(16π·i/16) = 0 at every node.
+    const spec = { problem: "P4", tolerance: 0.05, params: { grid: 65, mode: { m: 16, n: 1 } } };
+    const created = await createRun(spec, { execution: "edge", maxIterations: 6 });
+    expect(created.status).toBe(202);
+    const id = created.json.id as string;
+    const run = await waitForRun(id, RUN_TIMEOUT - 10_000);
+    expect(run.status).toBe("succeeded");
+    expect(run.outcome).toBe("converged");
+    const rows = (await api("GET", `/api/runs/${id}/iterations`)).json.iterations as Json[];
+    for (const r of rows) {
+      expect(r.h, `iteration ${r.iteration}`).toBeLessThanOrEqual((1 / 16 / 6) * (1 + 1e-9));
+      if (r.error !== null) expect(r.error).toBeGreaterThan(1e-9); // never the blind ~1e-15
+    }
+    const res = await api("GET", `/api/runs/${id}/result`);
+    expect(res.json.result.scalars.error).toBeGreaterThan(1e-9);
+    expect(res.json.result.scalars.error).toBeLessThanOrEqual(0.05);
   });
 });
 

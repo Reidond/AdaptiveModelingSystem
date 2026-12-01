@@ -285,7 +285,16 @@ export class SimpleResultAggregator implements ResultAggregator {
     if (partials.length === 0) throw new Error("no partial results to aggregate");
     const areas = partials.map((p) => p.scalars.area ?? 1);
     const total = sum(areas) || 1;
-    const err2 = sum(partials.map((p, i) => (areas[i] ?? 1) * (p.scalars.error ?? 0) ** 2)) / total;
+    const errors = partials.map((p) => p.scalars.error ?? 0);
+    if (!errors.every((e) => Number.isFinite(e) && e >= 0)) {
+      throw new Error("a subtask error is not a finite, non-negative number");
+    }
+    // Area-weighted L2, scaled by the largest error so Σ area·e² cannot overflow for huge (finite)
+    // errors: the aggregate is always a finite number, never ∞ / NaN.
+    const maxErr = Math.max(...errors);
+    const ratio2 =
+      maxErr > 0 ? sum(areas.map((a, i) => a * ((errors[i] as number) / maxErr) ** 2)) / total : 0;
+    const err2Root = maxErr * Math.sqrt(ratio2);
     const counts = new Map<MethodId, number>();
     for (const p of partials) counts.set(p.method, (counts.get(p.method) ?? 0) + 1);
     const method =
@@ -294,8 +303,8 @@ export class SimpleResultAggregator implements ResultAggregator {
       problem: spec.problem,
       method,
       scalars: {
-        error: Math.sqrt(err2),
-        maxSubdomainError: Math.max(...partials.map((p) => p.scalars.error ?? 0)),
+        error: err2Root,
+        maxSubdomainError: maxErr,
         nodes: sum(partials.map((p) => p.scalars.nodes ?? 0)),
         memoryMB: sum(partials.map((p) => p.scalars.memoryMB ?? 0)),
       },
@@ -345,6 +354,18 @@ interface Execution {
   message?: string;
   /** The failure was the work budget (a strategy problem, not a broken method). */
   workBudget?: boolean;
+}
+
+/** Names the first scalar of a subtask result that the loop cannot use, else `undefined`. */
+function unusableScalar(result: ModelResult): string | undefined {
+  const { error, nodes, memoryMB, area } = result.scalars;
+  if (typeof error !== "number" || !Number.isFinite(error) || error < 0) {
+    return `error (${String(error)})`;
+  }
+  for (const [name, v] of Object.entries({ nodes, memoryMB, area })) {
+    if (v !== undefined && !Number.isFinite(v)) return `${name} (${String(v)})`;
+  }
+  return undefined;
 }
 
 /**
@@ -495,6 +516,11 @@ async function executeSubtasks(
         );
         resource = outcome.resource;
         if (!startedEmitted) emit({ phase: "start", executedOn: outcome.executedOn });
+        // A result the aggregator, the monitor and the KB can use: finite, non-negative error and
+        // finite work counts. Anything else is a failed subtask (retry / block / decide again) —
+        // never clamped to a number, never carried into E or K.
+        const bad = unusableScalar(outcome.result);
+        if (bad) throw new Error(`subtask result has an unusable ${bad}`);
         results.set(node.id, outcome.result);
         const ms = Math.max(outcome.wallMs, 1e-3);
         actual[node.id] = ms;
@@ -600,7 +626,8 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
   const href = hReference(model);
   let pilot = deps.pilot ?? 4;
   while (pilot > 1 && Math.min(...axisNodesFor(model, href * pilot)) < 8) pilot /= 2;
-  let meshStep = href * pilot;
+  // The pilot mesh must still resolve the solution (no aliased "convergence" on a too-coarse mesh).
+  let meshStep = Math.min(href * pilot, model.hResolve ?? Number.POSITIVE_INFINITY);
 
   const events: RunEvent[] = [];
   const trace: IterationRow[] = [];

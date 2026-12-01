@@ -140,6 +140,16 @@ function collect(spec: ProblemSpec, c: Caps): void {
       c.atMost("params.Lx", aspect, 10, "rectangle aspect ratio");
       c.atMost("params.c", p.c, 1e4, "wave speed c");
       c.atMost("params.gamma", p.gamma, 1e6, "damping γ");
+      // e^{γT/2} must stay far from the double range (the over-damped amplitude uses it).
+      c.atMost("params.gamma", (p.gamma * tEnd) / 2, 500, "damping exponent γ·T/2");
+      // The largest grid the system may use must still resolve the initial mode (≥ 4 points per
+      // half-wavelength; the engine itself insists on 6): otherwise no strategy can be accurate.
+      c.atLeast(
+        "params.mode",
+        Math.min(gridMax / p.mode.m, (gridMax * p.Ly) / p.Lx / p.mode.n),
+        4,
+        "grid points per half-wavelength of the mode at the largest grid",
+      );
       c.atMost("params.grid", p.grid, 128, "grid intervals per axis");
       c.atMost("params.adaptive.maxDoublings", gridMax, 256, "largest adaptive grid");
       for (const n of new Set([p.grid, gridMax])) {

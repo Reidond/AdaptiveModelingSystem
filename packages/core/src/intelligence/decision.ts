@@ -382,6 +382,8 @@ export class StrategyGenerator {
         const perAxis = axisNodesFor(model, href * mult);
         if (Math.min(...perAxis) < 8) continue;
         if (nodesFor(model, href * mult) > 5_000_000) continue;
+        // never propose a mesh that cannot resolve the solution (it would "converge" on aliasing)
+        if (model.hResolve !== undefined && href * mult > model.hResolve * (1 + 1e-9)) continue;
         for (const level of LEVELS)
           for (const set of RESOURCE_SETS) make(entry.id, mult, level, set);
       }
