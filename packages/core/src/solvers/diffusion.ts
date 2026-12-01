@@ -19,7 +19,7 @@
 import type { SolveContext } from "../modules.ts";
 import type { CellAction, CellState, DxController, MeshState } from "./controller.ts";
 import { TridiagonalSolver } from "./math.ts";
-import { checkpoint, throwIfAborted } from "./runtime.ts";
+import { checkpoint, SolverInputError, throwIfAborted } from "./runtime.ts";
 
 export type Scheme = "explicit" | "backward-euler" | "crank-nicolson";
 
@@ -43,6 +43,11 @@ export interface DyadicSpec {
  * halves, the achievable bounds are `dxFinest ∈ [hMin, 2·hMin)` and `dxBase ≤ hMax`.
  */
 export function dyadicSpec(a: number, b: number, hMin: number, hMax: number): DyadicSpec {
+  if (!(hMin > 0) || !(hMax >= hMin)) {
+    throw new SolverInputError(
+      `adaptive mesh needs 0 < hMin ≤ hMax (got hMin = ${hMin}, hMax = ${hMax})`,
+    );
+  }
   const len = b - a;
   const l0 = Math.max(0, Math.floor(Math.log2(hMax / hMin) + 1e-9));
   const hb0 = hMin * 2 ** l0;

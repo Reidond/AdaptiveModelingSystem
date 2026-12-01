@@ -77,6 +77,12 @@ export function runP1(
   if (times[0] !== undefined && times[0] <= t0) {
     throw new SolverInputError(`report times must exceed t0 = ${t0}`);
   }
+  const sigmaEnd = Math.sqrt(2 * D * (times[times.length - 1] as number));
+  if (!(a < 0 && b > 0) || Math.min(-a, b) < 6 * sigmaEnd) {
+    throw new SolverInputError(
+      `domain [${a}, ${b}] must contain 0 with at least 6σ = ${(6 * sigmaEnd).toPrecision(3)} on each side (the analytic reference is the infinite-domain Gaussian)`,
+    );
+  }
   for (const x of p.probes) {
     if (x < a || x > b) throw new SolverInputError(`probe x = ${x} lies outside [${a}, ${b}]`);
   }

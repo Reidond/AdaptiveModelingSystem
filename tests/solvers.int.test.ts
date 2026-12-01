@@ -660,6 +660,48 @@ describe("ams solve — CLI behaviour and error handling", () => {
     expect(JSON.parse(nested.stdout).error.issues[0].path).toBe("params.layers.0.n");
   });
 
+  it("rejects parameter combinations the solvers cannot run (exit 1, invalid_input)", () => {
+    const cases: Array<[string[], string]> = [
+      [["solve", "P2", "--params", JSON.stringify({ domain: [0, 2] })], "P2 supports the domain"],
+      [["solve", "P1", "--params", JSON.stringify({ domain: [-0.1, 0.1] })], "must contain 0"],
+      [["solve", "P1", "--params", JSON.stringify({ times: [0.0005] })], "must exceed t0"],
+      [["solve", "P1", "--params", JSON.stringify({ probes: [3] })], "outside"],
+      [
+        [
+          "solve",
+          "P2",
+          "--variant",
+          "adaptive",
+          "--params",
+          JSON.stringify({ hMin: 0.5, hMax: 0.1 }),
+        ],
+        "hMin",
+      ],
+    ];
+    for (const [args, fragment] of cases) {
+      const r = ams(args);
+      expect(r.code, args.join(" ")).toBe(1);
+      const err = JSON.parse(r.stdout).error;
+      expect(err.code).toBe("invalid_input");
+      expect(err.message).toContain(fragment);
+    }
+  });
+
+  it("a time budget also stops long P4 runs (--timeout-ms)", () => {
+    const r = ams([
+      "solve",
+      "P4",
+      "--variant",
+      "uniform",
+      "--params",
+      JSON.stringify({ grid: 700 }),
+      "--timeout-ms",
+      "100",
+    ]);
+    expect(r.code).toBe(3);
+    expect(r.elapsedMs).toBeLessThan(15_000);
+  });
+
   it("usage errors exit 2 with JSON on stderr", () => {
     const missing = ams(["solve"]);
     expect(missing.code).toBe(2);

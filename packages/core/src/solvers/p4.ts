@@ -21,7 +21,7 @@ import { relativePointError } from "../metrics/index.ts";
 import type { SolveContext } from "../modules.ts";
 import type { ProblemSpecOf } from "../problems.ts";
 import { linspace } from "./math.ts";
-import { checkpoint, clockOf, SolverInputError, throwIfAborted } from "./runtime.ts";
+import { checkpoint, clockOf, SolverInputError } from "./runtime.ts";
 import type { RunOverrides, Variant } from "./types.ts";
 
 type P4Params = ProblemSpecOf<"P4">["params"];
@@ -138,7 +138,7 @@ function leapfrog(
     prev = cur;
     cur = next;
     next = tmp;
-    if (step % checkpointEvery === 0) throwIfAborted(ctx);
+    if (step % checkpointEvery === 0) checkpoint(ctx, step / totalSteps, "time-step", { step });
   }
   let peak = 0;
   for (let k = 0; k < size; k++) peak = Math.max(peak, Math.abs(cur[k] as number));

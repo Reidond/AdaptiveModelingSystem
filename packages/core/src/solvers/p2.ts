@@ -25,7 +25,7 @@ import {
   uniformMesh,
 } from "./diffusion.ts";
 import { interpOnto, linspace, simpson } from "./math.ts";
-import { checkpoint, timed } from "./runtime.ts";
+import { checkpoint, SolverInputError, timed } from "./runtime.ts";
 import type { RunOverrides, Variant } from "./types.ts";
 
 /** Evaluation grid for the "max error" (shared by all variants for a fair comparison). */
@@ -70,7 +70,7 @@ export function runP2(
   const [a, b] = p.domain;
   if (a !== 0 || b !== 1) {
     // The spectral reference assumes [0, 1]; the numerical variants would work on any interval.
-    throw new RangeError("P2 supports the domain [0, 1] only (spectral reference)");
+    throw new SolverInputError("P2 supports the domain [0, 1] only (spectral reference)");
   }
   const { D, T } = p;
   const ic = (x: Float64Array): Float64Array => {
