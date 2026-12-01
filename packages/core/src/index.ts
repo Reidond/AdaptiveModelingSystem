@@ -16,3 +16,10 @@ export const PRODUCT_NAME = {
   en: "Intelligent Adaptive Numerical Modeling System",
   short: "AMS",
 } as const;
+
+// M2b — intelligence core (analyzer, complexity, decomposition, decision engine, adaptive loop),
+// scheduler + resource manager, virtual cluster, in-memory knowledge base.
+export * from "./cluster/index.ts";
+export * from "./intelligence/index.ts";
+export * from "./kb/index.ts";
+export * from "./scheduler/index.ts";

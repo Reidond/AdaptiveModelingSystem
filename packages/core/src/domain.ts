@@ -53,6 +53,10 @@ export const TaskFeaturesSchema = z.object({
   coupling: z.number().min(0).optional(),
   dimension: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   multiphysics: z.boolean().optional(),
+  /** Accuracy target ε (copied from the spec's tolerance; M2b). */
+  accuracyTarget: z.number().positive().optional(),
+  /** Time budget in milliseconds (copied from the spec; M2b). */
+  timeBudgetMs: z.number().positive().optional(),
 });
 export type TaskFeatures = z.infer<typeof TaskFeaturesSchema>;
 

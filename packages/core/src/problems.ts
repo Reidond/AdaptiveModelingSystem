@@ -6,6 +6,7 @@
  * fully-specified input once normalized.
  */
 import { z } from "zod";
+import { TaskFeaturesSchema } from "./domain.ts";
 
 // ─────────────────────── common requirements ───────────────────────
 
@@ -31,6 +32,11 @@ const requirements = {
   tolerance: z.number().positive().default(1e-3),
   /** Wall-clock time budget in milliseconds. */
   timeBudgetMs: z.number().positive().default(60_000),
+  /**
+   * Optional user/fixture overrides of the extracted task characteristics X (M2b): lets a task
+   * declare e.g. its nonlinearity or heterogeneity explicitly. Absent → derived from the params.
+   */
+  featureOverrides: TaskFeaturesSchema.partial().optional(),
 };
 
 const positive = z.number().positive();
@@ -178,6 +184,8 @@ export const P6ParamsSchema = z.object({
   contrast: positive.max(1e6).default(1e6),
   /** Subtask count of the synthetic graph. */
   subtasks: z.number().int().positive().default(81),
+  /** Mesh points per axis of the 2D model domain (N = mesh²); thesis dashboard example: 120. */
+  mesh: z.number().int().min(8).default(120),
   /** Simulate processor counts beyond the real resource count on the virtual cluster. */
   useVirtualCluster: z.boolean().default(true),
   seed: z.number().int().default(1),
