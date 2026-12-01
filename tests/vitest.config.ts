@@ -1,0 +1,13 @@
+import { defineConfig } from "vitest/config";
+
+// Black-box integration tests: they spawn the `ams` CLI as a process and talk HTTP to a running
+// server (local `cf dev`, or any deployed URL via E2E_BASE_URL). No test imports product code.
+export default defineConfig({
+  test: {
+    include: ["tests/**/*.int.test.ts"],
+    globalSetup: ["tests/global-setup.ts"],
+    testTimeout: 30_000,
+    hookTimeout: 180_000,
+    fileParallelism: false,
+  },
+});
