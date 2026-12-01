@@ -20,7 +20,7 @@ import { type ProblemSpecOf, ProblemSpecSchema } from "../problems.ts";
 import { interpOnto, linspace, median } from "../solvers/math.ts";
 import { runP1 } from "../solvers/p1.ts";
 import { runP2 } from "../solvers/p2.ts";
-import { compareP3, P3_FINAL_SERIES, runP3 } from "../solvers/p3.ts";
+import { compareP3, runP3 } from "../solvers/p3.ts";
 import { runP4 } from "../solvers/p4.ts";
 import { runP5, stackOf } from "../solvers/p5.ts";
 import { checkpoint, clockOf } from "../solvers/runtime.ts";
@@ -979,6 +979,3 @@ export async function runExperiment(
   checkpoint(ctx, 1, id);
   return { ...body, wallTimeMs: now() - t0 };
 }
-
-/** Keeps `Series` names addressable from tests without importing internals. */
-export const P3_PROFILE_SERIES = P3_FINAL_SERIES;

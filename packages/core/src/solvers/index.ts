@@ -6,7 +6,7 @@
 import type { ModelResult } from "../control.ts";
 import type { MethodParams } from "../domain.ts";
 import type { SolveContext, Solver } from "../modules.ts";
-import type { ProblemId, ProblemSpec, ProblemSpecOf } from "../problems.ts";
+import type { ProblemId, ProblemSpec } from "../problems.ts";
 import type { DxController } from "./controller.ts";
 import { runP1 } from "./p1.ts";
 import { runP2 } from "./p2.ts";
@@ -179,5 +179,3 @@ export const tmmSolver: Solver = {
 };
 
 export const solvers: readonly Solver[] = [fdmSolver, adaptiveFdmSolver, tmmSolver];
-
-export type { ProblemSpecOf };

@@ -509,6 +509,7 @@ export function march(engine: DiffusionEngine, opt: MarchOptions): MarchStats {
     }
     stats.nodeHistory.length = 1;
     stats.nodeHistory[0] = [opt.t0, engine.nodes];
+    stats.remeshes = 0;
     stats.nodesMin = engine.nodes;
     stats.nodesMax = engine.nodes;
   }
