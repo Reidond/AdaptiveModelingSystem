@@ -80,7 +80,13 @@ export function runP3(
   const adaptive = variant === "adaptive";
   const isReference = variant === "reference";
   const scheme: Scheme = isReference ? "crank-nicolson" : narrowScheme(o.scheme, p.scheme);
-  const dt = scheme === "explicit" ? p.T : p.T / p.steps;
+  // τ override (Θ.τ): the implicit step, or the upper bound of the CFL-limited explicit step. The
+  // reference is the trusted answer and ignores it.
+  if (o.tau !== undefined && !(Number.isFinite(o.tau) && o.tau > 0)) {
+    throw new SolverInputError("time step override tau must be a positive number");
+  }
+  const tau = isReference ? undefined : o.tau;
+  const dt = Math.min(p.T, tau ?? (scheme === "explicit" ? p.T : p.T / p.steps));
 
   const engine = new DiffusionEngine({ conductivity: (a, b) => profile.harmonic(a, b) });
   let dspec: DyadicSpec | undefined;
@@ -198,8 +204,8 @@ export function runP3(
       cflLimit: p.cflLimit,
       timeStepping:
         scheme === "explicit"
-          ? "explicit Euler, Δt = min over steps of CFL-limited Δt (αΔt/Δx² ≤ cflLimit)"
-          : `${scheme}, ${p.steps} equal steps${scheme === "crank-nicolson" ? ", Rannacher start" : ""}`,
+          ? `explicit Euler, Δt = min over steps of CFL-limited Δt (αΔt/Δx² ≤ cflLimit)${tau === undefined ? "" : `, Δt ≤ τ = ${tau}`}`
+          : `${scheme}, ${stats.steps} equal steps${tau === undefined ? "" : ` (τ = ${tau})`}${scheme === "crank-nicolson" ? ", Rannacher start" : ""}`,
       controller: controllerId ?? null,
       grid: dspec
         ? {

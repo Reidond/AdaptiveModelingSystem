@@ -67,7 +67,7 @@ async function run(argv: string[]): Promise<number> {
           "ams catalog problems",
           "ams catalog methods",
           "ams validate <file.json|->",
-          "ams solve <P1|P2|P3|P4|P5> [--params <json|@file>] [--variant <reference|uniform|coarse|adaptive>] [--summary]",
+          "ams solve <P1|P2|P3|P4|P5> [--params <json|@file>] [--variant <reference|uniform|coarse|adaptive>] [--tau <dt>] [--summary]",
           "ams experiment <t4.1|t4.2|t4.3|t4.4|t4.6|optics> [--summary]",
           "ams metrics <json|@file|->",
           ...INTELLIGENCE_USAGE,

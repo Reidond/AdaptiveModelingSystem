@@ -1,6 +1,9 @@
 /**
  * `ams solve <P1|P2|P3|P4|P5> [--params <json|@file>] [--variant <reference|uniform|coarse|adaptive>]
- *            [--tolerance <ε>] [--timeout-ms <ms>] [--no-compare] [--summary]`
+ *            [--tolerance <ε>] [--tau <Δt>] [--timeout-ms <ms>] [--no-compare] [--summary]`
+ *
+ * `--tau` overrides the time step of P1–P3 (`MethodParams.tau`; P3: the implicit step, or the upper
+ * bound of the CFL-limited explicit step).
  *
  * Prints `{ problem, variant, spec, result }` where `result` is a `ModelResult` (scalars, series,
  * fields, wall time, meta). `--summary` drops series/field arrays (keeps their names and sizes).
@@ -27,7 +30,7 @@ import {
   usageError,
 } from "./shared.ts";
 
-const VALUE_FLAGS = ["params", "variant", "tolerance", "timeout-ms"] as const;
+const VALUE_FLAGS = ["params", "variant", "tolerance", "tau", "timeout-ms"] as const;
 const KNOWN_FLAGS = [...VALUE_FLAGS, "summary", "no-compare"] as const;
 
 /** Replaces bulky arrays by their descriptors. */
@@ -119,6 +122,18 @@ export async function runSolve(argv: string[]): Promise<number> {
     }
   }
 
+  // time-step override
+  const rawTau = args.flags.get("tau");
+  let tau: number | undefined;
+  if (typeof rawTau === "string") {
+    tau = Number(rawTau);
+    if (!(Number.isFinite(tau) && tau > 0))
+      return usageError("usage", "--tau must be a positive number");
+    if (!["P1", "P2", "P3"].includes(spec.problem)) {
+      return invalidInput("unsupported_option", `--tau is not defined for ${spec.problem} (P1–P3)`);
+    }
+  }
+
   // run
   const started = performance.now();
   const controller = new AbortController();
@@ -130,7 +145,11 @@ export async function runSolve(argv: string[]): Promise<number> {
   try {
     const out = await solveProblem(
       spec,
-      { ...(variant ? { variant } : {}), compare: args.flags.get("no-compare") !== true },
+      {
+        ...(variant ? { variant } : {}),
+        compare: args.flags.get("no-compare") !== true,
+        ...(tau === undefined ? {} : { overrides: { tau } }),
+      },
       {
         now: () => performance.now(),
         signal: controller.signal,
