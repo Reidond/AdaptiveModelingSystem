@@ -12,7 +12,9 @@
   },
   "scripts": {
     "build": "esbuild cli/ams.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/ams.mjs --log-level=warning",
-    "typecheck": "tsc -p tsconfig.json && tsc -p cli/tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p cli/tsconfig.json",
+    "golden": "node scripts/generate-golden.mjs",
+    "golden:check": "node scripts/generate-golden.mjs --check"
   },
   "dependencies": {
     "zod": "^4.6.7"
