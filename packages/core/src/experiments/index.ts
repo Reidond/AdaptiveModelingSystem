@@ -17,6 +17,7 @@ import type { ModelResult } from "../control.ts";
 import { integralEfficiency, maxError } from "../metrics/index.ts";
 import type { SolveContext } from "../modules.ts";
 import { type ProblemSpecOf, ProblemSpecSchema } from "../problems.ts";
+import type { DxController } from "../solvers/controller.ts";
 import { interpOnto, linspace, median } from "../solvers/math.ts";
 import { runP1 } from "../solvers/p1.ts";
 import { runP2 } from "../solvers/p2.ts";
@@ -66,6 +67,10 @@ export interface ExperimentResult {
 }
 
 export interface ExperimentOptions {
+  /** t4.3: also run the adaptive variant steered by this Δx controller (e.g. the PPO policy). */
+  controller?: DxController;
+  /** t4.3: label of `controller` for the table row. */
+  controllerLabel?: string;
   /** Drop bulky arrays (spectra, field maps) from the output. */
   summary?: boolean;
   /** Timing repeats per variant (the reported time is the median). */
@@ -309,6 +314,9 @@ function t43(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
     const ref = medianRun(() => runP3(spec, "reference", ctx), repeat);
     const coarse = medianRun(() => runP3(spec, "coarse", ctx), repeat);
     const adaptive = medianRun(() => runP3(spec, "adaptive", ctx), repeat);
+    const rl = opt.controller
+      ? medianRun(() => runP3(spec, "adaptive", ctx, { controller: opt.controller }), repeat)
+      : null;
     const equalNodes = Math.max(8, Math.round(adaptive.scalars.Nx as number));
     const specEq = ProblemSpecSchema.parse({
       problem: "P3",
@@ -353,9 +361,15 @@ function t43(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
       adaptive,
       thesis.adaptive as unknown as Record<string, unknown>,
     );
+    if (rl) {
+      add(opt.controllerLabel ?? "Adaptive (RL policy Δx)", "adaptive-rl", rl, null);
+    }
     add(`Uniform, equal nodes (${equalNodes})`, "uniform-equal-nodes", uniformEq, null);
   });
   const adaptiveRows = rows.filter((r) => r.variant === "adaptive");
+  const rlRows = rows.filter((r) => r.variant === "adaptive-rl");
+  const meanOf = (list: Array<Record<string, unknown>>, key: string): number =>
+    list.reduce((a, r) => a + (r[key] as number), 0) / Math.max(1, list.length);
   const coarseRows = rows.filter((r) => r.variant === "coarse");
   const eqRows = rows.filter((r) => r.variant === "uniform-equal-nodes");
   return {
@@ -392,6 +406,26 @@ function t43(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
       alpha,
       beta,
       adaptiveL2PercentMax: Math.max(...adaptiveRows.map((r) => r.l2Percent as number)),
+      ...(rlRows.length
+        ? {
+            controller: opt.controllerLabel ?? opt.controller?.id ?? null,
+            meanReward: {
+              heuristic: meanOf(adaptiveRows, "meanReward"),
+              rl: meanOf(rlRows, "meanReward"),
+              coarse: meanOf(coarseRows, "meanReward"),
+            },
+            l2PercentMean: {
+              heuristic: meanOf(adaptiveRows, "l2Percent"),
+              rl: meanOf(rlRows, "l2Percent"),
+              coarse: meanOf(coarseRows, "l2Percent"),
+            },
+            costRatioMean: {
+              heuristic: meanOf(adaptiveRows, "costRatio"),
+              rl: meanOf(rlRows, "costRatio"),
+              coarse: meanOf(coarseRows, "costRatio"),
+            },
+          }
+        : {}),
       coarseL2PercentMin: Math.min(...coarseRows.map((r) => r.l2Percent as number)),
       adaptiveSpeedupMin: Math.min(...speedups),
       adaptiveNxMean: adaptiveRows.map((r) => r.Nx),

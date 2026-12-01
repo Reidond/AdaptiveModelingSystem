@@ -261,6 +261,7 @@ export function solveP3Subtask(spec: P3Spec, req: SubtaskRequest): ModelResult {
             splitThreshold: p.adaptive.splitThreshold,
             mergeThreshold: p.adaptive.mergeThreshold,
             kinds: ["gradient", "jump", "flux"] as const,
+            ...(ctx.dxController ? { controller: ctx.dxController } : {}),
           },
         }
       : {}),

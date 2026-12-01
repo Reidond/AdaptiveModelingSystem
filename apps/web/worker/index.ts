@@ -9,17 +9,22 @@ import { experiments } from "./routes/experiments.ts";
 import { health } from "./routes/health.ts";
 import { kb } from "./routes/kb.ts";
 import { meta } from "./routes/meta.ts";
+import { internal, models, training } from "./routes/models.ts";
 import { runs } from "./routes/runs.ts";
 import { validate } from "./routes/validate.ts";
 
 export { RunCoordinator } from "./run-coordinator.ts";
 export { SubtaskRunner } from "./subtask-runner.ts";
+export { TrainingWorkflow } from "./training/workflow.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
 app.route("/api/health", health);
 app.route("/api/meta", meta);
 app.route("/api/validate", validate);
+app.route("/api/models", models);
+app.route("/api/training", training);
+app.route("/api/internal", internal);
 app.route("/api/analyze", analyze);
 app.route("/api/decide", decide);
 app.route("/api/runs", runs);

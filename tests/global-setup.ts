@@ -6,12 +6,16 @@
  * The base URL is handed to tests through Vitest's `provide`/`inject`.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { TestProject } from "vitest/node";
 
 declare module "vitest" {
   export interface ProvidedContext {
     baseUrl: string;
+    /** Admin token of the Worker under test (empty when unknown: admin tests are skipped). */
+    adminToken: string;
   }
 }
 
@@ -19,6 +23,17 @@ const root = path.resolve(import.meta.dirname, "..");
 const port = Number(process.env.AMS_TEST_PORT ?? 5191);
 
 let server: ChildProcess | undefined;
+
+/** `ADMIN_TOKEN` from the developer's own (git-ignored) `apps/web/.dev.vars`, if any. */
+function devVarsToken(): string | undefined {
+  try {
+    const text = readFileSync(path.join(root, "apps/web/.dev.vars"), "utf8");
+    const m = /^\s*ADMIN_TOKEN\s*=\s*(.+?)\s*$/m.exec(text);
+    return m?.[1]?.replace(/^["']|["']$/g, "");
+  } catch {
+    return undefined;
+  }
+}
 const log: string[] = [];
 
 async function waitForHealth(baseUrl: string, timeoutMs: number): Promise<void> {
@@ -48,8 +63,15 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const external = process.env.E2E_BASE_URL?.replace(/\/+$/, "");
   if (external) {
     project.provide("baseUrl", external);
+    project.provide("adminToken", process.env.E2E_ADMIN_TOKEN ?? "");
     return async () => {};
   }
+
+  // Secret of the admin endpoints (POST /api/models/train …), handed to `cf dev` through its process
+  // environment: no file is written, so a developer's own `apps/web/.dev.vars` is never touched. If that
+  // file defines ADMIN_TOKEN itself it applies in the Worker, so the tests use that value.
+  const adminToken = devVarsToken() ?? `test-${randomBytes(18).toString("hex")}`;
+  project.provide("adminToken", adminToken);
 
   execFileSync("pnpm", ["--filter", "@ams/web", "db:migrate:local"], {
     cwd: root,
@@ -71,7 +93,12 @@ export default async function setup(project: TestProject): Promise<() => Promise
       String(port),
       "--strictPort",
     ],
-    { cwd: root, detached: true, stdio: ["ignore", "pipe", "pipe"] },
+    {
+      cwd: root,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, ADMIN_TOKEN: adminToken },
+    },
   );
   server.stdout?.on("data", (d: Buffer) => log.push(d.toString()));
   server.stderr?.on("data", (d: Buffer) => log.push(d.toString()));

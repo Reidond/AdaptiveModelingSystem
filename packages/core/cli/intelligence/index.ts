@@ -31,7 +31,7 @@ export const INTELLIGENCE_USAGE = [
   "ams decompose <spec> [--level L3|L4|L5] [--method id] [--windows n]",
   "ams schedule <spec|graph> --mode static|dynamic|dynamic-ml --p <n> [--rebalance]",
   "ams scaling <hotspots|multilayer|multiphysics> --p 1,2,4,8,16,32 [--modes ...]",
-  "ams run <spec> [--solver real|demo] [--work-budget n] [--max-iterations n] [--inject-failure it,it] [--fail-methods M] [--kb]",
+  "ams run <spec> [--solver real|demo] [--work-budget n] [--max-iterations n] [--inject-failure it,it] [--fail-methods M] [--kb] [--predictor|--cost-model|--policy file|bundled]",
   "ams subtask <request.json|spec.json|-> [--subtask <json>] [--method M] [--params <json>] [--iteration n] [--attempt n] [--timeout-ms n]",
   "ams kb demo [--query features.json] [--k n] [--cores n] [--unavailable ids]",
   "ams fixtures [name]",

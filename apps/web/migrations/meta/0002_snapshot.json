@@ -2,7 +2,7 @@
   "version": "6",
   "dialect": "sqlite",
   "id": "ee2e6829-16e5-43d1-9137-46b9e64305ca",
-  "prevId": "eb81963d-4a6c-47cb-99a4-e3b7292cc0e2",
+  "prevId": "c295c1eb-bbea-4b59-ad86-e4f578d188e1",
   "tables": {
     "experiment_cache": {
       "name": "experiment_cache",
@@ -520,6 +520,28 @@
           "notNull": true,
           "autoincrement": false,
           "default": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'ready'"
+        },
+        "curves": {
+          "name": "curves",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "training_run_id": {
+          "name": "training_run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "created_at": {
           "name": "created_at",

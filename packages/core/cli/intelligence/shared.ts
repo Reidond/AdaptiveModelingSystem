@@ -46,6 +46,7 @@ const BOOLEAN_FLAGS = new Set([
   "rebalance",
   "correct",
   "help",
+  "no-warm-start",
 ]);
 
 /** `--key value`, `--key=value` and boolean `--flag`. */

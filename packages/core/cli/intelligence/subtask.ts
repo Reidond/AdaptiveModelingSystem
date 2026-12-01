@@ -23,6 +23,7 @@ import {
   type MethodParams,
   MethodParamsSchema,
   ModelResultSchema,
+  PPOPolicyController,
   type ProblemSpec,
   SolveAbortedError,
   SolverInputError,
@@ -32,6 +33,7 @@ import {
   validateProblemSpec,
   WorkBudgetError,
 } from "../../src/index.ts";
+import { resolveModel } from "../ml/models.ts";
 import { CliError, numberFlag, type Parsed, parseArgs, print, readJson } from "./shared.ts";
 
 const LENIENT_SUBTASK = SubtaskSchema.partial({ method: true, params: true, cost: true });
@@ -149,12 +151,21 @@ export async function subtask(args: string[]): Promise<number> {
   const maxNodeSteps = numberFlag(p, "max-node-steps");
   if (maxNodeSteps !== undefined && !(maxNodeSteps > 0))
     throw new CliError("usage", "--max-node-steps must be a positive number");
+  // `--policy file|bundled`: PPO policy as the P3 adaptive Δx controller (default: the heuristic).
+  const policyFlag = p.flags.get("policy");
+  const dxController =
+    policyFlag === undefined
+      ? undefined
+      : PPOPolicyController.fromJson(
+          resolveModel("rl-policy", policyFlag === "bundled" ? undefined : policyFlag).json,
+        );
   const started = performance.now();
   const controller = new AbortController();
   try {
     const ctx: SubtaskSolveContext = {
       ...(subtaskNode ? { subtask: subtaskNode } : {}),
       ...(maxNodeSteps === undefined ? {} : { maxNodeSteps }),
+      ...(dxController ? { dxController } : {}),
       ...(iteration === undefined ? {} : { iteration }),
       ...(attempt === undefined ? {} : { attempt }),
       now: () => performance.now(),

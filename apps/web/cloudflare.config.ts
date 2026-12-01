@@ -23,10 +23,13 @@ export default defineConfig(({ mode }) => ({
     },
     exports: {
       RunCoordinator: exports.durableObject({ storage: "sqlite" }),
+      // M3b: ML/RL training (MLP + PPO trainers of @ams/core run as Workflow steps).
+      TrainingWorkflow: exports.workflow({ name: "ams-training" }),
     },
     // M3a: solver subtasks run for seconds of CPU (the run coordinator's alarm and the fan-out
-    // `SubtaskRunner` invocations); size caps in `worker/lib/limits.ts` keep each one far below this.
-    limits: { cpuMs: 120_000 },
+    // `SubtaskRunner` invocations; size caps in `worker/lib/limits.ts` keep each one far below this).
+    // M3b: Training Workflow steps run CPU-heavy work (solver runs, backprop): the larger limit applies to both.
+    limits: { cpuMs: 300_000 },
     observability: { enabled: true },
     env: {
       APP_VERSION: bindings.text(pkg.version),
@@ -38,6 +41,13 @@ export default defineConfig(({ mode }) => ({
       }),
       BLOBS: bindings.r2({ name: "ams-production" }),
       RUNS: bindings.durableObject({ worker: "ams", exportName: "RunCoordinator" }),
+      TRAINING: bindings.workflow({
+        name: "ams-training",
+        worker: "ams",
+        exportName: "TrainingWorkflow",
+      }),
+      // M3b: admin token for POST /api/models/train and /api/models/:id/activate (secret; `.dev.vars` locally).
+      ADMIN_TOKEN: bindings.secret(),
       // Edge fan-out: the coordinator calls this entrypoint of the same Worker over RPC, one call
       // per subtask (not reachable from the public internet, so it needs no token).
       SUBTASKS: bindings.worker({ worker: "ams", exportName: "SubtaskRunner" }),

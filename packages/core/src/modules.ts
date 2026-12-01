@@ -15,6 +15,7 @@ import type {
 } from "./control.ts";
 import type { Discretization, Domain, MethodId, MethodParams, TaskFeatures } from "./domain.ts";
 import type { ProblemSpec } from "./problems.ts";
+import type { DxController } from "./solvers/controller.ts";
 import type {
   ComplexityMatrix,
   DecompositionLevel,
@@ -60,6 +61,11 @@ export interface SolveContext {
    * bounds every dispatched subtask this way, whatever time step the strategy asked for.
    */
   maxNodeSteps?: number;
+  /**
+   * P3 adaptive variants: Δx controller steering the mesh (the PPO policy of M3b); absent → the
+   * deterministic heuristic. Other problems ignore it.
+   */
+  dxController?: DxController;
 }
 
 // ───────────────────────────── Solver ─────────────────────────────

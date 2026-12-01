@@ -10,10 +10,14 @@ import {
   createRegistry,
   type MethodId,
   MethodIdSchema,
+  MLCostModel,
+  MLPredictorModel,
+  PPOPolicyController,
   runAdaptive,
   type SolverMode,
   ThresholdRLController,
 } from "../../src/index.ts";
+import { resolveModel } from "../ml/models.ts";
 import { seededKnowledgeBase } from "./kb.ts";
 import {
   CliError,
@@ -74,8 +78,36 @@ export async function run(args: string[]): Promise<number> {
   const workBudget = numberFlag(p, "work-budget");
   if (workBudget !== undefined && !(workBudget > 0))
     throw new CliError("usage", "--work-budget must be a positive number of node-steps");
+  // Learned models (M3b): `--predictor|--cost-model|--policy <file|bundled>`; default = the heuristics.
+  const modelFlag = (name: string, kind: "mlp-predictor" | "scheduler-cost" | "rl-policy") => {
+    const v = p.flags.get(name);
+    return v === undefined ? undefined : resolveModel(kind, v === "bundled" ? undefined : v);
+  };
+  const predictorSrc = modelFlag("predictor", "mlp-predictor");
+  const costSrc = modelFlag("cost-model", "scheduler-cost");
+  const policySrc = modelFlag("policy", "rl-policy");
+  const predictor = predictorSrc && MLPredictorModel.fromJson(predictorSrc.json).predictor;
+  const costModel = costSrc && MLCostModel.fromJson(costSrc.json);
+  const policy = policySrc && PPOPolicyController.fromJson(policySrc.json);
+  const models: Record<string, string> = {
+    predictor: predictor?.active ? `mlp-predictor@${predictor.modelName}` : "heuristic",
+    costModel: costModel?.active ? costModel.name : "heuristic",
+    controller: policy?.active ? policy.id : "heuristic",
+  };
+  const warnings = [
+    predictorSrc?.warning,
+    predictor?.warning,
+    costSrc?.warning,
+    costModel?.warning,
+    policySrc?.warning,
+    policy?.warning,
+  ].filter((w): w is string => w !== undefined);
   const result = await runAdaptive(spec, {
     solvers: registry,
+    ...(predictor?.active ? { ml: predictor } : {}),
+    ...(costModel?.active ? { costModel } : {}),
+    ...(policy?.active ? { dxController: policy } : {}),
+    models,
     resources,
     allowSimulated,
     maxIterations,
@@ -96,6 +128,8 @@ export async function run(args: string[]): Promise<number> {
     note: NOTES[mode],
     solverMode: mode,
     ...result,
+    models,
+    ...(warnings.length ? { warnings } : {}),
     simulated: mode === "demo" || usedSimulatedResource,
   });
   return result.status === "converged" ? 0 : 1;

@@ -19,8 +19,10 @@ import type { MethodId, MethodParams, TaskFeatures } from "../domain.ts";
 import type { Neighbour } from "../kb/memory.ts";
 import type { AbortSignalLike, MLPredictor, ResultAggregator, RLController } from "../modules.ts";
 import type { ObjectiveWeights, ProblemId, ProblemSpec } from "../problems.ts";
+import type { CostModel } from "../scheduler/cost-model.ts";
 import { expandUnits, type SchedMode } from "../scheduler/listsched.ts";
 import { HeuristicScheduler, planFromResult, summarizeSchedule } from "../scheduler/scheduler.ts";
+import type { DxController } from "../solvers/controller.ts";
 import { isWorkBudgetError } from "../solvers/runtime.ts";
 import type { DecompositionLevel, Resource, Strategy, StrategyTier, Subtask } from "../strategy.ts";
 import { axisNodesFor, buildProblemModel, hReference, nodesFor } from "./analyzer.ts";
@@ -167,6 +169,15 @@ export interface AdaptiveDeps {
   resume?: AdaptiveCheckpoint;
   ml?: MLPredictor;
   rl?: RLController;
+  /** P3 adaptive subtasks: Δx controller steering the mesh (the PPO policy); absent → heuristic. */
+  dxController?: DxController;
+  /** Runtime cost model of the scheduler's `dynamic-ml` mode (default: the heuristic estimate). */
+  costModel?: CostModel;
+  /**
+   * Which learned models drive this run — `predictor`, `costModel`, `controller` → `kind@version`
+   * or `heuristic`. Recorded on every iteration row and on the KB record (provenance).
+   */
+  models?: Record<string, string>;
   /** Maximum adaptation iterations (default 8). */
   maxIterations?: number;
   /** Retries of a failing subtask with τ halved (default 2). */
@@ -230,6 +241,8 @@ export interface IterationRow {
   message?: string;
   /** Measurements of the real execution of this iteration's subtasks. */
   execution?: ExecutionStats;
+  /** Learned models behind this iteration (`predictor`, `costModel`, `controller` → `kind@version` | `heuristic`). */
+  models?: Record<string, string>;
 }
 
 /** Real timings of one iteration's subtask execution (`timeMs` of the row is the planned makespan). */
@@ -413,6 +426,9 @@ function localDispatcher(deps: AdaptiveDeps): SubtaskDispatcher {
         subtask: req.subtask,
         iteration: req.iteration,
         attempt: req.attempt,
+        ...(deps.dxController && req.spec.problem === "P3"
+          ? { dxController: deps.dxController }
+          : {}),
         ...(deps.signal ? { signal: deps.signal } : {}),
         ...(deps.workBudget?.subtaskNodeSteps === undefined
           ? {}
@@ -771,6 +787,7 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
           mode,
           trace.at(-1),
           exec.message ?? "solver error",
+          deps.models,
         );
         row.execution = exec.stats;
         trace.push(row);
@@ -783,7 +800,10 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
       }
 
       // Execute on the assigned resources (durations are the solvers' own times).
-      const scheduler = new HeuristicScheduler({ mode });
+      const scheduler = new HeuristicScheduler({
+        mode,
+        ...(deps.costModel ? { costModel: deps.costModel } : {}),
+      });
       const units = expandUnits(
         strategy.resources.filter((r) => r.available),
         { includeSimulated: true },
@@ -809,7 +829,10 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         !efficiency.criteria.time &&
         mode !== "dynamic-ml"
       ) {
-        const better = new HeuristicScheduler({ mode: "dynamic-ml" });
+        const better = new HeuristicScheduler({
+          mode: "dynamic-ml",
+          ...(deps.costModel ? { costModel: deps.costModel } : {}),
+        });
         const s2 = better.run(decomposition.graph, units, exec.actual);
         const rebalanced = better.rebalance(
           planFromResult(s2, "dynamic-ml"),
@@ -845,6 +868,7 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         tier: report.tier,
         method: strategy.method,
         source: strategy.source,
+        ...(deps.models ? { models: deps.models } : {}),
         methodMix: mix,
         h: meshOfStrategy,
         ...(strategy.params.tau === undefined ? {} : { tau: strategy.params.tau }),
@@ -906,7 +930,13 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
       features: model.features,
       complexity: engine.estimator.estimate(model.features),
       strategy: finalStrategy,
-      result: { scalars: finalResult.scalars },
+      result: {
+        scalars: finalResult.scalars,
+        ...(deps.models ? { models: deps.models } : {}),
+        // Self-describing: demo / virtual-resource records are modelled numbers, not measurements.
+        simulated:
+          finalResult.simulated || finalStrategy.resources.some((r) => r.available && r.simulated),
+      },
       efficiency: finalE,
     };
     await deps.kb.add(record);
@@ -1008,6 +1038,7 @@ function failureRow(
   mode: SchedMode,
   prev: IterationRow | undefined,
   message: string,
+  models?: Record<string, string>,
 ): IterationRow {
   const row: IterationRow = {
     iteration: t,
@@ -1016,6 +1047,7 @@ function failureRow(
     tier: report.tier,
     method: strategy.method,
     source: strategy.source,
+    ...(models ? { models } : {}),
     methodMix: {},
     h: strategy.params.h ?? 0,
     level: strategy.level,

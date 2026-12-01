@@ -40,6 +40,8 @@ import { LIMITS } from "./lib/limits.ts";
 import { resourcesFor } from "./lib/resources.ts";
 import { withRetry } from "./lib/retry.ts";
 import { saveIteration, touchRun } from "./run-store.ts";
+import type { ModelRefs } from "./training/active-models.ts";
+import { runModels } from "./training/run-models.ts";
 
 export type RunStatus = "idle" | RunState;
 
@@ -378,7 +380,17 @@ export class RunCoordinator extends DurableObject<Env> {
       });
     await this.ctx.storage.setAlarm(Date.now() + this.watchdogMs());
 
-    const dispatcher = this.makeDispatcher(init, abort.signal);
+    // Learned models of this run (M3b): active registry versions, fixed at the first start and
+    // reloaded by id when the run resumes after an eviction. Any failure degrades to the heuristics.
+    const storedRefs = this.read("models");
+    const models = await runModels(this.env, {
+      problem: spec.problem,
+      execution: options.execution,
+      solver: options.solver,
+      ...(storedRefs ? { refs: JSON.parse(storedRefs) as ModelRefs } : {}),
+    });
+    if (!storedRefs && models.refs) this.write("models", JSON.stringify(models.refs));
+    const dispatcher = this.makeDispatcher(init, abort.signal, models.policyJson);
     const kb = new D1KnowledgeBase(db, { taskId: init.taskId, runId });
     const delay = this.dev() ? (init.debug?.iterationDelayMs ?? 0) : 0;
     const pendingRows: IterationRow[] = [];
@@ -392,6 +404,9 @@ export class RunCoordinator extends DurableObject<Env> {
       dispatcher,
       signal: abort.signal,
       maxIterations: options.maxIterations,
+      ...(models.ml ? { ml: models.ml } : {}),
+      ...(models.costModel ? { costModel: models.costModel } : {}),
+      models: models.labels,
       ...(options.weights ? { weights: options.weights } : {}),
       // Real solvers: bound the work of every strategy before it is dispatched (demo is modelled).
       ...(options.solver === "real" ? { workBudget: WORK_BUDGET } : {}),
@@ -489,10 +504,14 @@ export class RunCoordinator extends DurableObject<Env> {
     await this.finalize(init, run);
   }
 
-  private makeDispatcher(init: RunInit, signal: AbortSignal): FanOutDispatcher | BrowserDispatcher {
+  private makeDispatcher(
+    init: RunInit,
+    signal: AbortSignal,
+    policy?: unknown,
+  ): FanOutDispatcher | BrowserDispatcher {
     const { options } = init;
     if (options.execution === "edge") {
-      return new FanOutDispatcher(this.env, options.solver, LIMITS.edgeLanes, signal);
+      return new FanOutDispatcher(this.env, options.solver, LIMITS.edgeLanes, signal, policy);
     }
     const timeout = this.dev() ? (init.debug?.browserTimeoutMs ?? 45_000) : 45_000;
     this.browser = new BrowserDispatcher({

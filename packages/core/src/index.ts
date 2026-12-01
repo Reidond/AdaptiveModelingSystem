@@ -26,4 +26,6 @@ export const PRODUCT_NAME = {
 export * from "./cluster/index.ts";
 export * from "./intelligence/index.ts";
 export * from "./kb/index.ts";
+// M3b — ML/RL: MLP + PPO trainers, datasets, model format, TS inference.
+export * from "./ml/index.ts";
 export * from "./scheduler/index.ts";

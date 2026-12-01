@@ -6,7 +6,14 @@
  * turn), which refreshes the clock; reading it before and after gives the real elapsed time
  * (± the timer turn). Locally (`cf dev`) the clock is continuous and `tick` is just a yield.
  */
-import type { MethodId, MethodParams, ModelResult, ProblemSpec, Subtask } from "@ams/core";
+import {
+  type MethodId,
+  type MethodParams,
+  type ModelResult,
+  PPOPolicyController,
+  type ProblemSpec,
+  type Subtask,
+} from "@ams/core";
 import type { SolverMode } from "../../shared/api.ts";
 import { WORK_BUDGET } from "../../shared/budget.ts";
 import { createRegistry } from "../../shared/registry.ts";
@@ -20,6 +27,8 @@ export interface SubtaskCall {
   iteration: number;
   attempt: number;
   solver: SolverMode;
+  /** Edge P3 runs with an explicitly active policy: its model JSON (rebuilt into the Δx controller). */
+  policy?: unknown;
 }
 
 export interface SubtaskReply {
@@ -39,6 +48,11 @@ export async function runSubtask(call: SubtaskCall, signal?: AbortSignal): Promi
     registries.set(call.solver, registry);
   }
   const solver = registry.get(call.method, call.spec.problem);
+  // The policy only steers P3 adaptive meshes; an invalid model degrades to the heuristic controller.
+  const dxController =
+    call.policy !== undefined && call.spec.problem === "P3"
+      ? PPOPolicyController.fromJson(call.policy)
+      : undefined;
   if (!solver) throw new Error(`no solver for ${call.method} on ${call.spec.problem}`);
   await tick();
   const t0 = Date.now();
@@ -47,6 +61,7 @@ export async function runSubtask(call: SubtaskCall, signal?: AbortSignal): Promi
     iteration: call.iteration,
     attempt: call.attempt,
     ...(signal ? { signal } : {}),
+    ...(dxController ? { dxController } : {}),
     // Real solvers refuse (WorkBudgetError) a subtask whose work would exceed the budget.
     ...(call.solver === "real" ? { maxNodeSteps: WORK_BUDGET.subtaskNodeSteps } : {}),
   } as Parameters<typeof solver.solve>[2]);

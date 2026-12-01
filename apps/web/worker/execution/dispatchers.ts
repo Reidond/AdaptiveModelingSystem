@@ -19,7 +19,12 @@ import { WORK_BUDGET } from "../../shared/budget.ts";
 import { withRetry } from "../lib/retry.ts";
 import { runSubtask, type SubtaskCall, type SubtaskReply } from "./subtask-run.ts";
 
-const callOf = (req: SubtaskDispatchRequest, solver: SolverMode): SubtaskCall => ({
+const callOf = (
+  req: SubtaskDispatchRequest,
+  solver: SolverMode,
+  policy?: unknown,
+): SubtaskCall => ({
+  ...(policy === undefined ? {} : { policy }),
   spec: req.spec,
   method: req.method,
   params: req.params,
@@ -34,11 +39,12 @@ export class InlineDispatcher implements SubtaskDispatcher {
   constructor(
     private readonly solver: SolverMode,
     private readonly signal?: AbortSignal,
+    private readonly policy?: unknown,
   ) {}
 
   async dispatch(req: SubtaskDispatchRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
     hooks.started("edge-cpu#0");
-    const reply = await runSubtask(callOf(req, this.solver), this.signal);
+    const reply = await runSubtask(callOf(req, this.solver, this.policy), this.signal);
     return {
       result: reply.result,
       wallMs: reply.wallMs,
@@ -64,10 +70,11 @@ export class FanOutDispatcher implements SubtaskDispatcher {
     private readonly solver: SolverMode,
     private readonly lanes: number,
     signal?: AbortSignal,
+    private readonly policy?: unknown,
   ) {
     this.concurrency = lanes;
     this.free = Array.from({ length: lanes }, (_, i) => lanes - 1 - i);
-    this.inline = new InlineDispatcher(solver, signal);
+    this.inline = new InlineDispatcher(solver, signal, policy);
   }
 
   /** Limits parallelism to the units the strategy assigned (1 ≤ units ≤ lanes). */
@@ -85,7 +92,7 @@ export class FanOutDispatcher implements SubtaskDispatcher {
     try {
       hooks.started(resource);
       const svc = this.env.SUBTASKS as unknown as SubtaskRpc;
-      const call = callOf(req, this.solver);
+      const call = callOf(req, this.solver, this.policy);
       const t0 = Date.now();
       const reply = await withRetry(() => svc.run(call));
       const roundTrip = Date.now() - t0;
