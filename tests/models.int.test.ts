@@ -27,6 +27,21 @@ async function call(
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The Worker caches the active model for a few seconds: poll until `/api/models/active` shows `id`. */
+async function expectActive(
+  kind: "predictor" | "policy" | "cost",
+  id: string | undefined,
+): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  let seen = "";
+  while (Date.now() < deadline) {
+    seen = (await call("GET", "/api/models/active")).json.active[kind].id;
+    if (seen === id) return;
+    await sleep(1000);
+  }
+  expect(seen).toBe(id);
+}
+
 async function waitForRun(runId: string, timeoutMs: number): Promise<Json> {
   const deadline = Date.now() + timeoutMs;
   let last: Json = {};
@@ -138,7 +153,7 @@ describe.skipIf(!adminToken)("TrainingWorkflow (smoke)", () => {
     expect(m1?.metrics.testR2_workOverEstimate).toBeGreaterThan(0.5);
     const detail = (await call("GET", `/api/models/${m1?.id}`)).json;
     expect(detail.curves.val.length).toBeGreaterThan(3);
-    expect((await call("GET", "/api/models/active")).json.active.cost.id).toBe(m1?.id);
+    await expectActive("cost", m1?.id);
 
     // A second run with activate:false is registered but not active; admin activation switches.
     const second = await train("cost", { activate: false, seed: 4 });
@@ -151,7 +166,7 @@ describe.skipIf(!adminToken)("TrainingWorkflow (smoke)", () => {
     const all = (await call("GET", "/api/models?kind=scheduler-cost")).json.models;
     expect(all.find((m: Json) => m.id === m2?.id).active).toBe(true);
     expect(all.find((m: Json) => m.id === m1?.id).active).toBe(false);
-    expect((await call("GET", "/api/models/active")).json.active.cost.id).toBe(m2?.id);
+    await expectActive("cost", m2?.id);
   }, 1_300_000);
 
   it("predictor + PPO + depth sweep: complete, registered, active, used by the Worker", async () => {
@@ -184,13 +199,21 @@ describe.skipIf(!adminToken)("TrainingWorkflow (smoke)", () => {
     expect(sweep?.kind).toBe("depth-sweep");
     expect(sweep?.metrics.bestDepth).toBeGreaterThanOrEqual(1);
 
-    // The Worker now serves forecasts from the new R2 version.
-    const { json } = await call("POST", "/api/models/predict", {
-      body: {
-        spec: { problem: "P3", params: { profile: "B" } },
-        strategy: { method: "FDM", hMult: 8 },
-      },
-    });
+    // The Worker now serves forecasts from the new R2 version (it re-checks the active pointer every few seconds).
+    const deadline = Date.now() + 20_000;
+    let json: Json = {};
+    while (Date.now() < deadline) {
+      json = (
+        await call("POST", "/api/models/predict", {
+          body: {
+            spec: { problem: "P3", params: { profile: "B" } },
+            strategy: { method: "FDM", hMult: 8 },
+          },
+        })
+      ).json;
+      if (json.model?.version === pred?.version) break;
+      await sleep(1000);
+    }
     expect(json.forecast.source).toBe("ml");
     expect(json.model.source).toBe("r2");
     expect(json.model.version).toBe(pred?.version);
