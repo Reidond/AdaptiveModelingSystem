@@ -1,0 +1,8 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Build scripts that are allowed to run on install (pnpm 10 blocks all others).
+onlyBuiltDependencies:
+  - esbuild
+  - workerd

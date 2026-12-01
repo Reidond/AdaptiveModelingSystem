@@ -8,27 +8,53 @@
 | Monorepo | pnpm workspaces | |
 | Lint/format | Biome | single fast tool |
 | Tests | **black-box integration only** (no unit tests): Vitest driving the CLI/HTTP API of running processes, Playwright for UI | user requirement |
-| Web | React 19 + Vite + Tailwind v4 + TanStack Query; ECharts for charts | heatmaps, line/bar, field maps |
-| Server | Cloudflare Worker (Hono + Zod), built with `@cloudflare/vite-plugin` (one Worker serves SPA assets + `/api`) | |
+| Web | React 19 + Vite 8 + Tailwind v4 + TanStack Query + React Router; ECharts for charts (M4) | heatmaps, line/bar, field maps |
+| Server | Cloudflare Worker (Hono + Zod), built with `@cloudflare/vite-plugin` 2.0 RC (one Worker serves SPA assets + `/api/*`; the Worker runs first only for `/api/*`) | |
 | Storage | D1 (Drizzle ORM + SQL migrations), R2 | thesis used SQLite |
 | Run coordination | Durable Object per run (state machine + WebSocket progress); edge fan-out for parallel subtasks | |
 | Browser compute | Web Worker pool (Comlink or plain messages) | real CPU threads on the client |
 | ML/RL training | Python 3.12 + uv + PyTorch (+ gymnasium); PPO; export weights to JSON | |
 | ML inference | hand-written TS MLP forward pass from JSON weights | sub-ms, no Workers AI needed |
 | CI | GitHub Actions (`ubuntu-latest`): install, biome, typecheck, build, integration tests, e2e | |
-| Cloudflare tooling | new `cf` CLI (1.0 RC, pinned) + typed `cloudflare.config.ts` + `@cloudflare/vite-plugin` 2.x; single environment (production only) | user preference |
+| Cloudflare tooling | new `cf` CLI (`1.0.0-rc.7`, pinned) + typed `apps/web/cloudflare.config.ts` + `@cloudflare/vite-plugin` (`2.0.0-rc.8`, pinned); single environment (production only); no wrangler files | user preference |
 | Deploy | `cf deploy` by the coordinator to the one Worker `ams` → `https://ams.andrii-shafar.workers.dev` (D1 `ams-production`, R2 `ams-production`) | only production is needed |
 
-## Repository layout
+## Repository layout (as built in M1)
 
 ```
-apps/web/            React SPA + Worker (src/ client, worker/ server, migrations/)
-packages/core/       domain types, solvers, intelligence (analyzer, complexity, decision, scheduler,
-                     monitor, KB interface), ML/RL inference, virtual cluster; CLI for runs/datasets
-ml/                  Python training (dataset → MLP predictor, PPO agent, scheduler cost model)
-e2e/                 Playwright tests (local + deployed URL)
+apps/web/            React SPA + Worker
+  cloudflare.config.ts   typed Cloudflare config (Worker `ams`, D1, R2, DO, SPA assets)
+  src/                   client (React, i18n dictionary, pages)
+  worker/                server (Hono routes, RunCoordinator DO, db/schema.ts — Drizzle)
+  shared/                wire types shared by client and Worker
+  migrations/            SQL migrations (drizzle-kit generate → cf d1 migrations apply)
+packages/core/       @ams/core: domain types + Zod schemas, module interfaces, catalogs (src/);
+                     `ams` CLI (cli/, bundled with esbuild to dist/, launched by bin/ams.mjs).
+                     Later: solvers, intelligence, ML/RL inference, virtual cluster
+tests/               Vitest black-box integration tests (spawn `ams`, call the HTTP API)
+e2e/                 Playwright tests (local `cf dev` by default; any URL via E2E_BASE_URL)
+ml/                  (M3b) Python training (dataset → MLP predictor, PPO agent, scheduler cost model)
 docs/                SPEC.md, PLAN.md, DEVIATIONS.md, thesis/
 ```
+
+## Local workflow (M1)
+
+| Task | Command |
+|---|---|
+| Install | `pnpm install --frozen-lockfile` |
+| Lint / format | `pnpm check` (fix: `pnpm check:fix`) |
+| Typecheck | `pnpm typecheck` (runs `cf workers types` first) |
+| Build | `pnpm build` (core CLI bundle, then `cf build`) |
+| Dev server | `pnpm --filter @ams/web db:migrate:local && pnpm dev` (local D1/R2/DO state in `apps/web/.cloudflare/state`) |
+| Integration tests | `pnpm test:int` (starts its own `cf dev` unless `E2E_BASE_URL` is set) |
+| E2E | `pnpm e2e` (same; `E2E_BASE_URL=https://… pnpm e2e` targets a deployed URL) |
+| Deploy check | `pnpm deploy:dry-run` (`cf deploy --dry-run`, no credentials) |
+| Remote migrations (coordinator) | `pnpm --filter @ams/web db:migrate:remote` |
+| New migration | edit `apps/web/worker/db/schema.ts`, then `pnpm --filter @ams/web db:generate` |
+
+`GET /api/health` is the liveness contract: it exercises D1 (`SELECT 1` + migrated-tables check),
+R2 (put + head) and the Durable Object (RPC ping against SQLite storage) and reports each as
+`ok` or the error. The SPA footer renders the same data.
 
 ## Milestones
 

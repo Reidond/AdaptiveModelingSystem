@@ -1,0 +1,42 @@
+import path from "node:path";
+import { defineConfig, devices } from "@playwright/test";
+
+/**
+ * UI tests in a real browser. Against a local dev server by default (`cf dev`, started here after
+ * applying local D1 migrations) or against any deployed URL via `E2E_BASE_URL`.
+ */
+const external = process.env.E2E_BASE_URL?.replace(/\/+$/, "");
+const port = Number(process.env.AMS_E2E_PORT ?? 5192);
+const baseURL = external ?? `http://127.0.0.1:${port}`;
+const root = path.resolve(import.meta.dirname, "..");
+
+export default defineConfig({
+  testDir: import.meta.dirname,
+  testMatch: "**/*.spec.ts",
+  outputDir: path.join(root, "test-results"),
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI
+    ? [["list"], ["html", { open: "never", outputFolder: path.join(root, "playwright-report") }]]
+    : "list",
+  use: {
+    baseURL,
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  webServer: external
+    ? undefined
+    : {
+        command: `pnpm --filter @ams/web db:migrate:local && pnpm --filter @ams/web exec cf dev -- --host 127.0.0.1 --port ${port} --strictPort`,
+        cwd: root,
+        url: `${baseURL}/api/health`,
+        reuseExistingServer: !process.env.CI,
+        timeout: 180_000,
+        // Stop the whole dev stack (pnpm → vite → workerd) so Playwright can exit.
+        gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+});

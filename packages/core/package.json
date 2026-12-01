@@ -1,0 +1,25 @@
+{
+  "name": "@ams/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AMS core: domain types, schemas, catalogs and module interfaces. Pure TypeScript (no DOM, Node or Cloudflare APIs in src/).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "ams": "./bin/ams.mjs"
+  },
+  "scripts": {
+    "build": "esbuild cli/ams.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/ams.mjs --log-level=warning",
+    "typecheck": "tsc -p tsconfig.json && tsc -p cli/tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9.3"
+  }
+}
