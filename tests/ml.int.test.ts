@@ -87,6 +87,13 @@ describe("ams train — smoke profile", () => {
     const d = readDataset("predictor-dataset.json");
     expect(d.n).toBeGreaterThan(300);
     expect(d.x.hasTau?.every((v) => v === 1)).toBe(true);
+    // P4's adaptive grid selection starts from the strategy's own grid (h = Lx/g0, g0 ∈ {8, 32}), not a fixed default.
+    const p4Starts = new Set(
+      (d.x.log10h as number[])
+        .filter((_, i) => d.x.isAdaptive?.[i] === 1 && d.x.log2AdaptiveRange?.[i] === 0)
+        .map((v) => Math.round(1 / 10 ** v)),
+    );
+    expect([...p4Starts].sort((a, b) => a - b)).toEqual([8, 32]);
     // Adaptive P1–P3 samples record hMin/hMax (their nominal step is hMax); P4's adaptive grid selection has none.
     const ranges = (d.x.log2AdaptiveRange as number[]).filter((v) => v > 0);
     expect(ranges.length).toBeGreaterThan(50);
@@ -244,6 +251,16 @@ describe("retraining from knowledge-base records (ams train predictor --source k
     });
     // Not the stored reference-mesh N (4096) for every row.
     expect(new Set(d.x.log10N).size).toBeGreaterThan(3);
+  });
+
+  it("skips simulated records (demo solver / virtual cluster)", () => {
+    const records = makeRecords(40, false);
+    const simulated = makeRecords(10, false).map((r) => ({
+      ...r,
+      id: `${r.id}-sim`,
+      result: { ...r.result, simulated: true },
+    }));
+    expect(kbTrain([...records, ...simulated], "kb").r.samples).toBe(40);
   });
 
   it("skips records of methods the predictor does not cover", () => {

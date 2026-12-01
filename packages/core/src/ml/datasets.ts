@@ -238,17 +238,26 @@ async function candidatesFor(spec: ProblemSpec, model: ProblemModel, rng: Rng): 
         { nodes: result.scalars.nodes as number, nodeSteps: result.scalars.nodeSteps as number },
       );
     }
-    for (const eps of [1e-2, 1e-3, 1e-4]) {
-      const { result } = await solveProblem(
-        spec,
-        { variant: "adaptive", overrides: { epsilon: eps } },
-        ctx,
-      );
-      record(
-        resolve(model, eps, { method: "AdaptiveFDM", h: href, epsilon: eps }),
-        (result.scalars.maxRelativeErrorPercent as number) / 100,
-        { nodes: result.scalars.nodes as number, nodeSteps: result.scalars.nodeSteps as number },
-      );
+    // Adaptive grid selection starts from the strategy's own grid (`h = Lx/g0`, τ = τ(h) of that grid) and
+    // doubles until the Richardson estimate ≤ ε — the same convention as the per-subtask solver.
+    for (const g0 of [8, 32]) {
+      for (const eps of [1e-2, 1e-3, 1e-4]) {
+        const h = spec.params.Lx / g0;
+        const started = ProblemSpecSchema.parse({
+          ...spec,
+          params: { ...spec.params, adaptive: { ...spec.params.adaptive, startGrid: g0 } },
+        }) as ProblemSpec;
+        const { result } = await solveProblem(
+          started,
+          { variant: "adaptive", overrides: { epsilon: eps } },
+          ctx,
+        );
+        record(
+          resolve(model, eps, { method: "AdaptiveFDM", h, epsilon: eps }),
+          (result.scalars.maxRelativeErrorPercent as number) / 100,
+          { nodes: result.scalars.nodes as number, nodeSteps: result.scalars.nodeSteps as number },
+        );
+      }
     }
   }
   return out;
@@ -343,6 +352,7 @@ export function knowledgeRecordsToDataset(records: readonly KnowledgeRecord[]): 
     timeTarget: "makespan × parallel speed-up (sequential convention)",
   });
   for (const r of records) {
+    if (r.result.simulated === true) continue; // modelled numbers (demo solver / virtual cluster), not measurements
     if (!(PREDICTOR_METHODS as readonly string[]).includes(r.strategy.method)) continue;
     const speedup = parallelSpeedup(strategyUnits(r.strategy), levelParallelism(r.strategy.level));
     const time = r.efficiency.timeMs * speedup;

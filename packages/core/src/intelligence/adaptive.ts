@@ -931,6 +931,9 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
       result: {
         scalars: finalResult.scalars,
         ...(deps.models ? { models: deps.models } : {}),
+        // Self-describing: demo / virtual-resource records are modelled numbers, not measurements.
+        simulated:
+          finalResult.simulated || finalStrategy.resources.some((r) => r.available && r.simulated),
       },
       efficiency: finalE,
     };

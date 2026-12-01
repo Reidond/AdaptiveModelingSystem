@@ -151,6 +151,8 @@ export const KnowledgeRecordSchema = z.object({
     blobKey: z.string().optional(),
     /** Learned models behind the run (`predictor`, `costModel`, `controller` → `kind@version` or `heuristic`). */
     models: z.record(z.string(), z.string()).optional(),
+    /** True when any part of the numbers is simulated (demo solver, virtual cluster): such records must not train models. */
+    simulated: z.boolean().optional(),
   }),
   efficiency: EfficiencyVectorSchema,
 });

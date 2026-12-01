@@ -371,6 +371,17 @@ describe("learned models in the run path (M3a ↔ M3b)", () => {
       expect(both.card.samples).toBeGreaterThan(synthetic.card.samples);
       expect(both.card.source).toBe("both");
       expect(id).toBeTruthy();
+      const real = (await api("GET", `/api/kb/kb-${id}`)).json.record;
+      expect(real.result.simulated).toBe(false);
+
+      // Demo (simulated) runs are modelled numbers: their KB records are flagged and never train models.
+      const demo = await createRun(SMALL.P3?.spec, { execution: "edge", solver: "demo", maxIterations: 2 });
+      expect(demo.status).toBe(202);
+      expect((await waitForPlatformRun(demo.json.id, 180_000)).status).toBe("succeeded");
+      const demoRecord = (await api("GET", `/api/kb/kb-${demo.json.id}`)).json.record;
+      expect(demoRecord.result.simulated).toBe(true);
+      const bothAfter = await train("both");
+      expect(bothAfter.card.samples).toBe(both.card.samples);
     },
     2_400_000,
   );

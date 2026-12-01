@@ -440,9 +440,18 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
   }
 }
 
+/**
+ * Knowledge-base records usable as measurements: real-solver runs only. Demo / simulated runs hold
+ * modelled numbers and must not train the predictor — excluded through the linked run row, and
+ * through the record's own `result.simulated` flag (records without a linked run are used only
+ * when they say `simulated: false` themselves).
+ */
 async function loadKbRecords(env: Env): Promise<KnowledgeRecord[]> {
   const { results } = await env.DB.prepare(
-    "SELECT id, problem, features, complexity, strategy, result, efficiency, created_at FROM kb_records ORDER BY created_at DESC LIMIT 20000",
+    `SELECT k.id, k.problem, k.features, k.complexity, k.strategy, k.result, k.efficiency, k.created_at,
+            r.id AS run_row, r.solver AS run_solver, r.simulated AS run_simulated
+       FROM kb_records k LEFT JOIN runs r ON r.id = k.run_id
+      ORDER BY k.created_at DESC LIMIT 20000`,
   ).all<{
     id: string;
     problem: string;
@@ -452,9 +461,13 @@ async function loadKbRecords(env: Env): Promise<KnowledgeRecord[]> {
     result: string;
     efficiency: string;
     created_at: number;
+    run_row: string | null;
+    run_solver: string | null;
+    run_simulated: number | null;
   }>();
   const out: KnowledgeRecord[] = [];
   for (const r of results) {
+    if (r.run_solver === "demo" || r.run_simulated === 1) continue;
     const parsed = KnowledgeRecordSchema.safeParse({
       id: r.id,
       problem: r.problem,
@@ -465,7 +478,10 @@ async function loadKbRecords(env: Env): Promise<KnowledgeRecord[]> {
       result: JSON.parse(r.result),
       efficiency: JSON.parse(r.efficiency),
     });
-    if (parsed.success) out.push(parsed.data);
+    if (!parsed.success) continue;
+    const flag = parsed.data.result.simulated;
+    if (flag === true || (r.run_row === null && flag !== false)) continue;
+    out.push(parsed.data);
   }
   return out;
 }
