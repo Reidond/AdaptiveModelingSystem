@@ -475,7 +475,7 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
     stored = id;
   }
 
-  const first = trace[0];
+  const nominalComplexity = engine.estimator.estimate(model.features);
   const strategySwitches = trace.filter((r, i) => i > 0 && r.changes.length > 0).length;
   const status: AdaptiveRun["status"] = converged
     ? "converged"
@@ -517,8 +517,8 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         nonlinearity: model.features.nu,
         coupling: model.features.coupling ?? 0,
         heterogeneity: model.features.H,
-        complexity: first?.complexity ?? engine.estimator.estimate(model.features),
-        tier: last?.tier ?? first?.tier ?? null,
+        complexity: nominalComplexity,
+        tier: engine.estimator.tier(nominalComplexity),
       },
       strategy:
         finalStrategy && finalDecomp && last
