@@ -99,6 +99,51 @@ describe("ams train — smoke profile", () => {
     expect(ranges.length).toBeGreaterThan(50);
   });
 
+  it("predictor labels equal a production subtask run of the recorded strategy (ams subtask)", () => {
+    const j = readJson("predictor-dataset.json");
+    const runs = j.meta.diagnostics.runs as Array<{
+      problem: string;
+      spec: Json;
+      method: string;
+      params: Json;
+    }>;
+    const d = readDataset("predictor-dataset.json");
+    expect(runs.length).toBe(d.n);
+    // One uniform and one adaptive sample per problem P1–P4.
+    const picked: number[] = [];
+    for (const problem of ["P1", "P2", "P3", "P4"]) {
+      for (const adaptive of [false, true]) {
+        const i = runs.findIndex(
+          (r) => r.problem === problem && (r.method === "AdaptiveFDM") === adaptive,
+        );
+        expect(i, `${problem} ${adaptive ? "adaptive" : "uniform"} sample`).toBeGreaterThanOrEqual(
+          0,
+        );
+        picked.push(i);
+      }
+    }
+    for (const i of picked) {
+      const r = runs[i] as (typeof runs)[number];
+      const out = amsJson([
+        "subtask",
+        tmpJson({
+          spec: r.spec,
+          method: r.method,
+          params: r.params,
+          subtask: { id: "S-0", method: r.method, params: r.params, cost: 0 },
+        }),
+      ]);
+      // The label is what the production monitor consumes: scalars.nodes and scalars.error of the subtask.
+      expect(Math.round(10 ** (d.y.nodes?.[i] as number)), `${r.problem} ${r.method} nodes`).toBe(
+        out.scalars.nodes,
+      );
+      expect(Math.log10(out.scalars.error), `${r.problem} ${r.method} error`).toBeCloseTo(
+        d.y.error?.[i] as number,
+        4,
+      );
+    }
+  });
+
   it("cost model: valid, and the correction ratio is learnable", () => {
     expect(trained.cost.wallMs).toBeLessThan(BUDGET_MS);
     const m = readJson("cost.json");
@@ -272,6 +317,12 @@ describe("retraining from knowledge-base records (ams train predictor --source k
     const records = makeRecords(48, false);
     const { r } = kbTrain(records, "both");
     expect(r.samples).toBeGreaterThan(records.length + 300);
+    // Replay traces stay aligned with the rows: one per solver-run sample, `null` for the KB rows.
+    const dumped = readJson("kb-dataset.json");
+    const runs = dumped.meta.diagnostics.runs as unknown[];
+    expect(runs.length).toBe(dumped.n);
+    expect(runs.filter((t) => t === null).length).toBe(records.length);
+    expect(runs.slice(0, dumped.n - records.length).every((t) => t !== null)).toBe(true);
     const none = ams(["train", "predictor", "--profile", "smoke", "--source", "kb", "--out", out]);
     expect(none.code).not.toBe(0);
     expect(none.stderr).toMatch(/no training samples/);

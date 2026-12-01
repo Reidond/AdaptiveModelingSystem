@@ -82,7 +82,15 @@ export async function train(args: string[]): Promise<number> {
   };
 
   if (kind === "predictor") {
-    const data = await buildPredictorDataset(profile, seed, source, loadKb(p.flags.get("kb-file")));
+    const data = await buildPredictorDataset(
+      profile,
+      seed,
+      source,
+      loadKb(p.flags.get("kb-file")),
+      {
+        trace: p.flags.has("dump-dataset"),
+      },
+    );
     dump(data);
     const state = fitMlp(predictorMlpConfig(profile, seed), data);
     const model = predictorModel(state, data, profile, source);

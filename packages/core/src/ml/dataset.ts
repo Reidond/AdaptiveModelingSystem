@@ -129,21 +129,21 @@ export function concatDatasets(parts: readonly Dataset[]): Dataset {
     y.set(p.y.subarray(0, p.n * p.outputDim), row * first.outputDim);
     row += p.n;
   }
-  // Per-row provenance arrays (`meta.diagnostics`) stay aligned with the rows.
-  const diag = parts.map((p) => p.meta.diagnostics as Record<string, number[]> | undefined);
-  const merged: Record<string, number[]> | undefined = diag.every((d) => d !== undefined)
-    ? Object.fromEntries(
-        Object.keys(diag[0] as Record<string, number[]>).map((key) => [
-          key,
-          diag.flatMap((d) => (d as Record<string, number[]>)[key] ?? []),
-        ]),
-      )
-    : undefined;
+  // Per-row provenance arrays (`meta.diagnostics.*`) stay aligned with the rows: a part without them
+  // (e.g. knowledge-base samples next to traced solver runs) contributes `null` for each of its rows.
+  const diagOf = (p: Dataset): Record<string, unknown[]> | undefined =>
+    p.meta.diagnostics as Record<string, unknown[]> | undefined;
+  const keys = new Set(parts.flatMap((p) => Object.keys(diagOf(p) ?? {})));
+  const merged: Record<string, unknown[]> = {};
+  for (const key of keys) {
+    merged[key] = parts.flatMap((p) => diagOf(p)?.[key] ?? new Array<null>(p.n).fill(null));
+  }
+  const { diagnostics: _first, ...baseMeta } = first.meta;
   return {
     ...first,
     n,
     x,
     y,
-    meta: { ...first.meta, parts: parts.length, ...(merged ? { diagnostics: merged } : {}) },
+    meta: { ...baseMeta, parts: parts.length, ...(keys.size ? { diagnostics: merged } : {}) },
   };
 }
