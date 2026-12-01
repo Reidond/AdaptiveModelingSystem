@@ -11,6 +11,7 @@ import { D1KnowledgeBase, rowToRecord } from "../kb/d1-kb.ts";
 import { errorResponse, readBody } from "../lib/http.ts";
 import { LIMITS } from "../lib/limits.ts";
 import { rateLimit } from "../lib/ratelimit.ts";
+import { resourcesFor } from "../lib/resources.ts";
 import { withRetry } from "../lib/retry.ts";
 
 const NeighboursBody = z
@@ -19,6 +20,9 @@ const NeighboursBody = z
     features: TaskFeaturesSchema.optional(),
     problem: ProblemIdSchema.optional(),
     k: z.number().int().min(1).max(LIMITS.neighboursK).default(5),
+    /** Resource inventory the features are derived with (x₅ = R): the mode the run would use. */
+    execution: z.enum(["edge", "browser"]).default("edge"),
+    browserWorkers: z.number().int().min(1).max(LIMITS.maxBrowserWorkers).optional(),
   })
   .refine((b) => b.spec !== undefined || b.features !== undefined, {
     message: "provide `spec` (a ProblemSpec) or `features` (X)",
@@ -64,7 +68,9 @@ export const kb = new Hono<{ Bindings: Env }>()
           checked.issues,
         );
       }
-      features = new ProblemAnalyzerImpl().analyze(checked.spec).features;
+      features = new ProblemAnalyzerImpl(
+        resourcesFor(body.value.execution, body.value.browserWorkers),
+      ).analyze(checked.spec).features;
       problem ??= checked.spec.problem;
     }
     if (!features) return errorResponse(c, 400, "validation_error", "no features");

@@ -294,13 +294,34 @@ export interface Candidate {
   setKey: string;
 }
 
+/**
+ * The inventory's primary CPU: the edge CPU, or — when an execution platform offers only the
+ * browser pool (`edge-cpu` unavailable) — the browser CPU. The tier policy ("classic / local
+ * decomposition on the edge CPU") then applies to it.
+ */
+export function primaryCpuId(inventory: readonly Resource[]): string {
+  const edge = inventory.find((r) => r.id === "edge-cpu" && r.available);
+  if (edge) return edge.id;
+  return inventory.find((r) => r.id === "browser-cpu" && r.available)?.id ?? "edge-cpu";
+}
+
+/** True when at most one kind of real (non-simulated) resource is available. */
+export function singleKindInventory(inventory: readonly Resource[]): boolean {
+  return inventory.filter((r) => r.available && !r.simulated).length <= 1;
+}
+
 export class StrategyGenerator {
-  constructor(private readonly inventory: readonly Resource[]) {}
+  private readonly primary: string;
+  constructor(private readonly inventory: readonly Resource[]) {
+    this.primary = primaryCpuId(inventory);
+  }
 
   private resourcesFor(set: ResourceSet): Resource[] | null {
     const out: Resource[] = [];
     for (const part of set.parts) {
-      const r = this.inventory.find((x) => x.id === part.id);
+      const id = part.id === "edge-cpu" ? this.primary : part.id;
+      if (out.some((o) => o.id === id)) continue;
+      const r = this.inventory.find((x) => x.id === id);
       if (!r) return null;
       out.push({ ...r, capacity: part.cap ? Math.min(part.cap, r.capacity) : r.capacity });
     }
@@ -383,6 +404,9 @@ interface CheckInput {
   failed: ReadonlySet<string>;
   allowSimulated: boolean;
   previous?: EfficiencyVector;
+  /** The inventory's primary CPU id and whether it offers a single kind of real resource. */
+  primary?: string;
+  singleKind?: boolean;
 }
 
 export class ConstraintChecker {
@@ -454,7 +478,7 @@ export class ConstraintChecker {
           message: `adaptive tier (C₁ ≤ C < C₂) uses level L4, not ${s.level}`,
           hard: true,
         });
-      if (kinds.size > 1 || !kinds.has("edge-cpu"))
+      if (kinds.size > 1 || !kinds.has(input.primary ?? "edge-cpu"))
         out.push({
           code: "tier-policy",
           message: "adaptive tier runs local decomposition on the edge CPU",
@@ -467,7 +491,9 @@ export class ConstraintChecker {
           message: `intelligent tier (C ≥ C₂) uses full decomposition L5, not ${s.level}`,
           hard: true,
         });
-      if (kinds.size < 2)
+      // On a platform with a single resource kind (edge fan-out, browser pool) its parallel units
+      // are the resources subtasks are distributed over.
+      if (kinds.size < 2 && !(input.singleKind && units >= 2))
         out.push({
           code: "tier-policy",
           message: "intelligent tier distributes subtasks over ≥ 2 resources",
@@ -817,7 +843,8 @@ export class DecisionEngineImpl implements DecisionEngine {
       const s = candidate.strategy;
       const x = featuresAtStep(model, candidate.meshStep);
       const units = strategyUnits({ ...s, resources: s.resources.filter((r) => r.available) });
-      const oneUnit = this.resources.find((r) => r.kind === "edge-cpu") ?? at0(this.resources);
+      const oneUnit =
+        this.resources.find((r) => r.id === primaryCpuId(this.resources)) ?? at0(this.resources);
       const seqStrategy: Strategy = { ...s, level: "L3", resources: [{ ...oneUnit, capacity: 1 }] };
       const forecast = this.predictor.predict({ ...x, R: units }, s);
       const sequential = this.predictor.predict(x, seqStrategy).timeMs;
@@ -846,6 +873,8 @@ export class DecisionEngineImpl implements DecisionEngine {
         failed,
         allowSimulated: this.allowSimulated,
         previous: ctx.previousEfficiency,
+        primary: primaryCpuId(this.resources),
+        singleKind: singleKindInventory(this.resources),
       });
       return {
         id: candidate.id,
@@ -977,7 +1006,8 @@ export class DecisionEngineImpl implements DecisionEngine {
       .filter((m) => m.eligible && METHOD_PROFILES[m.method].adaptivity === 0)
       .sort((a, b) => b.F - a.F)[0];
     const pick = classic ?? methodScores.filter((m) => m.eligible).sort((a, b) => b.F - a.F)[0];
-    const oneUnit = this.resources.find((r) => r.kind === "edge-cpu") ?? at0(this.resources);
+    const oneUnit =
+      this.resources.find((r) => r.id === primaryCpuId(this.resources)) ?? at0(this.resources);
     const tau = model.tau(ctx.meshStep);
     const strategy: Strategy | undefined = pick
       ? {

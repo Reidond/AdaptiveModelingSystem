@@ -28,9 +28,6 @@ const callOf = (req: SubtaskDispatchRequest, solver: SolverMode): SubtaskCall =>
   solver,
 });
 
-/** Lone subtasks and tiny ones are not worth a fan-out round trip. */
-const INLINE_COST_MS = 1;
-
 export class InlineDispatcher implements SubtaskDispatcher {
   readonly concurrency = 1;
   constructor(
@@ -72,7 +69,8 @@ export class FanOutDispatcher implements SubtaskDispatcher {
   }
 
   async dispatch(req: SubtaskDispatchRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
-    if (req.batchSize <= 1 || req.subtask.cost < INLINE_COST_MS) {
+    // A lone subtask (L3, no decomposition) is not worth a fan-out round trip.
+    if (req.batchSize <= 1) {
       return this.inline.dispatch(req, hooks);
     }
     const lane = this.free.pop() ?? 0;
