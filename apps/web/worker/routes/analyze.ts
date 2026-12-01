@@ -155,6 +155,22 @@ export const analyze = new Hono<{ Bindings: Env }>().post("/", rateLimit("comput
     tier: b.tier,
     strategy: TIER_STRATEGY[b.tier],
     thresholds: estimator.config.thresholds,
+    /** Resource inventory R of this execution mode; unavailable resources are reported, never faked. */
+    resources: resources.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      capacity: r.capacity,
+      available: r.available,
+      simulated: r.simulated,
+      note:
+        r.kind === "browser-gpu"
+          ? "unavailable: WebGPU kernels are not implemented"
+          : r.simulated
+            ? "simulated (virtual cluster, scaling studies only)"
+            : r.available
+              ? undefined
+              : "not used in this execution mode",
+    })),
     executable: report.decision !== null,
     reason:
       report.decision === null
