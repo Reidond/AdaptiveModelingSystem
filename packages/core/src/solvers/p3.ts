@@ -35,7 +35,15 @@ import { makeProfile } from "./profiles.ts";
 import { checkpoint, SolverInputError, timed } from "./runtime.ts";
 import type { RunOverrides, Variant } from "./types.ts";
 
-export type P3Overrides = RunOverrides & { controller?: DxController };
+export type P3Overrides = RunOverrides & {
+  controller?: DxController;
+  /**
+   * Observation hook (M3b RL environment): times at which `onSnapshot(t, x, u)` receives the node
+   * coordinates and values (live arrays — copy to keep). The final time is always included.
+   */
+  snapshots?: readonly number[];
+  onSnapshot?: (t: number, x: Float64Array, u: Float64Array) => void;
+};
 
 /** Name of the series carrying the final-time profile. */
 export const P3_FINAL_SERIES = "u(x,T)";
@@ -110,6 +118,7 @@ export function runP3(
       const mesh = uniformMesh(0, L, cells);
       engine.setMesh(mesh, ic(mesh.x));
     }
+    const onSnapshot = o.onSnapshot;
     const base = {
       t0: 0,
       T: p.T,
@@ -118,6 +127,12 @@ export function runP3(
       cflLimit: p.cflLimit,
       rannacher: scheme === "crank-nicolson",
       ctx,
+      ...(onSnapshot
+        ? {
+            snapshots: o.snapshots ?? [],
+            onSnapshot: (t: number, e: DiffusionEngine) => onSnapshot(t, e.x, e.u),
+          }
+        : {}),
     };
     return march(engine, remesh ? { ...base, remesh, initialValues: ic } : base);
   });

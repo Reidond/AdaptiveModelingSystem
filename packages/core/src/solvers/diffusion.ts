@@ -313,6 +313,8 @@ export class DiffusionEngine {
       gradientMax: gMax,
       fluxMax: qMax,
       cells,
+      nodeX: x,
+      nodeU: u,
     };
   }
 

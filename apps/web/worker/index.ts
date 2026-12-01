@@ -6,15 +6,20 @@ import { Hono } from "hono";
 import { errorBody } from "./errors.ts";
 import { health } from "./routes/health.ts";
 import { meta } from "./routes/meta.ts";
+import { internal, models, training } from "./routes/models.ts";
 import { validate } from "./routes/validate.ts";
 
 export { RunCoordinator } from "./run-coordinator.ts";
+export { TrainingWorkflow } from "./training/workflow.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
 app.route("/api/health", health);
 app.route("/api/meta", meta);
 app.route("/api/validate", validate);
+app.route("/api/models", models);
+app.route("/api/training", training);
+app.route("/api/internal", internal);
 
 app.notFound((c) =>
   c.json(errorBody("not_found", `No route for ${c.req.method} ${c.req.path}`), 404),

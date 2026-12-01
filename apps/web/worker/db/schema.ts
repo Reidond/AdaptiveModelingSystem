@@ -176,7 +176,7 @@ export const models = sqliteTable(
   "models",
   {
     id: text("id").primaryKey(),
-    /** mlp-predictor | rl-policy | scheduler-cost. */
+    /** mlp-predictor | rl-policy | scheduler-cost | depth-sweep (report, never active). */
     kind: text("kind").notNull(),
     name: text("name").notNull(),
     version: text("version").notNull(),
@@ -187,6 +187,12 @@ export const models = sqliteTable(
     /** Training/evaluation metrics. */
     metrics: text("metrics", { mode: "json" }).$type<Record<string, number>>(),
     active: integer("active", { mode: "boolean" }).notNull().default(false),
+    /** M3b: ready | failed. */
+    status: text("status").notNull().default("ready"),
+    /** M3b: down-sampled training curves (full curves are inside the R2 model file). */
+    curves: text("curves", { mode: "json" }).$type<Record<string, number[]>>(),
+    /** M3b: Workflow instance (training run) that produced the model. */
+    trainingRunId: text("training_run_id"),
     createdAt: createdAt(),
   },
   (t) => [index("models_kind_idx").on(t.kind, t.active)],

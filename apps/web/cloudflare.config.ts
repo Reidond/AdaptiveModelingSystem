@@ -21,8 +21,12 @@ export default defineConfig(({ mode }) => ({
       notFoundHandling: "single-page-application",
       runWorkerFirst: ["/api/*"],
     },
+    // Training Workflows run CPU-heavy steps (solver runs, backprop): raise the per-invocation CPU limit.
+    limits: { cpuMs: 300_000 },
     exports: {
       RunCoordinator: exports.durableObject({ storage: "sqlite" }),
+      // M3b: ML/RL training (MLP + PPO trainers of @ams/core run as Workflow steps).
+      TrainingWorkflow: exports.workflow({ name: "ams-training" }),
     },
     observability: { enabled: true },
     env: {
@@ -35,6 +39,13 @@ export default defineConfig(({ mode }) => ({
       }),
       BLOBS: bindings.r2({ name: "ams-production" }),
       RUNS: bindings.durableObject({ worker: "ams", exportName: "RunCoordinator" }),
+      TRAINING: bindings.workflow({
+        name: "ams-training",
+        worker: "ams",
+        exportName: "TrainingWorkflow",
+      }),
+      // M3b: admin token for POST /api/models/train and /api/models/:id/activate (secret; `.dev.vars` locally).
+      ADMIN_TOKEN: bindings.secret(),
     },
   },
 }));

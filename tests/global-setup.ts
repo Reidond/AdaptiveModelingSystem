@@ -6,12 +6,16 @@
  * The base URL is handed to tests through Vitest's `provide`/`inject`.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestProject } from "vitest/node";
 
 declare module "vitest" {
   export interface ProvidedContext {
     baseUrl: string;
+    /** Admin token of the Worker under test (empty when unknown: admin tests are skipped). */
+    adminToken: string;
   }
 }
 
@@ -48,8 +52,14 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const external = process.env.E2E_BASE_URL?.replace(/\/+$/, "");
   if (external) {
     project.provide("baseUrl", external);
+    project.provide("adminToken", process.env.E2E_ADMIN_TOKEN ?? "");
     return async () => {};
   }
+
+  // Local secret for the admin endpoints (POST /api/models/train …): `.dev.vars` is git-ignored.
+  const adminToken = `test-${randomBytes(18).toString("hex")}`;
+  writeFileSync(path.join(root, "apps/web/.dev.vars"), `ADMIN_TOKEN=${adminToken}\n`);
+  project.provide("adminToken", adminToken);
 
   execFileSync("pnpm", ["--filter", "@ams/web", "db:migrate:local"], {
     cwd: root,

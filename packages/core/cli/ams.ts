@@ -24,6 +24,7 @@ import {
   isIntelligenceCommand,
   runIntelligence,
 } from "./intelligence/index.ts";
+import { isMlCommand, ML_USAGE, runMl } from "./ml/index.ts";
 
 const VERSION = "0.1.0";
 
@@ -70,6 +71,7 @@ async function run(argv: string[]): Promise<number> {
           "ams experiment <t4.1|t4.2|t4.3|t4.4|t4.6|optics> [--summary]",
           "ams metrics <json|@file|->",
           ...INTELLIGENCE_USAGE,
+          ...ML_USAGE,
           "ams --version",
         ],
       });
@@ -140,7 +142,11 @@ async function run(argv: string[]): Promise<number> {
 
 try {
   const argv = process.argv.slice(2);
-  process.exitCode = isIntelligenceCommand(argv[0]) ? await runIntelligence(argv) : await run(argv);
+  process.exitCode = isIntelligenceCommand(argv[0])
+    ? await runIntelligence(argv)
+    : isMlCommand(argv[0])
+      ? await runMl(argv)
+      : await run(argv);
 } catch (e) {
   if (e instanceof UsageError) {
     process.stderr.write(`${JSON.stringify({ error: { code: e.code, message: e.message } })}\n`);

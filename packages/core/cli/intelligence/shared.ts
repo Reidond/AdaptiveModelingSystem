@@ -38,7 +38,14 @@ export interface Parsed {
   flags: Map<string, string>;
 }
 
-const BOOLEAN_FLAGS = new Set(["allow-simulated", "no-probe", "kb", "rebalance", "help"]);
+const BOOLEAN_FLAGS = new Set([
+  "allow-simulated",
+  "no-probe",
+  "kb",
+  "rebalance",
+  "help",
+  "no-warm-start",
+]);
 
 /** `--key value`, `--key=value` and boolean `--flag`. */
 export function parseArgs(args: readonly string[]): Parsed {

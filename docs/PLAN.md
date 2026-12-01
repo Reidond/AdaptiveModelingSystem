@@ -98,3 +98,5 @@ episodes — CPU work, which Workers bill as CPU time.
 | Workers CPU billing | Standard plan includes ~30 M CPU-ms/month (~8 CPU-hours), then ~$0.02 per extra million CPU-ms (verify current pricing) → a full training run ≈ $0–$0.10 |
 | Storage | weights/curves in R2 + D1: negligible |
 | Inference | in-Worker / in-browser TS forward pass, no Workers AI charges |
+
+**Measured in M3b** (see `docs/ML.md`): the whole `full` training (all four model kinds) is ≈ 23 CPU-minutes ≈ 1.4 M CPU-ms — far below the 1–5 CPU-hour estimate above, because the models and the P3 environment are small — i.e. ≈ $0–$0.03.

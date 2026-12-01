@@ -1,11 +1,15 @@
 /** `ams scaling <scenario> --p 1,2,4,8,16,32` — virtual-cluster study of the three scheduling modes. */
 import {
+  type CostModel,
+  HeuristicCostModel,
+  MLCostModel,
   SCENARIO_KINDS,
   type ScenarioKind,
   type SchedMode,
   scalingStudy,
   THESIS_TABLE_4_5,
 } from "../../src/index.ts";
+import { resolveModel } from "../ml/models.ts";
 import {
   CliError,
   listFlag,
@@ -41,17 +45,39 @@ export async function scaling(args: string[]): Promise<number> {
   const procs = numberListFlag(p, "p") ?? [1, 2, 4, 8, 16, 32];
   if (procs.some((x) => !Number.isInteger(x) || x < 1))
     throw new CliError("usage", "--p must list positive integers");
-  const modes = (listFlag(p, "modes") ?? [...MODES]) as SchedMode[];
+  const modes = (listFlag(p, "modes") ?? listFlag(p, "mode") ?? [...MODES]) as SchedMode[];
   if (modes.some((m) => !MODES.includes(m)))
     throw new CliError("usage", `--modes must be a subset of ${MODES.join(",")}`);
-  const study = scalingStudy(kind, procs, modes, {
-    seed: numberFlag(p, "seed"),
-    subtasks: numberFlag(p, "subtasks"),
-    layers: numberFlag(p, "layers"),
-    contrast: numberFlag(p, "contrast"),
-    hotspotRefinement: numberFlag(p, "refinement"),
-    stages: numberFlag(p, "stages"),
-  });
+  // `--cost-model heuristic` (default) | `ml` (bundled smoke model) | <model file>: the `dynamic-ml` mode's predictor.
+  const cmFlag = p.flags.get("cost-model") ?? "heuristic";
+  let costModel: CostModel = new HeuristicCostModel();
+  let costModelInfo: Record<string, unknown> = { name: costModel.name, source: "heuristic" };
+  if (cmFlag !== "heuristic") {
+    const resolved = resolveModel("scheduler-cost", cmFlag === "ml" ? undefined : cmFlag);
+    const ml = MLCostModel.fromJson(resolved.json);
+    costModel = ml;
+    const warning = resolved.warning ?? ml.warning;
+    costModelInfo = {
+      name: ml.name,
+      source: resolved.source,
+      active: ml.active,
+      ...(warning ? { warning } : {}),
+    };
+  }
+  const study = scalingStudy(
+    kind,
+    procs,
+    modes,
+    {
+      seed: numberFlag(p, "seed"),
+      subtasks: numberFlag(p, "subtasks"),
+      layers: numberFlag(p, "layers"),
+      contrast: numberFlag(p, "contrast"),
+      hotspotRefinement: numberFlag(p, "refinement"),
+      stages: numberFlag(p, "stages"),
+    },
+    { costModel },
+  );
   const rows = study.rows.map((r) => ({
     mode: r.mode,
     p: r.p,
@@ -71,6 +97,7 @@ export async function scaling(args: string[]): Promise<number> {
     label: study.label,
     simulated: true,
     note: "All numbers are produced by the virtual-cluster discrete-event simulation (times in simulated seconds).",
+    costModel: costModelInfo,
     params: study.params,
     tasks: study.tasks,
     edges: study.edges,

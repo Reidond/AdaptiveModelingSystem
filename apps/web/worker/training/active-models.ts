@@ -1,0 +1,144 @@
+/**
+ * Active-model loader: the Worker uses the **active** registry version of each model kind (R2
+ * blob, validated), caches it in memory and re-reads it when the active version changes; when no
+ * R2 version is active (fresh deploy) or the blob is invalid it falls back to the bundled smoke
+ * model, and the core wrappers fall back to the heuristics. Never throws.
+ *
+ * Integration points for the run platform (M3a):
+ *   const { predictor, policy, costModel } = await loadActiveModels(env);
+ *   new DecisionEngineImpl({ …, predictor, rl: policy });            // Decision Engine
+ *   solveProblem(spec, { variant: "adaptive", controller: policy }); // P3 adaptive Δx
+ *   new HeuristicScheduler({ mode: "dynamic-ml", costModel });       // Scheduler
+ */
+import {
+  BUNDLED_MODELS,
+  MLCostModel,
+  MLPredictorModel,
+  type ModelKind,
+  PPOPolicyController,
+  parseModelFile,
+} from "@ams/core";
+import { activeRow } from "./store.ts";
+
+type Kind = "mlp-predictor" | "rl-policy" | "scheduler-cost";
+
+export interface ActiveInfo {
+  kind: Kind;
+  /** Registry model id, or `bundled:{kind}`. */
+  id: string;
+  version: string;
+  source: "r2" | "bundled";
+  warning?: string;
+}
+
+interface Entry {
+  info: ActiveInfo;
+  json: unknown;
+  instance: MLPredictorModel | PPOPolicyController | MLCostModel;
+}
+
+const BUNDLED_JSON: Record<Kind, unknown> = {
+  "mlp-predictor": BUNDLED_MODELS.predictor,
+  "rl-policy": BUNDLED_MODELS.policy,
+  "scheduler-cost": BUNDLED_MODELS.cost,
+};
+
+/** In-memory cache per isolate; the active version is re-checked in D1 at most every few seconds. */
+const cache = new Map<Kind, { entry: Entry; checkedAt: number }>();
+const RECHECK_MS = 3000;
+
+function build(kind: Kind, json: unknown): Entry["instance"] {
+  if (kind === "mlp-predictor") return MLPredictorModel.fromJson(json).predictor;
+  if (kind === "rl-policy") return PPOPolicyController.fromJson(json);
+  return MLCostModel.fromJson(json);
+}
+
+async function resolve(env: Env, kind: Kind): Promise<Entry> {
+  const row = await activeRow(env, kind).catch(() => null);
+  if (row?.blobKey) {
+    const hit = cache.get(kind);
+    if (hit && hit.entry.info.version === row.version && hit.entry.info.source === "r2") {
+      return hit.entry;
+    }
+    const obj = await env.BLOBS.get(row.blobKey);
+    if (obj) {
+      const json = await obj.json();
+      const parsed = parseModelFile(json, kind as ModelKind);
+      if (parsed.ok) {
+        return {
+          info: { kind, id: row.id, version: row.version, source: "r2" },
+          json,
+          instance: build(kind, json),
+        };
+      }
+      return bundled(
+        kind,
+        `active model ${row.id} is invalid (${parsed.error}); using the bundled model`,
+      );
+    }
+    return bundled(kind, `active model blob ${row.blobKey} is missing; using the bundled model`);
+  }
+  return bundled(kind);
+}
+
+function bundled(kind: Kind, warning?: string): Entry {
+  const hit = cache.get(kind);
+  if (hit && hit.entry.info.source === "bundled" && hit.entry.info.warning === warning)
+    return hit.entry;
+  const json = BUNDLED_JSON[kind];
+  return {
+    info: {
+      kind,
+      id: `bundled:${kind}`,
+      version: "bundled",
+      source: "bundled",
+      ...(warning ? { warning } : {}),
+    },
+    json,
+    instance: build(kind, json),
+  };
+}
+
+async function entryFor(env: Env, kind: Kind): Promise<Entry> {
+  const hit = cache.get(kind);
+  const now = Date.now();
+  if (hit && now - hit.checkedAt < RECHECK_MS) return hit.entry;
+  const entry = await resolve(env, kind);
+  cache.set(kind, { entry, checkedAt: now });
+  return entry;
+}
+
+export interface ActiveModels {
+  predictor: MLPredictorModel;
+  policy: PPOPolicyController;
+  costModel: MLCostModel;
+  info: { predictor: ActiveInfo; policy: ActiveInfo; cost: ActiveInfo };
+}
+
+export async function loadActiveModels(env: Env): Promise<ActiveModels> {
+  const [p, r, c] = await Promise.all([
+    entryFor(env, "mlp-predictor"),
+    entryFor(env, "rl-policy"),
+    entryFor(env, "scheduler-cost"),
+  ]);
+  return {
+    predictor: p.instance as MLPredictorModel,
+    policy: r.instance as PPOPolicyController,
+    costModel: c.instance as MLCostModel,
+    info: { predictor: p.info, policy: r.info, cost: c.info },
+  };
+}
+
+/** Raw JSON of the active model of a kind (for downloads / the browser). */
+export async function activeModelJson(
+  env: Env,
+  kind: Kind,
+): Promise<{ info: ActiveInfo; json: unknown }> {
+  const e = await entryFor(env, kind);
+  return { info: e.info, json: e.json };
+}
+
+/** Drops the in-memory cache (after activation in this isolate). */
+export function invalidateActiveModels(): void {
+  cache.clear();
+}

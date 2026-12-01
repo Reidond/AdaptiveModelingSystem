@@ -73,6 +73,13 @@ export interface MeshState {
   gradientMax: number;
   fluxMax: number;
   cells: readonly CellState[];
+  /**
+   * Node coordinates and node values of the mesh at decision time (live engine arrays, valid only
+   * during `decide`; optional so that hand-built states stay valid). The RL environment (M3b) uses
+   * them to measure the error of the solution against a reference between re-meshes.
+   */
+  nodeX?: Float64Array;
+  nodeU?: Float64Array;
 }
 
 export interface DxController {

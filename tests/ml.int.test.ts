@@ -1,0 +1,314 @@
+/**
+ * Black-box tests of the ML/RL surface of the `ams` CLI (M3b): smoke training of every model kind,
+ * `ams predict`, the PPO policy on P3 A–D (`ams experiment t4.3 --controller rl`), the learned
+ * scheduler cost model (`ams scaling … --cost-model`), the depth sweep and the heuristic fallbacks.
+ * The CLI is spawned as a process; nothing imports product code. Budgets are generous: assertions
+ * are on work-based quantities (node-steps, simulated speedups, errors), never on wall-clock speed.
+ */
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { ams, amsJson } from "./ams-cli.ts";
+import type { Json } from "./helpers.ts";
+
+const out = mkdtempSync(path.join(tmpdir(), "ams-ml-"));
+const file = (name: string): string => path.join(out, name);
+const readJson = (name: string): Json => JSON.parse(readFileSync(file(name), "utf8"));
+
+/** Wall-clock budgets (generous: shared CI runners are slow and noisy). */
+const BUDGET_MS = 240_000;
+
+const trained: Record<string, Json> = {};
+
+beforeAll(() => {
+  for (const kind of ["predictor", "cost", "ppo", "depth-sweep"]) {
+    const t0 = Date.now();
+    const r = amsJson(["train", kind, "--profile", "smoke", "--seed", "1", "--out", out]);
+    r.wallMs = Date.now() - t0;
+    trained[kind] = r;
+  }
+}, 600_000);
+
+function expectValidModel(json: Json, kind: string): void {
+  expect(json.format).toBe("ams-model");
+  expect(json.version).toBe(1);
+  expect(json.kind).toBe(kind);
+  expect(JSON.stringify(json).length).toBeLessThan(1_000_000);
+  for (const net of Object.values(json.networks) as Json[]) {
+    expect(net.count).toBeGreaterThan(0);
+    // float32 base64 payload: 4 bytes per weight.
+    expect(Buffer.from(net.weights, "base64").length).toBe(net.count * 4);
+    const w = new Float32Array(new Uint8Array(Buffer.from(net.weights, "base64")).buffer);
+    expect(Array.from(w).every(Number.isFinite)).toBe(true);
+  }
+  expect(Object.keys(json.training.metrics).length).toBeGreaterThan(0);
+  for (const v of Object.values(json.training.metrics) as number[]) {
+    expect(Number.isFinite(v)).toBe(true);
+  }
+}
+
+describe("ams train — smoke profile", () => {
+  it("predictor: finishes within the budget and writes a valid model with held-out metrics", () => {
+    expect(trained.predictor.wallMs).toBeLessThan(BUDGET_MS);
+    const m = readJson("predictor.json");
+    expectValidModel(m, "mlp-predictor");
+    expect(m.networks.main.sizes[0]).toBe(13);
+    expect(m.networks.main.sizes.at(-1)).toBe(3);
+    expect(m.preprocessing.outputs.names).toEqual(["timeMs", "error", "nodes"]);
+    expect(m.training.samples).toBeGreaterThan(300);
+    // The learned forecast explains most of the variance of time and nodes on held-out samples.
+    expect(m.training.metrics.testR2_timeMs).toBeGreaterThan(0.8);
+    expect(m.training.metrics.testR2_nodes).toBeGreaterThan(0.8);
+    expect(m.training.curves.val.length).toBeGreaterThan(5);
+  });
+
+  it("cost model: valid, and the correction ratio is learnable", () => {
+    expect(trained.cost.wallMs).toBeLessThan(BUDGET_MS);
+    const m = readJson("cost.json");
+    expectValidModel(m, "scheduler-cost");
+    expect(m.training.metrics.testR2_workOverEstimate).toBeGreaterThan(0.8);
+  });
+
+  it("ppo: valid actor + critic with logged reward / entropy / value-loss curves", () => {
+    expect(trained.ppo.wallMs).toBeLessThan(BUDGET_MS);
+    const m = readJson("policy.json");
+    expectValidModel(m, "rl-policy");
+    expect(Object.keys(m.networks).sort()).toEqual(["actor", "critic"]);
+    expect(m.networks.actor.sizes.at(-1)).toBe(3);
+    const c = m.training.curves;
+    for (const name of ["trainReturn", "entropy", "valueLoss"]) {
+      expect(c[name].length).toBe(m.training.iterations);
+      expect(c[name].every(Number.isFinite)).toBe(true);
+    }
+    expect(m.training.metrics.cellDecisions).toBeGreaterThan(100_000);
+  });
+
+  it("depth sweep: one row per depth 1–10 with finite test errors", () => {
+    expect(trained["depth-sweep"].wallMs).toBeLessThan(BUDGET_MS);
+    const r = readJson("depth-sweep.json");
+    expect(r.rows.map((x: Json) => x.hiddenLayers)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    for (const row of r.rows) {
+      expect(Number.isFinite(row.testLoss)).toBe(true);
+      expect(row.params).toBeGreaterThan(0);
+      expect(Object.values(row.testRmse as Record<string, number>).every(Number.isFinite)).toBe(
+        true,
+      );
+    }
+    expect(r.bestDepth).toBeGreaterThanOrEqual(1);
+  });
+
+  it("is deterministic: the same seed gives byte-identical models", () => {
+    const a = mkdtempSync(path.join(tmpdir(), "ams-det-a-"));
+    const b = mkdtempSync(path.join(tmpdir(), "ams-det-b-"));
+    amsJson(["train", "cost", "--profile", "smoke", "--seed", "7", "--out", a]);
+    amsJson(["train", "cost", "--profile", "smoke", "--seed", "7", "--out", b]);
+    expect(readFileSync(path.join(a, "cost.json"), "utf8")).toBe(
+      readFileSync(path.join(b, "cost.json"), "utf8"),
+    );
+  });
+
+  it("rejects bad input with a usage error", () => {
+    expect(ams(["train", "bogus"]).code).toBe(2);
+    expect(ams(["train", "cost", "--profile", "huge"]).code).toBe(2);
+  });
+});
+
+describe("ams predict", () => {
+  const spec = ["predict", "--fixture", "layered-heat"];
+
+  it("returns finite, positive ML forecasts (trained and bundled models)", () => {
+    for (const model of [["--model", file("predictor.json")], []]) {
+      const r = amsJson([
+        ...spec,
+        "--strategy",
+        '{"method":"AdaptiveFDM","hMin":0.0005,"hMax":0.004}',
+        ...model,
+      ]);
+      expect(r.forecast.source).toBe("ml");
+      for (const k of ["timeMs", "error", "memoryMB", "nodes"]) {
+        expect(Number.isFinite(r.forecast[k])).toBe(true);
+        expect(r.forecast[k]).toBeGreaterThan(0);
+      }
+      expect(r.warnings).toEqual([]);
+    }
+  });
+
+  it("predicts more nodes and time for a finer uniform mesh, and a smaller error", () => {
+    const f = (hMult: number) =>
+      amsJson([
+        ...spec,
+        "--strategy",
+        JSON.stringify({ method: "FDM", hMult }),
+        "--model",
+        file("predictor.json"),
+      ]).forecast;
+    const coarse = f(32);
+    const fine = f(2);
+    expect(fine.nodes).toBeGreaterThan(coarse.nodes);
+    expect(fine.timeMs).toBeGreaterThan(coarse.timeMs);
+    expect(fine.error).toBeLessThan(coarse.error);
+  });
+
+  it("falls back to the heuristic (with a warning, exit 0) for corrupted or missing models", () => {
+    writeFileSync(file("garbage.json"), '{"format":"ams-model","version":1,"kind":"mlp-predictor"');
+    writeFileSync(
+      file("badweights.json"),
+      JSON.stringify({
+        ...readJson("predictor.json"),
+        networks: { main: { ...readJson("predictor.json").networks.main, weights: "AAAA" } },
+      }),
+    );
+    for (const model of [
+      file("garbage.json"),
+      file("badweights.json"),
+      file("does-not-exist.json"),
+    ]) {
+      const r = ams([...spec, "--model", model]);
+      expect(r.code).toBe(0);
+      const j = JSON.parse(r.stdout);
+      expect(j.forecast.source).toBe("heuristic");
+      expect(j.warnings.length).toBeGreaterThan(0);
+      expect(Number.isFinite(j.forecast.timeMs)).toBe(true);
+    }
+  });
+
+  it("uses the heuristic for methods the model was not trained on (TMM)", () => {
+    const r = amsJson([
+      "predict",
+      "--fixture",
+      "multilayer-optics",
+      "--strategy",
+      '{"method":"TMM"}',
+    ]);
+    expect(r.forecast.source).toBe("heuristic");
+  });
+});
+
+describe("PPO policy on P3 profiles A–D (ams experiment t4.3 --controller rl)", () => {
+  let result: Json;
+  beforeAll(() => {
+    result = amsJson([
+      "experiment",
+      "t4.3",
+      "--controller",
+      "rl",
+      "--model",
+      file("policy.json"),
+      "--repeat",
+      "1",
+    ]);
+  }, BUDGET_MS);
+
+  const rows = (variant: string): Json[] =>
+    result.tables[0].rows.filter((r: Json) => r.variant === variant);
+
+  it("has reference, coarse, adaptive-heuristic and adaptive-RL rows for every profile", () => {
+    for (const v of ["reference", "coarse", "adaptive", "adaptive-rl"]) {
+      expect(rows(v).map((r) => r.profile)).toEqual(["A", "B", "C", "D"]);
+    }
+    expect(result.extras.controller.active).toBe(true);
+    expect(result.summary.meanReward.rl).toBeGreaterThan(result.summary.meanReward.coarse);
+  });
+
+  it("gives a lower L2 error than the coarse uniform mesh and fewer nodes/node-steps than the reference", () => {
+    for (const p of ["A", "B", "C", "D"]) {
+      const rl = rows("adaptive-rl").find((r) => r.profile === p) as Json;
+      const coarse = rows("coarse").find((r) => r.profile === p) as Json;
+      const ref = rows("reference").find((r) => r.profile === p) as Json;
+      expect(rl.l2Percent).toBeLessThan(coarse.l2Percent);
+      expect(rl.Nx).toBeLessThan(ref.Nx);
+      expect(rl.costRatio).toBeGreaterThan(1);
+      expect(rl.meanReward).toBeGreaterThan(coarse.meanReward);
+    }
+  });
+
+  it("is reported against the heuristic: the smoke policy is not required to beat it", () => {
+    // Honest comparison: the policy must stay in the heuristic's league (same order of error and
+    // cost); whether it is better is a result to read in the table, not an assertion.
+    const s = result.summary;
+    expect(s.l2PercentMean.rl).toBeLessThan(5 * s.l2PercentMean.heuristic);
+    expect(s.costRatioMean.rl).toBeGreaterThan(0.7 * s.costRatioMean.heuristic);
+  });
+
+  it(
+    "falls back to the heuristic controller for a corrupted or missing policy",
+    () => {
+      writeFileSync(file("bad-policy.json"), "not json at all");
+      for (const model of [file("bad-policy.json"), file("missing-policy.json")]) {
+        const r = amsJson([
+          "experiment",
+          "t4.3",
+          "--controller",
+          "rl",
+          "--model",
+          model,
+          "--repeat",
+          "1",
+        ]);
+        expect(r.extras.controller.active).toBe(false);
+        expect(String(r.extras.controller.warning)).toMatch(/fallback/);
+        const rl = r.tables[0].rows.filter((x: Json) => x.variant === "adaptive-rl");
+        const heuristic = r.tables[0].rows.filter((x: Json) => x.variant === "adaptive");
+        expect(rl.map((x: Json) => x.l2Percent)).toEqual(heuristic.map((x: Json) => x.l2Percent));
+      }
+    },
+    BUDGET_MS,
+  );
+});
+
+describe("learned scheduler cost model (ams scaling … --cost-model)", () => {
+  const speedups = (j: Json, p: number): Record<string, number> =>
+    Object.fromEntries(
+      j.rows.filter((r: Json) => r.p === p).map((r: Json) => [r.mode, r.speedup as number]),
+    ) as Record<string, number>;
+
+  for (const scenario of ["hotspots", "multilayer", "multiphysics"]) {
+    it(`${scenario}: dynamic-ml with the ML cost model is ≥ dynamic at p=16 (simulated)`, () => {
+      for (const model of ["ml", file("cost.json")]) {
+        const j = amsJson(["scaling", scenario, "--p", "16", "--cost-model", model]);
+        expect(j.simulated).toBe(true);
+        expect(j.costModel.active).toBe(true);
+        const s = speedups(j, 16);
+        expect(s["dynamic-ml"] as number).toBeGreaterThanOrEqual(s.dynamic as number);
+        expect(s.dynamic as number).toBeGreaterThanOrEqual(s.static as number);
+      }
+    });
+  }
+
+  it("accepts --mode and reports the cost model; corrupted / missing models fall back to the heuristic", () => {
+    const base = amsJson(["scaling", "hotspots", "--p", "16", "--mode", "dynamic-ml"]);
+    expect(base.costModel.source).toBe("heuristic");
+    writeFileSync(file("bad-cost.json"), "{");
+    for (const model of [file("bad-cost.json"), file("missing-cost.json")]) {
+      const j = amsJson([
+        "scaling",
+        "hotspots",
+        "--p",
+        "16",
+        "--mode",
+        "dynamic-ml",
+        "--cost-model",
+        model,
+      ]);
+      expect(j.costModel.active).toBe(false);
+      expect(String(j.costModel.warning)).toMatch(/fallback/);
+      expect(speedups(j, 16)["dynamic-ml"] as number).toBe(
+        speedups(base, 16)["dynamic-ml"] as number,
+      );
+    }
+  });
+});
+
+describe("ams experiment depth-sweep", () => {
+  it("prints the sweep table from a trained report and from the bundled one", () => {
+    for (const args of [["--model", file("depth-sweep.json")], []]) {
+      const r = amsJson(["experiment", "depth-sweep", ...args]);
+      const rows = r.tables[0].rows;
+      expect(rows.map((x: Json) => x.hiddenLayers)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(rows.filter((x: Json) => x.best).length).toBe(1);
+      expect(rows[0].reportedInThesis.note).toMatch(/5–6/);
+      expect(Number.isFinite(rows[0].trainMacs)).toBe(true);
+    }
+  });
+});
