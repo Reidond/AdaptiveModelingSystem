@@ -3,6 +3,10 @@
  * Worker (local `cf dev`, or `E2E_BASE_URL` + `E2E_ADMIN_TOKEN`). The admin token of the local
  * Worker is a random secret written to the git-ignored `apps/web/.dev.vars` by the global setup.
  */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, inject, it } from "vitest";
 import type { Json } from "./helpers.ts";
 
@@ -218,4 +222,89 @@ describe.skipIf(!adminToken)("TrainingWorkflow (smoke)", () => {
     expect(json.model.source).toBe("r2");
     expect(json.model.version).toBe(pred?.version);
   }, 2_700_000);
+});
+
+describe.skipIf(!adminToken)("registry integrity and resilience", () => {
+  async function train(model: string, extra: Json = {}) {
+    const { res, json } = await call("POST", "/api/models/train", {
+      body: { model, profile: "smoke", ...extra },
+      token: adminToken,
+    });
+    expect(res.status).toBe(202);
+    return json.runId as string;
+  }
+
+  async function registered(runId: string): Promise<Json> {
+    const { json } = await call("GET", "/api/models?kind=scheduler-cost");
+    const m = json.models.find((x: Json) => x.trainingRunId === runId);
+    expect(m, `run ${runId} registered a model`).toBeTruthy();
+    return (await call("GET", `/api/models/${m.id}`)).json;
+  }
+
+  it("two runs started together get distinct versions and blobs (no overwriting)", async () => {
+    const [a, b] = await Promise.all([
+      train("cost", { seed: 11, activate: false }),
+      train("cost", { seed: 12, activate: false }),
+    ]);
+    expect((await waitForRun(a, 600_000)).status).toBe("complete");
+    expect((await waitForRun(b, 600_000)).status).toBe("complete");
+    const [ma, mb] = [await registered(a), await registered(b)];
+    expect(ma.version).not.toBe(mb.version);
+    expect(ma.blobKey).not.toBe(mb.blobKey);
+    // Different seeds → different data → each row keeps its own metrics.
+    expect(ma.metrics.bestValLoss).not.toBe(mb.metrics.bestValLoss);
+    expect(ma.active).toBe(false);
+    expect(mb.active).toBe(false);
+  }, 1_300_000);
+
+  // Corrupting an R2 object needs the local simulator state: only against the local `cf dev`.
+  it.skipIf(!!process.env.E2E_BASE_URL)(
+    "a corrupted active R2 blob falls back to the bundled model with a warning; other kinds keep working",
+    async () => {
+      const id = await train("cost", { seed: 13, activate: true });
+      expect((await waitForRun(id, 600_000)).status).toBe("complete");
+      const model = await registered(id);
+      // Corrupt the blob before the Worker has loaded this version (blobs are immutable per version, so a
+      // loaded version stays cached; the read-failure path is what is under test).
+
+      const bad = path.join(mkdtempSync(path.join(tmpdir(), "ams-bad-")), "bad.json");
+      writeFileSync(bad, '{"format":"ams-model","version":1,');
+      execFileSync(
+        "pnpm",
+        [
+          "--filter",
+          "@ams/web",
+          "exec",
+          "cf",
+          "r2",
+          "objects",
+          "put",
+          model.blobKey,
+          "--bucket-name",
+          "ams-production",
+          "--local",
+          "--file",
+          bad,
+        ],
+        { cwd: path.resolve(import.meta.dirname, ".."), stdio: "pipe" },
+      );
+
+      const deadline = Date.now() + 20_000;
+      let info: Json = {};
+      while (Date.now() < deadline) {
+        info = (await call("GET", "/api/models/active")).json.active.cost;
+        if (info.source === "bundled") break;
+        await sleep(1000);
+      }
+      expect(info.source).toBe("bundled");
+      expect(String(info.warning)).toMatch(/bundled/);
+      // The healthy kinds are unaffected and inference still works.
+      const { res, json } = await call("POST", "/api/models/predict", {
+        body: { spec: { problem: "P3", params: { profile: "A" } } },
+      });
+      expect(res.status).toBe(200);
+      expect(json.forecast.source).toBe("ml");
+    },
+    1_300_000,
+  );
 });

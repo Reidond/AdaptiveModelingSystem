@@ -24,13 +24,19 @@ import {
   type ProblemModel,
 } from "../intelligence/analyzer.ts";
 import { METHOD_PROFILES } from "../intelligence/methods.ts";
+import { levelParallelism, parallelSpeedup, strategyUnits } from "../intelligence/predictor.ts";
 import { type ProblemSpec, type ProblemSpecInput, ProblemSpecSchema } from "../problems.ts";
 import { solveProblem } from "../solvers/index.ts";
 import { compareP3, runP3 } from "../solvers/p3.ts";
 import type { RunOverrides, Variant } from "../solvers/types.ts";
 import type { Strategy, Subtask } from "../strategy.ts";
 import { type Dataset, DatasetBuilder } from "./dataset.ts";
-import { PREDICTOR_INPUT_NAMES, PREDICTOR_OUTPUT_NAMES, predictorInputs } from "./predictor.ts";
+import {
+  PREDICTOR_INPUT_NAMES,
+  PREDICTOR_METHODS,
+  PREDICTOR_OUTPUT_NAMES,
+  predictorInputs,
+} from "./predictor.ts";
 import { Rng } from "./rng.ts";
 
 /** ms per node-step (and fixed overhead) of the work-based time model, per kernel and variant. */
@@ -373,14 +379,26 @@ export async function generatePredictorBatch(
 // ───────────────────────────── knowledge base → samples ─────────────────────────────
 
 /**
- * Turns knowledge-base records K = (X, S, Z, E) into predictor samples (retraining, SPEC §3.8/§5.1):
- * time and error come from E, the node count from Z (`nodes` / `nodesMean`, else N). Records whose
- * numbers are not finite and positive are skipped.
+ * Turns knowledge-base records K = (X, S, Z, E) into predictor samples (retraining, SPEC §3.8/§5.1).
+ *
+ * The predictor's time target is the *sequential single-unit* time (inference divides it by the
+ * parallel speed-up of the strategy), but `E.timeMs` of a KB record is the parallel makespan. So the
+ * makespan is converted back with the same speed-up model the predictor applies —
+ * `sequential = makespan · parallelSpeedup(units, levelParallelism)` — which makes the round trip
+ * consistent (exact for one unit; model-based otherwise, since K stores no schedule). Error comes
+ * from E, the node count from Z (`nodes` / `nodesMean`, else N). Only the finite-difference family the
+ * predictor covers is used; records with non-finite or non-positive numbers are skipped.
  */
 export function knowledgeRecordsToDataset(records: readonly KnowledgeRecord[]): Dataset {
-  const builder = newPredictorBuilder({ generator: "knowledge-base", records: records.length });
+  const builder = newPredictorBuilder({
+    generator: "knowledge-base",
+    records: records.length,
+    timeTarget: "makespan × parallel speed-up (sequential convention)",
+  });
   for (const r of records) {
-    const time = r.efficiency.timeMs;
+    if (!(PREDICTOR_METHODS as readonly string[]).includes(r.strategy.method)) continue;
+    const speedup = parallelSpeedup(strategyUnits(r.strategy), levelParallelism(r.strategy.level));
+    const time = r.efficiency.timeMs * speedup;
     const error = r.efficiency.error;
     const scalars = r.result.scalars;
     const nodes = scalars.nodes ?? scalars.nodesMean ?? r.features.N;

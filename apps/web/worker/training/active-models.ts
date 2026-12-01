@@ -54,31 +54,37 @@ function build(kind: Kind, json: unknown): Entry["instance"] {
 }
 
 async function resolve(env: Env, kind: Kind): Promise<Entry> {
-  const row = await activeRow(env, kind).catch(() => null);
-  if (row?.blobKey) {
+  try {
+    const row = await activeRow(env, kind).catch(() => null);
+    if (!row?.blobKey) return bundled(kind);
     const hit = cache.get(kind);
     if (hit && hit.entry.info.version === row.version && hit.entry.info.source === "r2") {
       return hit.entry;
     }
     const obj = await env.BLOBS.get(row.blobKey);
-    if (obj) {
-      const json = await obj.json();
-      const parsed = parseModelFile(json, kind as ModelKind);
-      if (parsed.ok) {
-        return {
-          info: { kind, id: row.id, version: row.version, source: "r2" },
-          json,
-          instance: build(kind, json),
-        };
-      }
+    if (!obj) {
+      return bundled(kind, `active model blob ${row.blobKey} is missing; using the bundled model`);
+    }
+    const json = await obj.json(); // malformed JSON rejects → caught below
+    const parsed = parseModelFile(json, kind as ModelKind);
+    if (!parsed.ok) {
       return bundled(
         kind,
         `active model ${row.id} is invalid (${parsed.error}); using the bundled model`,
       );
     }
-    return bundled(kind, `active model blob ${row.blobKey} is missing; using the bundled model`);
+    return {
+      info: { kind, id: row.id, version: row.version, source: "r2" },
+      json,
+      instance: build(kind, json),
+    };
+  } catch (e) {
+    // One unreadable blob must not take down the other kinds (or /api/models/predict).
+    return bundled(
+      kind,
+      `cannot load the active ${kind} model (${(e as Error).message}); using the bundled model`,
+    );
   }
-  return bundled(kind);
 }
 
 function bundled(kind: Kind, warning?: string): Entry {

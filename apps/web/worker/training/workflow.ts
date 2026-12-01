@@ -100,7 +100,8 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
     const p = event.payload;
     const base = runPrefix(runId);
     const stamp = new Date(event.timestamp).toISOString().replace(/[-:]/g, "").slice(0, 15);
-    const version = (kind: string): string => `${p.profile}-${stamp}-${kind}`;
+    // The run id is unique, so two runs can never share a version (and thus never a blob key).
+    const version = (kind: string): string => `${p.profile}-${stamp}-${runId}-${kind}`;
     const models: RegisteredRef[] = [];
     /** How fan-out jobs ran (own invocation vs inline fallback), tallied from step results. */
     const via = { self: 0, inline: 0 };

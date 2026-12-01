@@ -115,90 +115,101 @@ describe("ams train — smoke profile", () => {
 });
 
 describe("retraining from knowledge-base records (ams train predictor --source kb|both)", () => {
-  /** Hand-built records K = (X, S, Z, E) in the knowledge-base schema (what D1 `kb_records` holds). */
-  const records = Array.from({ length: 48 }, (_, i) => {
-    const h = 0.002 * 2 ** (i % 5);
-    return {
-      id: `kb-test-${i}`,
-      problem: "P3",
-      createdAt: 1_700_000_000_000 + i,
-      features: { N: 1 / h, G: 0.1, H: 0.3, nu: 0, R: 8, dimension: 1, accuracyTarget: 1e-3 },
-      complexity: 0.2,
-      strategy: {
-        method: i % 2 ? "AdaptiveFDM" : "FDM",
-        params: { h, tau: 1e-3, epsilon: 1e-3, r: 1 },
-        level: "L3",
-        resources: [
-          {
-            id: "edge-cpu",
-            kind: "edge-cpu",
-            capacity: 1,
-            relativeSpeed: 1,
-            available: true,
-            simulated: false,
-          },
-        ],
-        source: "heuristic",
-      },
-      result: { scalars: { nodes: 1 / h, nodeSteps: 1000 / h } },
-      efficiency: {
-        timeMs: 0.02 / h,
-        utilization: { "edge-cpu": 0.5 },
-        memoryMB: 1,
-        error: 5 * h * h,
-        converged: true,
-        criteria: { error: true, time: true, memory: true },
-        admissible: true,
-      },
-    };
-  });
+  /** Parallel speed-up convention of the predictor (docs/ML.md): p/(1 + 0.04(p−1)), p = min(units, tasks of level). */
+  const speedup = (units: number, tasks: number): number => {
+    const p = Math.max(1, Math.min(units, tasks));
+    return p / (1 + 0.04 * (p - 1));
+  };
+  const edge = (capacity: number) => [
+    {
+      id: "edge-cpu",
+      kind: "edge-cpu",
+      capacity,
+      relativeSpeed: 1,
+      available: true,
+      simulated: false,
+    },
+  ];
 
-  it("builds predictor samples from the records and trains a valid model on them", () => {
+  /**
+   * Hand-built records K = (X, S, Z, E) in the knowledge-base schema (what D1 `kb_records` holds).
+   * The sequential time of every task is 0.02/h ms; parallel strategies (8 units, L4) store the
+   * *makespan* `sequential / speedup` as `E.timeMs`, exactly as the adaptive loop does.
+   */
+  const makeRecords = (n: number, parallel: boolean, method = "FDM") =>
+    Array.from({ length: n }, (_, i) => {
+      const h = 0.002 * 2 ** (i % 5);
+      const par = parallel && i % 2 === 1;
+      const sequential = 0.02 / h;
+      return {
+        id: `kb-test-${method}-${i}`,
+        problem: "P3",
+        createdAt: 1_700_000_000_000 + i,
+        features: { N: 1 / h, G: 0.1, H: 0.3, nu: 0, R: 8, dimension: 1, accuracyTarget: 1e-3 },
+        complexity: 0.2,
+        strategy: {
+          method,
+          params: { h, tau: 1e-3, epsilon: 1e-3, r: 1 },
+          level: par ? "L4" : "L3",
+          resources: edge(par ? 8 : 1),
+          source: "heuristic",
+        },
+        result: { scalars: { nodes: 1 / h, nodeSteps: 1000 / h } },
+        efficiency: {
+          timeMs: par ? sequential / speedup(8, 16) : sequential,
+          utilization: { "edge-cpu": 0.5 },
+          memoryMB: 1,
+          error: 5 * h * h,
+          converged: true,
+          criteria: { error: true, time: true, memory: true },
+          admissible: true,
+        },
+      };
+    });
+
+  const kbTrain = (records: unknown[], source: string) => {
     writeFileSync(file("kb.json"), JSON.stringify({ records }));
-    const kbOut = mkdtempSync(path.join(tmpdir(), "ams-kb-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "ams-kb-"));
     const r = amsJson([
       "train",
       "predictor",
       "--profile",
       "smoke",
       "--source",
-      "kb",
+      source,
       "--kb-file",
       file("kb.json"),
       "--out",
-      kbOut,
+      dir,
     ]);
+    return { r, model: JSON.parse(readFileSync(path.join(dir, "predictor.json"), "utf8")) as Json };
+  };
+
+  it("builds predictor samples from the records and trains a valid model on them", () => {
+    const records = makeRecords(48, false);
+    const { r, model } = kbTrain(records, "kb");
     expect(r.samples).toBe(records.length);
-    const m = JSON.parse(readFileSync(path.join(kbOut, "predictor.json"), "utf8"));
-    expectValidModel(m, "mlp-predictor");
-    expect(m.training.source).toBe("kb");
+    expectValidModel(model, "mlp-predictor");
+    expect(model.training.source).toBe("kb");
+  });
+
+  it("converts parallel makespans back to the sequential convention (no double speed-up reduction)", () => {
+    // Same inputs, 1-unit and 8-unit strategies: only consistent sequential labels can be fitted.
+    const { model } = kbTrain(makeRecords(160, true), "kb");
+    expect(model.training.metrics.testR2_timeMs).toBeGreaterThan(0.9);
+    expect(model.training.metrics.testR2_nodes).toBeGreaterThan(0.9);
+  });
+
+  it("skips records of methods the predictor does not cover", () => {
+    const mixed = [...makeRecords(40, false), ...makeRecords(10, false, "TMM")];
+    expect(kbTrain(mixed, "kb").r.samples).toBe(40);
   });
 
   it("source=both adds the records to the synthetic solver-run samples; source=kb without records fails cleanly", () => {
-    const bothOut = mkdtempSync(path.join(tmpdir(), "ams-both-"));
-    const both = amsJson([
-      "train",
-      "predictor",
-      "--profile",
-      "smoke",
-      "--source",
-      "both",
-      "--kb-file",
-      file("kb.json"),
-      "--out",
-      bothOut,
-    ]);
-    expect(both.samples).toBeGreaterThan(records.length + 300);
-    const none = ams([
-      "train",
-      "predictor",
-      "--profile",
-      "smoke",
-      "--source",
-      "kb",
-      "--out",
-      bothOut,
-    ]);
+    const records = makeRecords(48, false);
+    const { r } = kbTrain(records, "both");
+    expect(r.samples).toBeGreaterThan(records.length + 300);
+    const none = ams(["train", "predictor", "--profile", "smoke", "--source", "kb", "--out", out]);
     expect(none.code).not.toBe(0);
     expect(none.stderr).toMatch(/no training samples/);
   });

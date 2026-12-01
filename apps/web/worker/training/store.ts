@@ -158,7 +158,15 @@ export interface RegisterInput {
 export async function registerModel(env: Env, input: RegisterInput): Promise<ModelRow> {
   const id = `${input.runId}-${input.kind}`;
   const blobKey = `models/${input.kind}/${input.version}.json`;
-  await putJson(env, blobKey, input.file);
+  // A blob is only ever rewritten by the run that owns it (a retried step); another run's weights are never replaced.
+  const owner = (await env.BLOBS.head(blobKey))?.customMetadata?.runId;
+  if (owner !== undefined && owner !== input.runId) {
+    throw new Error(`model blob ${blobKey} already belongs to run ${owner}`);
+  }
+  await env.BLOBS.put(blobKey, JSON.stringify(input.file), {
+    httpMetadata: { contentType: "application/json" },
+    customMetadata: { runId: input.runId },
+  });
   const createdAt = Date.now();
   await env.DB.prepare(
     `INSERT OR REPLACE INTO models (id, kind, name, version, blob_key, card, metrics, curves, active, status, training_run_id, created_at)
