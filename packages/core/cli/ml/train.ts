@@ -13,7 +13,9 @@ import {
   createMlpTrainer,
   createPpo,
   type DataSource,
+  type Dataset,
   type DepthRow,
+  datasetToJson,
   defaultPpoConfig,
   depthConfig,
   depthRow,
@@ -73,15 +75,22 @@ export async function train(args: string[]): Promise<number> {
   };
   let file: string;
   let summary: Record<string, unknown>;
+  /** `--dump-dataset file`: also write the training dataset (inputs/targets, `ams-dataset` JSON) for inspection. */
+  const dump = (data: Dataset): void => {
+    const target = p.flags.get("dump-dataset");
+    if (target) writeFileSync(target, `${JSON.stringify(datasetToJson(data))}\n`);
+  };
 
   if (kind === "predictor") {
     const data = await buildPredictorDataset(profile, seed, source, loadKb(p.flags.get("kb-file")));
+    dump(data);
     const state = fitMlp(predictorMlpConfig(profile, seed), data);
     const model = predictorModel(state, data, profile, source);
     file = write("predictor.json", model);
     summary = describe(model);
   } else if (kind === "cost") {
     const data = await buildCostDataset(profile, seed);
+    dump(data);
     const state = fitMlp(costMlpConfig(profile, seed), data);
     const model = costModel(state, data, profile);
     file = write("cost.json", model);

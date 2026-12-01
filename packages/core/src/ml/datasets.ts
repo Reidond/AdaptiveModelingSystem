@@ -385,10 +385,32 @@ export async function generatePredictorBatch(
  * parallel speed-up of the strategy), but `E.timeMs` of a KB record is the parallel makespan. So the
  * makespan is converted back with the same speed-up model the predictor applies —
  * `sequential = makespan · parallelSpeedup(units, levelParallelism)` — which makes the round trip
- * consistent (exact for one unit; model-based otherwise, since K stores no schedule). Error comes
+ * consistent (exact for one unit; model-based otherwise, since K stores no schedule). N is recomputed
+ * for the strategy's mesh step ({@link recordFeaturesAtStep}). Error comes
  * from E, the node count from Z (`nodes` / `nodesMean`, else N). Only the finite-difference family the
  * predictor covers is used; records with non-finite or non-positive numbers are skipped.
  */
+/**
+ * Domain extent of the standard specs, per problem (P1 [−1, 1], P2/P3 [0, 1], P4/P6 unit square):
+ * what K needs to turn its strategy step h into the node count of that mesh.
+ */
+const STANDARD_EXTENT: Readonly<Record<string, number>> = { P1: 2, P2: 1, P3: 1, P4: 1, P6: 1 };
+
+/**
+ * K stores `features = model.features` (N of the *reference* mesh), whereas synthetic samples and the
+ * Decision Engine use `featuresAtStep(model, h)` (N of the mesh of the strategy's step h). Recomputes
+ * that N from the record's strategy step: `N(h) = (⌊L/h⌋ + 1)^d`, L the standard domain extent of the
+ * problem (K has no domain; records of non-default domains are only approximately normalised).
+ */
+export function recordFeaturesAtStep(r: KnowledgeRecord): TaskFeatures {
+  const h = r.strategy.params.h;
+  const extent = STANDARD_EXTENT[r.problem];
+  if (h === undefined || !(h > 0) || extent === undefined) return r.features;
+  const d = r.features.dimension ?? 1;
+  const perAxis = Math.floor(extent / h + 1e-9) + 1;
+  return { ...r.features, N: Math.max(1, Math.round(perAxis ** d)) };
+}
+
 export function knowledgeRecordsToDataset(records: readonly KnowledgeRecord[]): Dataset {
   const builder = newPredictorBuilder({
     generator: "knowledge-base",
@@ -403,7 +425,7 @@ export function knowledgeRecordsToDataset(records: readonly KnowledgeRecord[]): 
     const scalars = r.result.scalars;
     const nodes = scalars.nodes ?? scalars.nodesMean ?? r.features.N;
     if (!(time > 0) || !(error > 0) || !(nodes > 0)) continue;
-    builder.add(predictorInputs(r.features, r.strategy), [
+    builder.add(predictorInputs(recordFeaturesAtStep(r), r.strategy), [
       Math.log10(time),
       Math.log10(error),
       Math.log10(nodes),
@@ -475,10 +497,11 @@ export async function generateCostBatch(
   const rng = new Rng((seed * 6151 + batch * 92821 + 29) >>> 0);
   const builder = newCostBuilder({ seed, batch, count });
   for (let i = 0; i < count; i++) {
-    const k = rng.pick([1, 2, 4, 8, 16]);
-    const piece = 1 / k;
     const adaptive = rng.next() < 0.5;
     const isP3 = rng.next() < 0.7;
+    // P2 always runs on [0, 1] (its mesh builder is fixed to the unit interval); P3 on k sub-intervals.
+    const k = isP3 ? rng.pick([1, 2, 4, 8, 16]) : 1;
+    const piece = 1 / k;
     const contrast = rng.logUniform(3, 100);
     let spec: ProblemSpec;
     let h: number;
@@ -486,9 +509,8 @@ export async function generateCostBatch(
     let hMax: number | undefined;
     let runOverrides: RunOverrides;
     let variant: Variant;
-    let steps: number;
     if (isP3) {
-      steps = 100 * (1 + rng.int(8));
+      const steps = 100 * (1 + rng.int(8));
       spec = ProblemSpecSchema.parse({
         problem: "P3",
         params: {
@@ -513,7 +535,6 @@ export async function generateCostBatch(
         variant = "uniform";
       }
     } else {
-      steps = 10;
       spec = ProblemSpecSchema.parse({
         problem: "P2",
         params: { D: rng.logUniform(0.005, 0.03), T: rng.uniform(0.05, 0.2) },
@@ -541,9 +562,11 @@ export async function generateCostBatch(
     const method = adaptive ? "AdaptiveFDM" : "FDM";
     const profile = METHOD_PROFILES[method];
     const nominalH = adaptive ? (hMax as number) : h;
-    const nodes = Math.max(2, Math.floor(1 / nominalH + 1e-9) + 1);
+    // The decomposition module's estimate, over the extent of *this* subdomain (decomposition.ts: nodesIn(bounds, h)).
+    const nodes = Math.max(2, Math.floor(piece / nominalH + 1e-9) + 1);
     const tau = model.tau(nominalH);
-    const nominalSteps = tau && spec.problem === "P2" ? Math.max(1, spec.params.T / tau) : steps;
+    const nominalSteps =
+      model.timeDependent && tau !== undefined ? Math.max(1, model.horizon / tau) : 1;
     const cost =
       nodes *
       nominalSteps *
@@ -557,13 +580,13 @@ export async function generateCostBatch(
         h: nominalH,
         epsilon: spec.tolerance,
         r: 1,
-        ...(spec.problem === "P2" ? { tau } : {}),
+        ...(tau === undefined ? {} : { tau }),
         ...(hMin === undefined || hMax === undefined ? {} : { hMin, hMax }),
       },
       cost,
       memoryMB: (nodes * profile.bytesPerNode) / 1e6,
       parallelizable: true,
-      communication: Math.min(1, 8 / nodes),
+      communication: Math.min(1, Math.max(0, 2 / nodes)),
     };
     builder.add(costInputs(subtask), [Math.log10(actual / cost)]);
   }

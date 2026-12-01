@@ -21,6 +21,25 @@ const BUDGET_MS = 240_000;
 
 const trained: Record<string, Json> = {};
 
+/** Reads an `ams-dataset` JSON written by `--dump-dataset`: named float32 columns. */
+function readDataset(name: string): {
+  n: number;
+  x: Record<string, number[]>;
+  y: Record<string, number[]>;
+} {
+  const j = readJson(name);
+  const decode = (b64: string): Float32Array =>
+    new Float32Array(new Uint8Array(Buffer.from(b64, "base64")).buffer);
+  const split = (flat: Float32Array, names: string[]): Record<string, number[]> =>
+    Object.fromEntries(
+      names.map((c, k) => [
+        c,
+        Array.from({ length: j.n }, (_, i) => flat[i * names.length + k] as number),
+      ]),
+    );
+  return { n: j.n, x: split(decode(j.x), j.inputNames), y: split(decode(j.y), j.outputNames) };
+}
+
 beforeAll(() => {
   for (const kind of ["predictor", "cost", "ppo", "depth-sweep"]) {
     const t0 = Date.now();
@@ -145,7 +164,8 @@ describe("retraining from knowledge-base records (ams train predictor --source k
         id: `kb-test-${method}-${i}`,
         problem: "P3",
         createdAt: 1_700_000_000_000 + i,
-        features: { N: 1 / h, G: 0.1, H: 0.3, nu: 0, R: 8, dimension: 1, accuracyTarget: 1e-3 },
+        // As the adaptive loop stores it: N of the reference mesh, not of the strategy's step h.
+        features: { N: 4096, G: 0.1, H: 0.3, nu: 0, R: 8, dimension: 1, accuracyTarget: 1e-3 },
         complexity: 0.2,
         strategy: {
           method,
@@ -181,6 +201,8 @@ describe("retraining from knowledge-base records (ams train predictor --source k
       file("kb.json"),
       "--out",
       dir,
+      "--dump-dataset",
+      file("kb-dataset.json"),
     ]);
     return { r, model: JSON.parse(readFileSync(path.join(dir, "predictor.json"), "utf8")) as Json };
   };
@@ -200,6 +222,20 @@ describe("retraining from knowledge-base records (ams train predictor --source k
     expect(model.training.metrics.testR2_nodes).toBeGreaterThan(0.9);
   });
 
+  it("recomputes N for the strategy's mesh step (same log10N as the synthetic samples and inference)", () => {
+    const records = makeRecords(30, false);
+    kbTrain(records, "kb");
+    const d = readDataset("kb-dataset.json");
+    expect(d.n).toBe(records.length);
+    records.forEach((r, i) => {
+      const expected = Math.log10(Math.floor(1 / r.strategy.params.h + 1e-9) + 1); // N of the mesh with step h
+      expect(d.x.log10N?.[i]).toBeCloseTo(expected, 4);
+      expect(d.x.log10h?.[i]).toBeCloseTo(Math.log10(r.strategy.params.h), 4);
+    });
+    // Not the stored reference-mesh N (4096) for every row.
+    expect(new Set(d.x.log10N).size).toBeGreaterThan(3);
+  });
+
   it("skips records of methods the predictor does not cover", () => {
     const mixed = [...makeRecords(40, false), ...makeRecords(10, false, "TMM")];
     expect(kbTrain(mixed, "kb").r.samples).toBe(40);
@@ -212,6 +248,40 @@ describe("retraining from knowledge-base records (ams train predictor --source k
     const none = ams(["train", "predictor", "--profile", "smoke", "--source", "kb", "--out", out]);
     expect(none.code).not.toBe(0);
     expect(none.stderr).toMatch(/no training samples/);
+  });
+});
+
+describe("scheduler cost samples", () => {
+  it("estimate the cost over the sampled subdomain: equal-node subdomains of different extent give the same ratio", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ams-costds-"));
+    amsJson([
+      "train",
+      "cost",
+      "--profile",
+      "smoke",
+      "--out",
+      dir,
+      "--dump-dataset",
+      file("cost-dataset.json"),
+    ]);
+    const d = readDataset("cost-dataset.json");
+    const y = d.y.workOverEstimate as number[];
+    const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const adaptive = d.x.isAdaptive as number[];
+    const extentCol = d.x.log10Extent as number[];
+    // Non-adaptive P3 sub-domain runs of a given length (extent 1 also contains P2 runs, so it is not used).
+    const group = (extent: number) =>
+      y.filter(
+        (_, i) =>
+          adaptive[i] === 0 && Math.abs((extentCol[i] as number) - Math.log10(extent)) < 1e-3,
+      );
+    const half = group(1 / 2);
+    const sixteenth = group(1 / 16);
+    expect(half.length).toBeGreaterThan(5);
+    expect(sixteenth.length).toBeGreaterThan(5);
+    // Before the fix the 1/16-length runs were divided by a 16× too large estimate (a systematic
+    // ≈ log10(16/2) ≈ 0.9-decade lower ratio than the 1/2-length runs).
+    expect(Math.abs(mean(half) - mean(sixteenth))).toBeLessThan(0.4);
   });
 });
 
