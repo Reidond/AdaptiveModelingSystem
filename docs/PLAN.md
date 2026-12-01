@@ -7,7 +7,7 @@
 | Language | TypeScript (strict) everywhere at runtime; Python only offline for training | one numerical core runs in Worker, browser and Node |
 | Monorepo | pnpm workspaces | |
 | Lint/format | Biome | single fast tool |
-| Tests | Vitest (unit/integration), Playwright (e2e) | |
+| Tests | **black-box integration only** (no unit tests): Vitest driving the CLI/HTTP API of running processes, Playwright for UI | user requirement |
 | Web | React 19 + Vite + Tailwind v4 + TanStack Query; ECharts for charts | heatmaps, line/bar, field maps |
 | Server | Cloudflare Worker (Hono + Zod), built with `@cloudflare/vite-plugin` (one Worker serves SPA assets + `/api`) | |
 | Storage | D1 (Drizzle ORM + SQL migrations), R2 | thesis used SQLite |
@@ -15,8 +15,9 @@
 | Browser compute | Web Worker pool (Comlink or plain messages) | real CPU threads on the client |
 | ML/RL training | Python 3.12 + uv + PyTorch (+ gymnasium); PPO; export weights to JSON | |
 | ML inference | hand-written TS MLP forward pass from JSON weights | sub-ms, no Workers AI needed |
-| CI | GitHub Actions (`ubuntu-latest`): install, biome, typecheck, test, build | |
-| Deploy | `wrangler deploy` by the coordinator: `ams-staging` and `ams` on `andrii-shafar.workers.dev` | |
+| CI | GitHub Actions (`ubuntu-latest`): install, biome, typecheck, build, integration tests, e2e | |
+| Cloudflare tooling | new `cf` CLI (1.0 RC, pinned) + typed `cloudflare.config.ts` + `@cloudflare/vite-plugin` 2.x; modes `staging`/`production` | user preference |
+| Deploy | `cf deploy --mode staging|production` by the coordinator: `ams-staging` and `ams` on `andrii-shafar.workers.dev` | |
 
 ## Repository layout
 
