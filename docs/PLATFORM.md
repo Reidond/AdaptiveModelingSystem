@@ -18,7 +18,8 @@ POST /api/runs ─► D1 (task, run row; slot check) ─► RunCoordinator DO (p
 ## HTTP API
 
 All errors: `{ "error": { "code", "message", "issues?" } }`. Codes: `invalid_json`, `validation_error` (400),
-`not_found` (404), `run_not_finished` (409), `ticket_expired` (410), `limit_exceeded` / `not_executable` (422),
+`not_found` (404), `run_not_finished` (409), `ticket_expired` (410), `payload_too_large` (413),
+`limit_exceeded` / `not_executable` (422),
 `rate_limited` / `too_many_runs` (429, `Retry-After`), `coordinator_unavailable` (503).
 
 | Endpoint | |
@@ -52,7 +53,19 @@ wallMs), `iteration.end` (full row), `strategy.change` (E → S′), `local.corr
 watchdog alarm is re-armed. If the isolate is evicted/restarted, the alarm fires in the new instance and the loop
 resumes at the next iteration (`run.resumed`); iteration rows are idempotent (`UNIQUE(run_id, k)`). Transient
 D1/R2/DO errors are retried with back-off (`withRetry`); 3 coordinator crashes fail the run.
-Development only (`cf dev`): `debug.iterationDelayMs` on `POST /api/runs`, `POST /api/runs/:id/debug/evict`.
+
+**Durable terminal state.** The terminal transition has two steps. `finish` first records the pending terminal state
+(`finalizing`: status, outcome, summary …) in the DO's SQLite; `commitFinish` then writes it to D1 and **only after that
+landed** sets the terminal status, deletes the alarm and broadcasts `run.done|failed|cancelled`. If the D1 write fails
+(after `withRetry`), the alarm re-arms with exponential back-off (capped at 60 s) and retries *only the commit* —
+`alarm()` checks `finalizing` before anything else, a finalization failure never counts towards the 3-crash limit, and
+until it lands the run stays `iterating` with no result and no terminal event. **Run creation** is one D1 batch (task +
+run inserted with the same capacity condition, `INSERT OR IGNORE`, an existing run id counts as success), so a refused
+run leaves no orphan task and a retry after a lost response is harmless.
+
+Development only (`cf dev`; ignored in production builds): `debug.iterationDelayMs`, `debug.failFinalizeTimes` (simulated
+D1 outage on the terminal write), `debug.repeatCreate` (replays the creation) on `POST /api/runs`, and
+`POST /api/runs/:id/debug/evict`.
 
 ## Execution and resources (SPEC §7)
 
@@ -72,7 +85,13 @@ makespan of the measured subtask durations on the assigned units (the scheduler'
 
 ## Abuse protection
 
-* Size caps per problem (`worker/lib/limits.ts`) → `422 limit_exceeded`; `maxIterations ≤ 12`; tolerance ≥ 1e-9.
+* Size caps on **every parameter that sizes an allocation or a loop** (`worker/lib/limits.ts`), checked on the
+  normalized spec by analyze, decide, runs and kb neighbours → `422 limit_exceeded` naming the parameter: cell/grid
+  counts (P1 `uniform.h`, `adaptive.hMin`; P2 `uniformSteps`; P3 `referenceNodes`, `coarseNodes` — it also sizes the
+  reference boundary-trace table —, `uniformNodes`, finest adaptive cells; P4 `grid`, aspect ratio, adaptive grid), time
+  steps and node-steps (CFL-limited for explicit schemes; P4 from `c`), array lengths (times, probes, pulse centres,
+  layers, processors), the P5 field map (samples × layers × depth points) and spectral/noise mode counts;
+  `maxIterations ≤ 12`; tolerance ≥ 1e-9; JSON bodies ≤ 64 KiB (`413`).
 * Request rate per client IP via the Workers rate-limiting binding (`RL_COMPUTE` 60/min: analyze, decide, kb neighbours;
   `RL_HEAVY` 12/min: runs, experiment cache misses) → `429 rate_limited`.
 * Active runs: ≤ 8 globally and ≤ 2 per client (hashed IP), enforced atomically in D1 (`INSERT … SELECT … WHERE count <`);

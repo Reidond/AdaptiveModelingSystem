@@ -460,3 +460,199 @@ describe("abuse protection", () => {
     for (const r of [a, b]) await waitForRun(r.json.id, 60_000);
   });
 });
+
+/**
+ * Every parameter that sizes an allocation or a loop is capped server-side (a request that would
+ * need hundreds of MB or minutes of CPU must get a 422, not an out-of-memory crash). One oversized
+ * request per allocation-driving parameter of every problem; each must name that parameter.
+ */
+const OVERSIZED: [name: string, spec: Json, path: string][] = [
+  ["P1 uniform cells", { problem: "P1", params: { uniform: { h: 1e-6 } } }, "params.uniform.h"],
+  [
+    "P1 finest adaptive cells",
+    { problem: "P1", params: { adaptive: { hMin: 1e-9 } } },
+    "params.adaptive.hMin",
+  ],
+  [
+    "P1 report times",
+    { problem: "P1", params: { times: Array.from({ length: 60 }, (_, i) => 0.01 + i * 1e-4) } },
+    "params.times",
+  ],
+  ["P1 time steps", { problem: "P1", params: { uniform: { dt: 1e-9 } } }, "params.uniform.dt"],
+  ["P2 cells", { problem: "P2", params: { uniformSteps: [1e-6] } }, "params.uniformSteps"],
+  ["P2 time steps", { problem: "P2", params: { dt: 1e-9 } }, "params.dt"],
+  ["P2 spectral modes", { problem: "P2", params: { bump: { width: 1e-6 } } }, "params.bump.width"],
+  [
+    "P3 coarse cells / trace table (1e6 coarse nodes)",
+    { problem: "P3", params: { coarseNodes: 1_000_000 } },
+    "params.coarseNodes",
+  ],
+  [
+    "P3 reference cells",
+    { problem: "P3", params: { referenceNodes: 1_000_000 } },
+    "params.referenceNodes",
+  ],
+  ["P3 time steps", { problem: "P3", params: { steps: 1_000_000 } }, "params.steps"],
+  [
+    "P3 finest adaptive cells",
+    { problem: "P3", params: { coarseNodes: 4096, adaptive: { levels: 8 } } },
+    "params.adaptive.levels",
+  ],
+  [
+    "P3 noise modes",
+    { problem: "P3", params: { profile: "D", noise: { correlationLength: 1e-9 } } },
+    "params.noise.correlationLength",
+  ],
+  ["P4 grid", { problem: "P4", params: { grid: 100_000 } }, "params.grid"],
+  ["P4 aspect ratio", { problem: "P4", params: { Ly: 1000 } }, "params.Lx"],
+  ["P4 wave speed (time steps)", { problem: "P4", params: { c: 1e6 } }, "params.c"],
+  [
+    "P4 adaptive grid",
+    { problem: "P4", params: { adaptive: { startGrid: 4096 } } },
+    "params.adaptive.maxDoublings",
+  ],
+  ["P5 samples", { problem: "P5", params: { samples: 1_000_000 } }, "params.samples"],
+  [
+    "P5 field map (samples × layers × depth)",
+    {
+      problem: "P5",
+      params: {
+        samples: 4001,
+        depthPointsPerLayer: 400,
+        layers: Array.from({ length: 40 }, () => ({ n: 1.5, d: 100 })),
+      },
+    },
+    "params.samples",
+  ],
+  [
+    "P5 layers",
+    { problem: "P5", params: { layers: Array.from({ length: 41 }, () => ({ n: 1.5, d: 100 })) } },
+    "params.layers",
+  ],
+  [
+    "P5 reference samples",
+    { problem: "P5", params: { referenceSamples: 1_000_000 } },
+    "params.referenceSamples",
+  ],
+  ["P6 subtasks", { problem: "P6", params: { subtasks: 1_000_000 } }, "params.subtasks"],
+  ["P6 mesh", { problem: "P6", params: { mesh: 1_000_000 } }, "params.mesh"],
+];
+
+describe("size caps on every allocation-driving parameter", () => {
+  it("accepts the default spec of every problem", async () => {
+    for (const problem of ["P1", "P2", "P3", "P4", "P5", "P6"]) {
+      const r = await api("POST", "/api/analyze", { problem });
+      expect(r.status, `${problem}: ${JSON.stringify(r.json?.error)}`).toBe(200);
+    }
+  });
+
+  it("rejects oversized specs with 422 limit_exceeded naming the parameter (analyze)", async () => {
+    for (const [name, spec, path] of OVERSIZED) {
+      const r = await api("POST", "/api/analyze", spec);
+      expect(r.status, `${name}: ${JSON.stringify(r.json?.error)}`).toBe(422);
+      expect(r.json.error.code).toBe("limit_exceeded");
+      const paths = (r.json.error.issues as Json[]).map((i) => i.path as string);
+      expect(paths, name).toContain(path);
+    }
+  });
+
+  it("applies the same caps to runs, decide and knowledge-base queries", async () => {
+    for (const [name, spec] of OVERSIZED.filter((_, i) => i % 4 === 0)) {
+      const run = await createRun(spec, { solver: "demo" }, { retry429: false });
+      expect(run.status, `runs: ${name}`).toBe(422);
+      expect(run.json.error.code).toBe("limit_exceeded");
+      const decide = await api("POST", "/api/decide", { spec });
+      expect(decide.status, `decide: ${name}`).toBe(422);
+      const kb = await api("POST", "/api/kb/neighbours", { spec });
+      expect(kb.status, `kb: ${name}`).toBe(422);
+    }
+  });
+
+  it("rejects oversized request bodies with 413", async () => {
+    const huge = { problem: "P1", title: "x".repeat(200_000) };
+    const r = await api("POST", "/api/analyze", huge);
+    expect(r.status).toBe(413);
+    expect(r.json.error.code).toBe("payload_too_large");
+  });
+});
+
+describe("run creation is atomic and idempotent", () => {
+  it("a repeated creation (as after a lost response) neither fails nor duplicates", async (ctx) => {
+    if (!dev) ctx.skip(); // the replay hook exists only under `cf dev`
+    const created = await createRun(
+      SMALL.P1?.spec,
+      { execution: "edge", maxIterations: 4 },
+      { debug: { repeatCreate: true }, retry429: false },
+    );
+    expect(created.status).toBe(202);
+    const id = created.json.id as string;
+    const listed = (await api("GET", "/api/runs?limit=100")).json.runs as Json[];
+    expect(listed.filter((r) => r.id === id).length).toBe(1);
+    expect((await waitForRun(id)).status).toBe("succeeded");
+  });
+
+  it("a refused creation (client limit) leaves no run behind and does not break later ones", {
+    timeout: RUN_TIMEOUT,
+  }, async (ctx) => {
+    if (!dev) ctx.skip(); // needs slow demo runs and a chosen client address
+    const ip = freshIp();
+    const slow = { solver: "demo" as const, maxIterations: 6 };
+    const dbg = { debug: { iterationDelayMs: 2000 }, ip, retry429: false };
+    const spec = { problem: "P6", tolerance: 1e-9 };
+    const before = (await api("GET", "/api/runs?limit=100")).json.runs.length as number;
+    const ok = await Promise.all([createRun(spec, slow, dbg), createRun(spec, slow, dbg)]);
+    const refused = await Promise.all([createRun(spec, slow, dbg), createRun(spec, slow, dbg)]);
+    expect(ok.map((r) => r.status)).toEqual([202, 202]);
+    expect(refused.map((r) => r.status)).toEqual([429, 429]);
+    const after = (await api("GET", "/api/runs?limit=100")).json.runs as Json[];
+    // exactly the two accepted runs were added (the list is capped at 100 rows)
+    expect(Math.min(after.length, 100)).toBe(Math.min(before + 2, 100));
+    for (const r of ok) await api("POST", `/api/runs/${r.json.id}/cancel`, {});
+    for (const r of ok) await waitForRun(r.json.id, 60_000);
+    // the slot is free again
+    const again = await createRun(SMALL.P1?.spec, { maxIterations: 4 }, { ip, retry429: false });
+    expect(again.status).toBe(202);
+    await waitForRun(again.json.id);
+  });
+});
+
+describe("terminal state is committed durably", () => {
+  it("retries a failing terminal D1 write: no terminal status or event until it landed", {
+    timeout: RUN_TIMEOUT,
+  }, async (ctx) => {
+    if (!dev) ctx.skip(); // the simulated D1 outage exists only under `cf dev`
+    const created = await createRun(
+      SMALL.P1?.spec,
+      { execution: "edge", maxIterations: 4 },
+      { debug: { failFinalizeTimes: 3 } },
+    );
+    expect(created.status).toBe(202);
+    const id = created.json.id as string;
+    let sawComputedButNotFinal = false;
+    const deadline = Date.now() + RUN_TIMEOUT - 10_000;
+    let run: Json;
+    for (;;) {
+      run = (await api("GET", `/api/runs/${id}`)).json;
+      const terminal = ["succeeded", "failed", "cancelled"].includes(run.status);
+      if (terminal) break;
+      const events = (await api("GET", `/api/runs/${id}/events`)).json.events as Json[];
+      const types = events.map((e) => e.type as string);
+      const finalEvent = types.some((t) => ["run.done", "run.failed", "run.cancelled"].includes(t));
+      if (types.includes("iteration.end") && !finalEvent) {
+        // every iteration is done, yet the run is not final: the result is withheld
+        sawComputedButNotFinal = true;
+        expect((await api("GET", `/api/runs/${id}/result`)).status).toBe(409);
+      }
+      if (Date.now() > deadline) throw new Error(`run ${id} never finished (${run.status})`);
+      await sleep(150);
+    }
+    expect(run.status).toBe("succeeded");
+    expect(sawComputedButNotFinal).toBe(true);
+    const events = (await api("GET", `/api/runs/${id}/events`)).json.events as Json[];
+    expect(events.filter((e) => e.type === "run.done").length).toBe(1);
+    expect(events.at(-1)?.type).toBe("run.done");
+    const res = await api("GET", `/api/runs/${id}/result`);
+    expect(res.status).toBe(200);
+    expect(res.json.status).toBe("succeeded");
+  });
+});

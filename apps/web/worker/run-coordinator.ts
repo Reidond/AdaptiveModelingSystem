@@ -57,7 +57,31 @@ export interface RunInit {
   spec: ProblemSpec;
   options: RunOptions;
   /** Development-only knobs (ignored unless `MODE` is `development`). */
-  debug?: { iterationDelayMs?: number; browserTimeoutMs?: number };
+  debug?: {
+    iterationDelayMs?: number;
+    browserTimeoutMs?: number;
+    /** Fail the terminal D1 write this many times (simulated D1 outage; recovery is retried). */
+    failFinalizeTimes?: number;
+  };
+}
+
+type FinishStatus = "succeeded" | "failed" | "cancelled";
+
+interface FinishInfo {
+  outcome: string;
+  error?: string;
+  simulated?: boolean;
+  summary?: unknown;
+  result?: unknown;
+  efficiency?: unknown;
+  iterations?: number;
+}
+
+/** The terminal state recorded durably before it is committed to D1. */
+interface FinishPayload {
+  status: FinishStatus;
+  o: FinishInfo;
+  at: number;
 }
 
 export interface CoordinatorState {
@@ -261,7 +285,8 @@ export class RunCoordinator extends DurableObject<Env> {
   /** Cooperative cancellation: the loop stops before the next dispatch. */
   async cancel(): Promise<{ status: RunStatus }> {
     const status = await this.getStatus();
-    if (status === "idle" || TERMINAL.has(status)) return { status };
+    // Already past the point of no return (the terminal D1 write is being retried): nothing to cancel.
+    if (status === "idle" || TERMINAL.has(status) || this.read("finalizing")) return { status };
     this.write("cancel", "1");
     this.abort?.abort();
     this.browser?.dispose();
@@ -293,7 +318,9 @@ export class RunCoordinator extends DurableObject<Env> {
     if (status === "idle" || TERMINAL.has(status) || this.looping) return;
     this.looping = true;
     try {
-      await this.drive();
+      // A pending terminal write comes first: only the D1 commit is missing, not the computation.
+      if (this.read("finalizing")) await this.commitFinish();
+      else await this.drive();
     } catch (e) {
       await this.handleCrash(e);
     } finally {
@@ -307,6 +334,11 @@ export class RunCoordinator extends DurableObject<Env> {
   private async handleCrash(e: unknown): Promise<void> {
     const message = e instanceof Error ? e.message : String(e);
     console.error("run coordinator crashed", message);
+    if (this.read("finalizing")) {
+      // The result is final; only its D1 commit failed. `commitFinish` re-armed the alarm with a
+      // back-off — keep retrying (it never counts as a crash that fails the run).
+      return;
+    }
     const crashes = Number(this.read("crashes") ?? "0") + 1;
     this.write("crashes", String(crashes));
     if (crashes >= MAX_CRASHES) {
@@ -558,24 +590,64 @@ export class RunCoordinator extends DurableObject<Env> {
     });
   }
 
-  /** Terminal transition: D1 rows, status, event, alarm cleanup. */
-  private async finish(
-    status: "succeeded" | "failed" | "cancelled",
-    o: {
-      outcome: string;
-      error?: string;
-      simulated?: boolean;
-      summary?: unknown;
-      result?: unknown;
-      efficiency?: unknown;
-      iterations?: number;
-    },
-  ): Promise<void> {
+  /**
+   * Terminal transition, in two durable steps so it survives a failing D1:
+   *  1. `finalizing` records *what* will be committed (nothing is visible to clients yet);
+   *  2. `commitFinish` writes it to D1 and only then flips the coordinator's status to terminal and
+   *     broadcasts the terminal event. If step 2 throws, the alarm retries it with a back-off.
+   */
+  private async finish(status: FinishStatus, o: FinishInfo): Promise<void> {
+    if (!this.init()) return;
+    this.write("finalizing", JSON.stringify({ status, o, at: Date.now() } satisfies FinishPayload));
+    await this.commitFinish();
+  }
+
+  /** Writes the pending terminal state to D1; terminal status + event follow only after it landed. */
+  private async commitFinish(): Promise<void> {
     const init = this.init();
-    if (!init) return;
-    const db = this.env.DB;
-    const now = Date.now();
+    const raw = this.read("finalizing");
+    if (!init || !raw) return;
+    const { status, o, at: now } = JSON.parse(raw) as FinishPayload;
+    try {
+      await this.commitToD1(init, status, o, now);
+    } catch (e) {
+      const attempts = Number(this.read("finalize_attempts") ?? "0") + 1;
+      this.write("finalize_attempts", String(attempts));
+      const base = this.dev() ? 500 : 2000;
+      await this.ctx.storage.setAlarm(Date.now() + Math.min(60_000, base * 2 ** (attempts - 1)));
+      throw e;
+    }
     this.write("status", status);
+    this.ctx.storage.sql.exec(
+      "DELETE FROM run_state WHERE key IN ('finalizing', 'finalize_attempts')",
+    );
+    await this.ctx.storage.deleteAlarm();
+    if (status === "succeeded") {
+      this.emit({ type: "run.done", status, outcome: o.outcome, iterations: o.iterations ?? 0 });
+    } else if (status === "failed") {
+      this.emit({ type: "run.failed", error: o.error ?? o.outcome });
+    } else {
+      this.emit({ type: "run.cancelled" });
+    }
+  }
+
+  private async commitToD1(
+    init: RunInit,
+    status: FinishStatus,
+    o: FinishInfo,
+    now: number,
+  ): Promise<void> {
+    const db = this.env.DB;
+    // Development only: simulate a D1 outage on the terminal write (see `RunInit.debug`).
+    if (this.dev()) {
+      const left = Number(
+        this.read("inject_finalize_failures") ?? init.debug?.failFinalizeTimes ?? 0,
+      );
+      if (left > 0) {
+        this.write("inject_finalize_failures", String(left - 1));
+        throw new Error("injected D1 failure on the terminal write (development only)");
+      }
+    }
     await withRetry(() =>
       db.batch([
         db
@@ -605,13 +677,5 @@ export class RunCoordinator extends DurableObject<Env> {
           .bind(status === "succeeded" ? "done" : status, now, init.taskId),
       ]),
     );
-    await this.ctx.storage.deleteAlarm();
-    if (status === "succeeded") {
-      this.emit({ type: "run.done", status, outcome: o.outcome, iterations: o.iterations ?? 0 });
-    } else if (status === "failed") {
-      this.emit({ type: "run.failed", error: o.error ?? o.outcome });
-    } else {
-      this.emit({ type: "run.cancelled" });
-    }
   }
 }

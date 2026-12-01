@@ -2,8 +2,11 @@
  * Abuse protection for the public deployment: server-side caps on problem size and iterations,
  * and limits on concurrently active runs (global and per client).
  *
- * Caps are chosen so that one subtask stays far below the Worker CPU limit set in
- * `cloudflare.config.ts` and a whole run finishes in seconds to a few minutes.
+ * Every parameter that sizes an allocation or a loop is bounded here, per problem (grid and cell
+ * counts, time steps, node-steps, array lengths, field maps). Caps are chosen so that one subtask
+ * stays far below the Worker memory (128 MB) and CPU limit set in `cloudflare.config.ts`, and a
+ * whole run finishes in seconds to a few minutes. Caps are checked on the *normalized* spec
+ * (defaults applied) by every endpoint that accepts a spec.
  */
 import type { ProblemSpec } from "@ams/core";
 
@@ -23,6 +26,8 @@ export const LIMITS = {
   /** Experiments: seconds of server time per request are bounded by the experiment definitions. */
   neighboursK: 20,
   pageSize: 100,
+  /** Largest accepted JSON request body (bytes). */
+  bodyBytes: 64 * 1024,
 } as const;
 
 export interface LimitIssue {
@@ -31,116 +36,156 @@ export interface LimitIssue {
   message: string;
 }
 
-interface Cap {
-  path: string;
-  value: number;
-  max: number;
-  what: string;
+/** Collects violated caps; a NaN/∞ value always violates. */
+class Caps {
+  readonly issues: LimitIssue[] = [];
+
+  /** `value ≤ max`. */
+  atMost(path: string, value: number, max: number, what: string): void {
+    if (value <= max) return;
+    const shown = Number.isFinite(value) ? Math.round(value * 1000) / 1000 : "∞";
+    this.issues.push({
+      path,
+      code: "limit_exceeded",
+      message: `${what} = ${shown} exceeds the public limit ${max}`,
+    });
+  }
+
+  /** `value ≥ min` (for step sizes / widths whose reciprocal sizes an allocation). */
+  atLeast(path: string, value: number, min: number, what: string): void {
+    if (value >= min) return;
+    this.issues.push({
+      path,
+      code: "limit_exceeded",
+      message: `${what} = ${value} is below the public minimum ${min}`,
+    });
+  }
 }
 
 /** Work-size caps per problem (values are read from the normalized spec, defaults applied). */
-function caps(spec: ProblemSpec): Cap[] {
+function collect(spec: ProblemSpec, c: Caps): void {
   switch (spec.problem) {
     case "P1": {
       const p = spec.params;
+      const len = p.domain[1] - p.domain[0];
       const tEnd = Math.max(...p.times);
-      const cells = (p.domain[1] - p.domain[0]) / p.uniform.h;
+      const cells = len / p.uniform.h;
+      const finest = len / p.adaptive.hMin; // dyadic refinement can reach this many cells
       // The explicit scheme is clamped to the CFL limit, so the effective step can be smaller.
-      const dtEff = Math.min(p.uniform.dt, (0.45 * p.uniform.h * p.uniform.h) / p.D);
-      return [
-        { path: "params.uniform.h", value: cells, max: 4000, what: "uniform cells (domain/h)" },
-        { path: "params.uniform.dt", value: tEnd / dtEff, max: 40_000, what: "time steps (T/dt)" },
-        { path: "params", value: (cells * tEnd) / dtEff, max: 6e7, what: "node-steps" },
-      ];
+      const hSmall = Math.min(p.uniform.h, p.adaptive.hMin);
+      const dtEff = Math.min(p.uniform.dt, (0.45 * hSmall * hSmall) / p.D);
+      const steps = tEnd / dtEff;
+      c.atMost("params.times", p.times.length, 50, "report times");
+      c.atMost("params.probes", p.probes.length, 200, "probe points");
+      c.atMost("params.uniform.h", cells, 4000, "uniform cells (domain/h)");
+      c.atMost("params.adaptive.hMin", finest, 8000, "finest adaptive cells (domain/hMin)");
+      c.atMost("params.uniform.dt", steps, 40_000, "time steps (T/dt)");
+      c.atMost("params", Math.max(cells, finest) * steps, 6e7, "node-steps");
+      break;
     }
     case "P2": {
       const p = spec.params;
-      const cells = 1 / Math.min(...p.uniformSteps, p.hMin);
-      return [
-        { path: "params.uniformSteps", value: cells, max: 4000, what: "cells (1/h)" },
-        { path: "params.dt", value: p.T / p.dt, max: 40_000, what: "time steps (T/dt)" },
-        { path: "params", value: cells * (p.T / p.dt), max: 6e7, what: "node-steps" },
-      ];
+      const len = p.domain[1] - p.domain[0];
+      const hMin = Math.min(...p.uniformSteps, p.hMin);
+      const cells = len / hMin;
+      const dtEff = p.scheme === "explicit" ? Math.min(p.dt, (0.45 * hMin * hMin) / p.D) : p.dt;
+      const steps = p.T / dtEff;
+      c.atMost("params.uniformSteps", p.uniformSteps.length, 8, "uniform grids");
+      c.atMost("params.uniformSteps", cells, 8000, "cells (domain/h)");
+      c.atMost("params.dt", steps, 40_000, "time steps (T/dt)");
+      c.atMost("params", cells * steps, 6e7, "node-steps");
+      // The spectral reference sums ≈ 10/(π·width) Fourier modes.
+      c.atLeast("params.bump.width", p.bump.width, 0.004, "bump width");
+      break;
     }
     case "P3": {
       const p = spec.params;
-      return [
-        {
-          path: "params.referenceNodes",
-          value: p.referenceNodes,
-          max: 8192,
-          what: "reference cells",
-        },
-        { path: "params.steps", value: p.steps, max: 5000, what: "time steps" },
-        {
-          path: "params",
-          value: p.referenceNodes * p.steps,
-          max: 2.5e7,
-          what: "reference node-steps",
-        },
-      ];
+      const finestCells = p.coarseNodes * 2 ** p.adaptive.levels;
+      const maxCells = Math.max(p.referenceNodes, p.coarseNodes, p.uniformNodes ?? 0, finestCells);
+      c.atMost("params.referenceNodes", p.referenceNodes, 8192, "reference cells");
+      // Also sizes the reference boundary-trace table (rows × (coarseNodes + 1)).
+      c.atMost("params.coarseNodes", p.coarseNodes, 4096, "coarse cells");
+      c.atMost("params.uniformNodes", p.uniformNodes ?? 0, 8192, "uniform cells");
+      c.atMost("params.adaptive.levels", finestCells, 32_768, "finest adaptive cells");
+      c.atMost("params.steps", p.steps, 5000, "time steps");
+      c.atMost("params", maxCells * p.steps, 2.5e7, "node-steps");
+      c.atMost("params.pulse.centers", p.pulse.centers.length, 20, "pulse centres");
+      c.atMost(
+        "params.noise.correlationLength",
+        Math.max(4, Math.ceil((7 * p.length) / (2 * Math.PI * p.noise.correlationLength))),
+        2000,
+        "noise Fourier modes",
+      );
+      if (p.scheme === "explicit") {
+        // Explicit time stepping is CFL-limited on the finest cell: Δt ≤ cfl·h²/k_max.
+        const kmax = p.kScale * Math.max(p.contrast, 2, Math.exp(3 * p.noise.sigma));
+        const h = p.length / maxCells;
+        c.atMost(
+          "params.scheme",
+          (p.T * kmax) / (p.cflLimit * h * h),
+          40_000,
+          "explicit time steps (CFL-limited)",
+        );
+      }
+      break;
     }
     case "P4": {
       const p = spec.params;
       const tEnd = Math.max(...p.times);
-      return [
-        { path: "params.grid", value: p.grid, max: 128, what: "grid intervals per axis" },
-        { path: "params.times", value: tEnd, max: 5, what: "final report time" },
-      ];
+      const aspect = Math.max(p.Lx, p.Ly) / Math.min(p.Lx, p.Ly);
+      const gridMax = Math.max(p.grid, p.adaptive.startGrid * 2 ** p.adaptive.maxDoublings);
+      c.atMost("params.times", p.times.length, 20, "report times");
+      c.atMost("params.times", tEnd, 5, "final report time");
+      c.atMost("params.Lx", aspect, 10, "rectangle aspect ratio");
+      c.atMost("params.grid", p.grid, 128, "grid intervals per axis");
+      c.atMost("params.adaptive.maxDoublings", gridMax, 256, "largest adaptive grid");
+      for (const n of new Set([p.grid, gridMax])) {
+        const ny = Math.max(2, Math.round((n * p.Ly) / p.Lx));
+        const hx = p.Lx / n;
+        const hy = p.Ly / ny;
+        const nodes = (n + 1) * (ny + 1);
+        // leapfrog: Δt = courant·CFL, so steps = T·c·√(1/hx²+1/hy²)/courant
+        const steps = (tEnd * p.c * Math.sqrt(1 / (hx * hx) + 1 / (hy * hy))) / p.courant;
+        c.atMost("params.grid", nodes, 70_000, "grid nodes");
+        c.atMost("params.c", steps, 20_000, "time steps");
+        c.atMost("params", nodes * steps, 1e8, "node-steps");
+      }
+      break;
     }
     case "P5": {
       const p = spec.params;
-      return [
-        { path: "params.samples", value: p.samples, max: 4001, what: "wavelength samples" },
-        {
-          path: "params.referenceSamples",
-          value: p.referenceSamples,
-          max: 20_001,
-          what: "reference samples",
-        },
-        { path: "params.layers", value: p.layers.length, max: 40, what: "layers" },
-        {
-          path: "params.depthPointsPerLayer",
-          value: p.depthPointsPerLayer,
-          max: 400,
-          what: "depth points per layer",
-        },
-      ];
+      const nz = p.layers.length * p.depthPointsPerLayer;
+      c.atMost("params.samples", p.samples, 4001, "wavelength samples");
+      c.atMost("params.referenceSamples", p.referenceSamples, 20_001, "reference samples");
+      c.atMost("params.layers", p.layers.length, 40, "layers");
+      c.atMost("params.depthPointsPerLayer", p.depthPointsPerLayer, 400, "depth points per layer");
+      // |E(z, λ)| field map: samples × (layers × depth points) numbers.
+      c.atMost("params.samples", p.samples * nz, 4e6, "field-map entries (samples × depth points)");
+      c.atMost(
+        "params.referenceSamples",
+        p.referenceSamples * p.layers.length,
+        1e6,
+        "reference transfer-matrix evaluations (samples × layers)",
+      );
+      c.atMost("params.adaptive.maxPoints", p.adaptive.maxPoints, 8001, "adaptive sample points");
+      c.atMost("params.harmonics", p.harmonics, 100, "Fourier harmonics");
+      break;
     }
     case "P6": {
       const p = spec.params;
-      return [
-        { path: "params.subtasks", value: p.subtasks, max: 400, what: "subtasks" },
-        { path: "params.mesh", value: p.mesh, max: 1000, what: "mesh points per axis" },
-        {
-          path: "params.processors",
-          value: Math.max(...p.processors),
-          max: 256,
-          what: "virtual processors",
-        },
-      ];
+      c.atMost("params.subtasks", p.subtasks, 400, "subtasks");
+      c.atMost("params.mesh", p.mesh, 1000, "mesh points per axis");
+      c.atMost("params.processors", p.processors.length, 12, "processor counts");
+      c.atMost("params.processors", Math.max(...p.processors), 256, "virtual processors");
+      break;
     }
   }
 }
 
-/** Caps violated by a spec (empty = accepted). The ids are the spec's own parameter paths. */
+/** Caps violated by a spec (empty = accepted). The paths are the spec's own parameter paths. */
 export function checkSpecLimits(spec: ProblemSpec): LimitIssue[] {
-  const issues: LimitIssue[] = [];
-  for (const c of caps(spec)) {
-    if (!(c.value <= c.max)) {
-      issues.push({
-        path: c.path,
-        code: "limit_exceeded",
-        message: `${c.what} = ${Number.isFinite(c.value) ? Math.round(c.value) : "∞"} exceeds the public limit ${c.max}`,
-      });
-    }
-  }
-  if (spec.tolerance < 1e-9) {
-    issues.push({
-      path: "tolerance",
-      code: "limit_exceeded",
-      message: "tolerance below 1e-9 is not accepted",
-    });
-  }
-  return issues;
+  const c = new Caps();
+  collect(spec, c);
+  c.atLeast("tolerance", spec.tolerance, 1e-9, "tolerance");
+  return c.issues;
 }

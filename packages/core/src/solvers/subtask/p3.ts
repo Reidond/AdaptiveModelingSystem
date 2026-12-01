@@ -79,7 +79,9 @@ function buildReference(spec: P3Spec, ctx: SubtaskRequest["ctx"]): P3Reference {
   const columns = p.coarseNodes + 1;
   const coarseStep = L / p.coarseNodes;
   const totalRows = p.steps + 1; // the reference is Crank–Nicolson: exactly p.steps steps
-  const rowsMax = Math.max(64, Math.floor(MAX_TRACE_ENTRIES / columns));
+  // At least 2 rows (first and last time): a larger floor would let a huge `coarseNodes`
+  // allocate rows × columns far beyond MAX_TRACE_ENTRIES (the platform also caps coarseNodes).
+  const rowsMax = Math.max(2, Math.floor(MAX_TRACE_ENTRIES / columns));
   const stride = Math.max(1, Math.ceil(totalRows / rowsMax));
   const refCells = p.referenceNodes;
   // Position of each coarse node in reference-cell units (the reference mesh is uniform).

@@ -9,7 +9,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { D1KnowledgeBase, rowToRecord } from "../kb/d1-kb.ts";
 import { errorResponse, readBody } from "../lib/http.ts";
-import { LIMITS } from "../lib/limits.ts";
+import { checkSpecLimits, LIMITS } from "../lib/limits.ts";
 import { rateLimit } from "../lib/ratelimit.ts";
 import { resourcesFor } from "../lib/resources.ts";
 import { withRetry } from "../lib/retry.ts";
@@ -66,6 +66,16 @@ export const kb = new Hono<{ Bindings: Env }>()
           "validation_error",
           `${checked.issues.length} validation issue(s)`,
           checked.issues,
+        );
+      }
+      const limits = checkSpecLimits(checked.spec);
+      if (limits.length) {
+        return errorResponse(
+          c,
+          422,
+          "limit_exceeded",
+          "Problem exceeds the public size limits",
+          limits,
         );
       }
       features = new ProblemAnalyzerImpl(

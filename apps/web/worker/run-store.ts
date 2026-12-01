@@ -90,59 +90,69 @@ export interface NewRun {
   tier: string;
 }
 
+/** Capacity check shared by the task and the run insert: global and per-client active runs. */
+const ACTIVE_SLOT_FREE = `(SELECT COUNT(*) FROM runs WHERE status IN ('queued','running','iterating')
+                AND heartbeat_at > ?15) < ?16
+         AND (SELECT COUNT(*) FROM runs WHERE status IN ('queued','running','iterating')
+                AND heartbeat_at > ?15 AND ip_hash = ?14) < ?17`;
+
 /**
- * Creates the task and the run row, or returns why the run is refused. The active-run limits
- * (global, per client) are enforced inside the `INSERT … SELECT` itself: D1 executes statements
- * one at a time, so check-and-insert is atomic.
+ * Creates the task and the run row, or returns why the run is refused.
+ *
+ * Atomic: both rows go in one D1 batch (one transaction), and both inserts carry the same
+ * capacity condition, so either both exist or neither does — a refused run leaves no orphan
+ * task. Idempotent: the inserts are `OR IGNORE` and an already existing run id counts as success,
+ * so `withRetry` re-running this after a lost response (the batch had committed) is harmless.
+ * The active-run limits (global, per client) are evaluated inside the `INSERT … SELECT` itself;
+ * D1 runs statements one at a time, so check-and-insert cannot interleave with another request.
  */
 export async function createRun(
   db: D1Database,
   n: NewRun,
 ): Promise<{ ok: true } | { ok: false; reason: "global" | "client" }> {
   const now = Date.now();
-  await db
-    .prepare(
-      `INSERT INTO tasks (id, title, problem, spec, features, complexity, tier, status, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'queued', ?8, ?8)`,
-    )
-    .bind(
-      n.taskId,
-      n.title ?? null,
-      n.spec.problem,
-      JSON.stringify(n.spec),
-      JSON.stringify(n.features),
-      n.complexity,
-      n.tier,
-      now,
-    )
-    .run();
   const stale = now - LIMITS.staleRunMs;
-  const res = await db
-    .prepare(
-      `INSERT INTO runs (id, task_id, status, execution, solver, options, max_iterations, ip_hash,
-                         heartbeat_at, created_at)
-       SELECT ?1, ?2, 'queued', ?3, ?4, ?5, ?6, ?7, ?8, ?8
-       WHERE (SELECT COUNT(*) FROM runs WHERE status IN ('queued','running','iterating')
-                AND heartbeat_at > ?9) < ?10
-         AND (SELECT COUNT(*) FROM runs WHERE status IN ('queued','running','iterating')
-                AND heartbeat_at > ?9 AND ip_hash = ?7) < ?11`,
-    )
-    .bind(
-      n.id,
-      n.taskId,
-      n.options.execution,
-      n.options.solver,
-      JSON.stringify(n.options),
-      n.options.maxIterations,
-      n.ipHash,
-      now,
-      stale,
-      LIMITS.activeRunsGlobal,
-      LIMITS.activeRunsPerClient,
-    )
-    .run();
-  if (res.meta.changes === 1) return { ok: true };
-  await db.prepare("DELETE FROM tasks WHERE id = ?1").bind(n.taskId).run();
+  // One parameter list shared by both statements (each uses the numbered subset it needs).
+  const params = [
+    n.taskId, // ?1
+    n.title ?? null, // ?2
+    n.spec.problem, // ?3
+    JSON.stringify(n.spec), // ?4
+    JSON.stringify(n.features), // ?5
+    n.complexity, // ?6
+    n.tier, // ?7
+    now, // ?8
+    n.id, // ?9
+    n.options.execution, // ?10
+    n.options.solver, // ?11
+    JSON.stringify(n.options), // ?12
+    n.options.maxIterations, // ?13
+    n.ipHash, // ?14
+    stale, // ?15
+    LIMITS.activeRunsGlobal, // ?16
+    LIMITS.activeRunsPerClient, // ?17
+  ];
+  const [, inserted] = await db.batch([
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO tasks (id, title, problem, spec, features, complexity, tier, status, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'queued', ?8, ?8
+         WHERE ${ACTIVE_SLOT_FREE}`,
+      )
+      .bind(...params),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO runs (id, task_id, status, execution, solver, options, max_iterations, ip_hash,
+                                     heartbeat_at, created_at)
+         SELECT ?9, ?1, 'queued', ?10, ?11, ?12, ?13, ?14, ?8, ?8
+         WHERE ${ACTIVE_SLOT_FREE}`,
+      )
+      .bind(...params),
+  ]);
+  if (inserted?.meta.changes === 1) return { ok: true };
+  // Not inserted: either an earlier attempt of this very call already committed, or it is refused.
+  const existing = await db.prepare("SELECT 1 AS x FROM runs WHERE id = ?1").bind(n.id).first();
+  if (existing) return { ok: true };
   const mine = await db
     .prepare(
       `SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','running','iterating')

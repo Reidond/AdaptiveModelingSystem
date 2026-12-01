@@ -53,6 +53,10 @@ const CreateBody = z.object({
     .object({
       iterationDelayMs: z.number().int().min(0).max(30_000).optional(),
       browserTimeoutMs: z.number().int().min(100).max(120_000).optional(),
+      /** Simulated D1 outage on the terminal write: fail it this many times (then recover). */
+      failFinalizeTimes: z.number().int().min(0).max(5).optional(),
+      /** Re-run the run creation once, as `withRetry` does after a lost response (must be harmless). */
+      repeatCreate: z.boolean().optional(),
     })
     .optional(),
 });
@@ -142,19 +146,27 @@ export const runs = new Hono<{ Bindings: Env }>()
     const id = crypto.randomUUID();
     const taskId = crypto.randomUUID();
     const ipHash = await hashIp(clientIp(c));
-    const reserved = await withRetry(() =>
-      createRun(c.env.DB, {
-        id,
-        taskId,
-        spec,
-        options,
-        ...(body.value.title ? { title: body.value.title } : {}),
-        ipHash,
-        features: analysis.features,
-        complexity,
-        tier,
-      }),
-    );
+    const newRun = {
+      id,
+      taskId,
+      spec,
+      options,
+      ...(body.value.title ? { title: body.value.title } : {}),
+      ipHash,
+      features: analysis.features,
+      complexity,
+      tier,
+    };
+    // `createRun` is atomic and idempotent, so retrying it after a transient D1 error (or a lost
+    // response) can neither fail on a duplicate key nor leave an orphan task.
+    const reserved = await withRetry(async () => {
+      const first = await createRun(c.env.DB, newRun);
+      // Development only: run the creation a second time, as a retry after a lost response would.
+      if (first.ok && c.env.MODE === "development" && body.value.debug?.repeatCreate) {
+        return createRun(c.env.DB, newRun);
+      }
+      return first;
+    });
     if (!reserved.ok) {
       return errorResponse(
         c,

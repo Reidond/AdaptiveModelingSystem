@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import type { z } from "zod";
 import type { ApiErrorBody } from "../../shared/api.ts";
 import { errorBody } from "../errors.ts";
+import { LIMITS } from "./limits.ts";
 
 export type Ctx = Context<{ Bindings: Env }>;
 
@@ -11,7 +12,7 @@ export type Body<T> = { ok: true; value: T } | { ok: false; response: Response }
 
 export function errorResponse(
   c: Ctx,
-  status: 400 | 404 | 409 | 410 | 422 | 426 | 429 | 500 | 503,
+  status: 400 | 404 | 409 | 410 | 413 | 422 | 426 | 429 | 500 | 503,
   code: string,
   message: string,
   issues?: NonNullable<ApiErrorBody["error"]["issues"]>,
@@ -27,7 +28,18 @@ export async function readBody<S extends z.ZodType>(
   opts: { allowEmpty?: boolean } = {},
 ): Promise<Body<z.output<S>>> {
   let input: unknown;
+  const tooLarge = (): Body<never> => ({
+    ok: false,
+    response: errorResponse(
+      c,
+      413,
+      "payload_too_large",
+      `Request body exceeds ${LIMITS.bodyBytes} bytes`,
+    ),
+  });
+  if (Number(c.req.header("content-length") ?? 0) > LIMITS.bodyBytes) return tooLarge();
   const text = await c.req.text();
+  if (text.length > LIMITS.bodyBytes) return tooLarge();
   if (text.trim() === "" && opts.allowEmpty) input = {};
   else {
     try {
