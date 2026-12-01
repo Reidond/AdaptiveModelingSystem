@@ -479,7 +479,7 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
   const strategySwitches = trace.filter((r, i) => i > 0 && r.changes.length > 0).length;
   const status: AdaptiveRun["status"] = converged
     ? "converged"
-    : noStrategy && trace.length === 0
+    : noStrategy
       ? "failed"
       : "max-iterations";
   const last = [...trace].reverse().find((r) => r.status === "ok");

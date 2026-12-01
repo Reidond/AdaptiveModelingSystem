@@ -3,7 +3,9 @@
  * thesis dashboard (fig. Д1): 2D, mesh 120, nonlinearity 0.75, coupling 0.68, heterogeneity 0.72.
  * With the default configuration it must classify as Intelligent (C ≥ C₂ = 0.65) and decompose
  * into 9×9 = 81 subtasks. P6 "hot spots" is its carrier problem (2D, FDM/AdaptiveFDM); the
- * features come from `featureOverrides`.
+ * features come from `featureOverrides`. The tolerance (1.2·10⁻⁴), time budget (15 s) and priorities
+ * (α=1, β=0.6, γ=0.3) are fixture choices that make the adaptive-loop history long enough to show
+ * the thesis-style progression (classic method → adaptive method → full decomposition).
  */
 import { type ProblemSpec, type ProblemSpecInput, ProblemSpecSchema } from "../problems.ts";
 
