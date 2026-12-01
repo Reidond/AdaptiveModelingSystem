@@ -502,7 +502,7 @@ function t44(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
     },
     extras: {},
     notes: [
-      "Amplitude = modal amplitude of the initial mode sin(πx)sin(πy); analytic T(t) = e^{−γt/2}[cos ω_d t + (γ/2ω_d) sin ω_d t] (c = 1, γ = 0.5), which crosses zero near t ≈ 0.35 — the thesis' monotone amplitudes (0.98 … 0.369) correspond to a different, unspecified setup.",
+      "Amplitude = modal amplitude of the initial mode sin(πx)sin(πy); analytic T(t) = e^{−γt/2}[cos ω_d t + (γ/2ω_d) sin ω_d t] with c = 0.5, γ = 0.5, which decays monotonically from 0.976 (t = 0.1) to 0.487 (t = 0.5); the thesis reports 0.98 … 0.369 (≈ e^{−4t²}), a shape the damped-mode solution does not reproduce exactly (docs/DEVIATIONS.md).",
       "Adaptive = grid selection by self-convergence (Richardson estimate ≤ ε = spec.tolerance); the cost column includes every trial grid.",
     ],
   };

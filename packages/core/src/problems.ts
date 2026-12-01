@@ -149,7 +149,7 @@ export const P4ParamsSchema = z.object({
   Lx: positive.default(1),
   Ly: positive.default(1),
   /** Wave speed c. */
-  c: positive.default(1),
+  c: positive.default(0.5),
   /** Damping γ in u_tt + γ u_t = c² Δu. */
   gamma: z.number().min(0).default(0.5),
   /** Initial mode sin(mπx/Lx)·sin(nπy/Ly). */

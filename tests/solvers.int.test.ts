@@ -249,7 +249,7 @@ describe("P3 — heterogeneous heat conduction", () => {
 // ───────────────────────────── P4 ─────────────────────────────
 
 describe("P4 — 2D damped wave", () => {
-  const c = 1;
+  const c = 0.5;
   const gamma = 0.5;
   const w = c * Math.PI * Math.SQRT2;
   const wd = Math.sqrt(w * w - (gamma / 2) ** 2);
@@ -272,6 +272,19 @@ describe("P4 — 2D damped wave", () => {
       expect(out.scalars.maxRelativeErrorPercent).toBeLessThan(2);
     });
   }
+
+  it("default amplitudes decay monotonically from ≈ 0.98 over t = 0.1…0.5 (like thesis table 4.4)", () => {
+    for (const variant of ["reference", "uniform", "adaptive"]) {
+      const table = solve("P4", variant, {}, ["--summary"]).result.meta.table;
+      const a: number[] = table.map((r: Json) => r.numeric);
+      expect(a[0]).toBeGreaterThan(0.96);
+      expect(a[0]).toBeLessThan(1);
+      expect(a.at(-1)).toBeGreaterThan(0.3);
+      expect(a.at(-1)).toBeLessThan(0.55);
+      for (let i = 1; i < a.length; i++) expect(a[i]).toBeLessThan(a[i - 1] as number);
+      expect(a.every((v) => v > 0)).toBe(true);
+    }
+  });
 
   it("is second-order accurate in space/time (error(32)/error(64) ≈ 4)", () => {
     const err = (grid: number) => {
@@ -620,6 +633,10 @@ describe("ams solve — CLI behaviour and error handling", () => {
     expect(text).toContain("ams solve");
     expect(text).toContain("ams experiment");
     expect(text).toContain("ams metrics");
+    // the M2b commands (merged on the same CLI) are still listed
+    for (const cmd of ["ams analyze", "ams decide", "ams schedule", "ams run"]) {
+      expect(text).toContain(cmd);
+    }
   });
 
   it("invalid params → non-zero exit and Zod issues JSON", () => {

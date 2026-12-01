@@ -140,9 +140,7 @@ async function run(argv: string[]): Promise<number> {
 
 try {
   const argv = process.argv.slice(2);
-  process.exitCode = isIntelligenceCommand(argv[0])
-    ? await runIntelligence(argv)
-    : await run(argv);
+  process.exitCode = isIntelligenceCommand(argv[0]) ? await runIntelligence(argv) : await run(argv);
 } catch (e) {
   if (e instanceof UsageError) {
     process.stderr.write(`${JSON.stringify({ error: { code: e.code, message: e.message } })}\n`);
