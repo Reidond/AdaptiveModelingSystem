@@ -113,12 +113,13 @@ export async function buildPredictorDataset(
   seed: number,
   source: DataSource,
   kb: readonly KnowledgeRecord[] = [],
+  opts: { trace?: boolean } = {},
 ): Promise<Dataset> {
   const parts: Dataset[] = [];
   if (source !== "kb") {
     const plan = predictorPlan(profile);
     for (let b = 0; b < plan.batches; b++) {
-      parts.push(await generatePredictorBatch(seed, b, plan.perBatch));
+      parts.push(await generatePredictorBatch(seed, b, plan.perBatch, opts));
     }
   }
   if (source !== "synthetic") {

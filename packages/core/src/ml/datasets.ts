@@ -15,14 +15,14 @@
  * estimate of the decomposition module and the measured work; the target is the correction ratio
  * `log₁₀(work / estimate)`, so the learned cost model stays unit-free (used as `estimate·ratio`).
  */
-import type { KnowledgeRecord } from "../control.ts";
+import type { KnowledgeRecord, ModelResult } from "../control.ts";
 import type { TaskFeatures } from "../domain.ts";
 import { buildProblemModel, hReference, type ProblemModel } from "../intelligence/analyzer.ts";
 import { METHOD_PROFILES } from "../intelligence/methods.ts";
 import { levelParallelism, parallelSpeedup, strategyUnits } from "../intelligence/predictor.ts";
 import { type ProblemSpec, type ProblemSpecInput, ProblemSpecSchema } from "../problems.ts";
 import { solveProblem } from "../solvers/index.ts";
-import { compareP3, runP3 } from "../solvers/p3.ts";
+import { solveSubtask } from "../solvers/subtask/index.ts";
 import type { RunOverrides, Variant } from "../solvers/types.ts";
 import type { Strategy, Subtask } from "../strategy.ts";
 import { type Dataset, DatasetBuilder } from "./dataset.ts";
@@ -127,29 +127,63 @@ interface Outcome {
   nodeSteps: number;
 }
 
-/** Candidate runs per task: a few mesh steps for FDM, a few (hMin, hMax) pairs for AdaptiveFDM. */
-async function candidatesFor(spec: ProblemSpec, model: ProblemModel, rng: Rng): Promise<Outcome[]> {
+/**
+ * Runs a strategy exactly as production does: the whole domain as ONE subtask through the per-subtask
+ * solver (`solveSubtask`, what `RunCoordinator` dispatches and the System Monitor consumes), with the
+ * strategy's own Θ — `h` (start grid for adaptive grid selection), `τ`, `hMin/hMax`, `ε`. Its `error`
+ * is the relative L2 error of the whole domain (one subtask, area 1), `nodes` / `nodeSteps` its work.
+ */
+export function runStrategyAsSubtask(spec: ProblemSpec, strategy: Strategy): ModelResult {
+  const params = strategy.params;
+  const subtask: Subtask = {
+    id: "S-0",
+    method: strategy.method,
+    params,
+    cost: 0,
+    parallelizable: true,
+  };
+  return solveSubtask(spec, { method: strategy.method, params, subtask, ctx: {} });
+}
+
+/** What `generatePredictorBatch` records per sample with `trace` on (replayable with `ams subtask`). */
+export interface SampleTrace {
+  problem: string;
+  spec: ProblemSpec;
+  method: string;
+  params: Strategy["params"];
+}
+
+/** Candidate runs per task: a few mesh steps for FDM, a few (hMin, hMax) pairs / start grids for AdaptiveFDM. */
+function candidatesFor(
+  spec: ProblemSpec,
+  model: ProblemModel,
+  rng: Rng,
+  traces?: SampleTrace[],
+): Outcome[] {
   const out: Outcome[] = [];
   const href = hReference(model);
-  const ctx = {};
-  /** Strategy + features exactly as inference builds them (`resolveStrategy`). */
-  const resolve = (m: ProblemModel, tolerance: number, req: StrategyRequest) =>
-    resolveStrategy(m, tolerance, req);
-  const record = (
-    r: { strategy: Strategy; features: TaskFeatures },
-    error: number,
-    scalars: Record<string, number>,
-  ): void => {
+  /** Resolves the strategy as inference does, runs it as production does, records label + trace. */
+  const run = (tolerance: number, req: StrategyRequest): void => {
+    const r: ResolvedStrategy = resolveStrategy(model, tolerance, req);
+    const result = runStrategyAsSubtask(spec, r.strategy);
+    const error = result.scalars.error as number;
+    // A blown-up run reports the largest finite number: not a usable label.
+    if (!Number.isFinite(error) || error >= 1e30) return;
     out.push({
       ...r,
       error: clampPos(error),
-      nodes: Math.max(1, (scalars.nodes as number) ?? 1),
-      nodeSteps: Math.max(1, (scalars.nodeSteps as number) ?? 1),
+      nodes: Math.max(1, result.scalars.nodes as number),
+      nodeSteps: Math.max(1, result.scalars.nodeSteps as number),
+    });
+    traces?.push({
+      problem: spec.problem,
+      spec,
+      method: r.strategy.method,
+      params: r.strategy.params,
     });
   };
 
   if (spec.problem === "P1" || spec.problem === "P2") {
-    // The solver is run with the very τ recorded in the strategy (uniform and adaptive alike).
     const uniform =
       spec.problem === "P1" ? [1, 2, 4, 8].map((m) => href * m) : [0.0125, 0.025, 0.05, 0.1];
     const adaptive: Array<[number, number]> =
@@ -164,50 +198,15 @@ async function candidatesFor(spec: ProblemSpec, model: ProblemModel, rng: Rng): 
             [0.01, 0.1],
             [0.0125, 0.1],
           ];
-    for (const h of uniform) {
-      const r = resolve(model, spec.tolerance, { method: "FDM", h });
-      const tau = r.strategy.params.tau;
-      const { result } = await solveProblem(
-        spec,
-        { variant: "uniform", overrides: { h, ...(tau === undefined ? {} : { tau }) } },
-        ctx,
-      );
-      record(r, (result.scalars.relativeL2Percent as number) / 100, result.scalars);
-    }
+    for (const h of uniform) run(spec.tolerance, { method: "FDM", h });
     for (const [hMin, hMax] of adaptive) {
-      const r = resolve(model, spec.tolerance, { method: "AdaptiveFDM", hMin, hMax });
-      const tau = r.strategy.params.tau;
-      const { result } = await solveProblem(
-        spec,
-        { variant: "adaptive", overrides: { hMin, hMax, ...(tau === undefined ? {} : { tau }) } },
-        ctx,
-      );
-      record(r, (result.scalars.relativeL2Percent as number) / 100, result.scalars);
+      run(spec.tolerance, { method: "AdaptiveFDM", hMin, hMax });
     }
   } else if (spec.problem === "P3") {
     const L = spec.params.length;
-    const references = new Map<number, ReturnType<typeof runP3>>();
-    /** P3 (implicit, shared time grid) takes its step from `steps = T/τ`; the reference shares it. */
-    const run = (variant: Variant, o: RunOverrides, r: ResolvedStrategy) => {
-      const tau = r.strategy.params.tau as number;
-      const steps = Math.max(1, Math.round(spec.params.T / tau));
-      const stepped = ProblemSpecSchema.parse({
-        ...spec,
-        params: { ...spec.params, steps },
-      }) as ProblemSpec;
-      if (stepped.problem !== "P3") throw new Error("unreachable");
-      let reference = references.get(steps);
-      if (!reference) {
-        reference = runP3(stepped, "reference", ctx);
-        references.set(steps, reference);
-      }
-      const result = runP3(stepped, variant, ctx, o);
-      record(r, compareP3(reference, result).l2Percent / 100, result.scalars);
-    };
     const mults = [4, 8, 16, 32].filter(() => rng.next() < 0.85);
     for (const mult of mults.length ? mults : [8]) {
-      const r = resolve(model, spec.tolerance, { method: "FDM", h: href * mult });
-      run("uniform", { h: href * mult }, r);
+      run(spec.tolerance, { method: "FDM", h: href * mult });
     }
     for (const [cells, levels] of [
       [64, 3],
@@ -217,46 +216,17 @@ async function candidatesFor(spec: ProblemSpec, model: ProblemModel, rng: Rng): 
     ] as const) {
       if (rng.next() > 0.8) continue;
       const hMax = L / cells;
-      const hMin = hMax / 2 ** levels;
-      run(
-        "adaptive",
-        { hMin, hMax },
-        resolve(model, spec.tolerance, { method: "AdaptiveFDM", hMin, hMax }),
-      );
+      run(spec.tolerance, { method: "AdaptiveFDM", hMin: hMax / 2 ** levels, hMax });
     }
   } else if (spec.problem === "P4") {
+    // Uniform: a g × g-interval grid (h = Lx/g). Adaptive: grid selection starts from the strategy's own
+    // grid (h = Lx/g0) and doubles until the Richardson estimate ≤ ε, as the subtask solver does.
     for (const grid of [16, 24, 32, 48, 64]) {
-      const s2 = ProblemSpecSchema.parse({
-        ...spec,
-        params: { ...spec.params, grid },
-      }) as ProblemSpec;
-      const m2 = buildProblemModel(s2);
-      const { result } = await solveProblem(s2, { variant: "uniform" }, ctx);
-      record(
-        resolve(m2, spec.tolerance, { method: "FDM", h: hReference(m2) }),
-        (result.scalars.maxRelativeErrorPercent as number) / 100,
-        { nodes: result.scalars.nodes as number, nodeSteps: result.scalars.nodeSteps as number },
-      );
+      run(spec.tolerance, { method: "FDM", h: spec.params.Lx / grid });
     }
-    // Adaptive grid selection starts from the strategy's own grid (`h = Lx/g0`, τ = τ(h) of that grid) and
-    // doubles until the Richardson estimate ≤ ε — the same convention as the per-subtask solver.
     for (const g0 of [8, 32]) {
       for (const eps of [1e-2, 1e-3, 1e-4]) {
-        const h = spec.params.Lx / g0;
-        const started = ProblemSpecSchema.parse({
-          ...spec,
-          params: { ...spec.params, adaptive: { ...spec.params.adaptive, startGrid: g0 } },
-        }) as ProblemSpec;
-        const { result } = await solveProblem(
-          started,
-          { variant: "adaptive", overrides: { epsilon: eps } },
-          ctx,
-        );
-        record(
-          resolve(model, eps, { method: "AdaptiveFDM", h, epsilon: eps }),
-          (result.scalars.maxRelativeErrorPercent as number) / 100,
-          { nodes: result.scalars.nodes as number, nodeSteps: result.scalars.nodeSteps as number },
-        );
+        run(eps, { method: "AdaptiveFDM", h: spec.params.Lx / g0, epsilon: eps });
       }
     }
   }
@@ -289,25 +259,33 @@ export async function generatePredictorBatch(
   seed: number,
   batch: number,
   tasks: number,
+  opts: { trace?: boolean } = {},
 ): Promise<Dataset> {
   const rng = new Rng((seed * 7919 + batch * 104729 + 13) >>> 0);
   const builder = newPredictorBuilder({ seed, batch, tasks });
+  const runs: SampleTrace[] = [];
   for (let t = 0; t < tasks; t++) {
     const problem = pickProblem(rng);
     const spec = ProblemSpecSchema.parse(sampleSpecInput(rng, problem)) as ProblemSpec;
     const model = buildProblemModel(spec);
-    const outcomes = await candidatesFor(spec, model, rng);
-    for (const o of outcomes) {
+    const traces: SampleTrace[] = [];
+    const outcomes = candidatesFor(spec, model, rng, opts.trace ? traces : undefined);
+    outcomes.forEach((o, i) => {
       const adaptive = o.strategy.method === "AdaptiveFDM";
       const timeMs = workMs(spec.problem, adaptive, o.nodeSteps);
+      const before = builder.size;
       builder.add(predictorInputs(o.features, o.strategy), [
         Math.log10(timeMs),
         Math.log10(o.error),
         Math.log10(o.nodes),
       ]);
-    }
+      const trace = traces[i];
+      if (builder.size > before && trace) runs.push(trace);
+    });
   }
-  return builder.build();
+  const data = builder.build();
+  if (opts.trace) data.meta = { ...data.meta, diagnostics: { runs } };
+  return data;
 }
 
 // ───────────────────────────── knowledge base → samples ─────────────────────────────
