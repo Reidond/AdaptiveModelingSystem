@@ -32,3 +32,112 @@ export interface HealthResponse {
     runs: BindingStatus;
   };
 }
+
+// ───────────────────────────── M3a: runs, events, KB, experiments ─────────────────────────────
+
+/** Run state machine: queued → running → iterating → succeeded | failed | cancelled. */
+export type RunState = "queued" | "running" | "iterating" | "succeeded" | "failed" | "cancelled";
+
+/** Where the subtasks of a run execute (SPEC §7). */
+export type ExecutionMode = "edge" | "browser";
+
+/** Solver set of a run: `real` = M2a numerical solvers; `demo` = SyntheticSolver (labelled simulated). */
+export type SolverMode = "real" | "demo";
+
+export interface RunOptions {
+  execution: ExecutionMode;
+  solver: SolverMode;
+  maxIterations: number;
+  weights?: { alpha?: number; beta?: number; gamma?: number };
+  /** Browser runs: size of the client's Web Worker pool (`navigator.hardwareConcurrency`). */
+  browserWorkers?: number;
+}
+
+/** A row of `GET /api/runs`. */
+export interface RunListItem {
+  id: string;
+  problem: string;
+  title: string | null;
+  status: RunState;
+  outcome: string | null;
+  execution: ExecutionMode;
+  solver: SolverMode;
+  simulated: boolean;
+  currentIteration: number;
+  maxIterations: number | null;
+  createdAt: number;
+  finishedAt: number | null;
+}
+
+/** Events broadcast on `GET /api/runs/:id/ws` (and replayable with `?since=<seq>`). */
+export type RunEventBody =
+  | { type: "run.queued"; execution: ExecutionMode; maxIterations: number }
+  | { type: "run.started"; complexity: number | null; tier: string | null }
+  | { type: "run.resumed"; fromIteration: number }
+  | {
+      type: "iteration.start";
+      iteration: number;
+      tier: string;
+      method: string;
+      level: string;
+      h: number;
+      subtasks: number;
+      resources: { id: string; units: number }[];
+    }
+  | {
+      type: "subtask.start";
+      iteration: number;
+      attempt: number;
+      subtaskId: string;
+      method: string;
+      resource: string;
+      executedOn: string;
+    }
+  | {
+      type: "subtask.end";
+      iteration: number;
+      attempt: number;
+      subtaskId: string;
+      method: string;
+      resource: string;
+      executedOn: string;
+      ok: boolean;
+      wallMs?: number;
+      error?: string;
+    }
+  | { type: "iteration.end"; iteration: number; row: unknown }
+  /** E → S′: the Decision Engine changed the strategy after the previous iteration. */
+  | { type: "strategy.change"; iteration: number; changes: string[] }
+  /** E → U′: the scheduler fixed the plan locally (no strategy change). */
+  | { type: "local.correction"; iteration: number; message: string }
+  /** Browser runs: work for the client's pool (post results to `POST /api/runs/:id/subtasks`). */
+  | { type: "browser.work"; iteration: number; tasks: BrowserTask[] }
+  | { type: "run.done"; status: "succeeded"; outcome: string; iterations: number }
+  | { type: "run.failed"; error: string }
+  | { type: "run.cancelled" };
+
+export type RunEvent = RunEventBody & { seq: number; ts: number; runId: string };
+
+/** One subtask handed to the browser pool (`browser.work`). */
+export interface BrowserTask {
+  /** Token identifying this dispatch (must be echoed in the result). */
+  ticket: string;
+  subtaskId: string;
+  iteration: number;
+  attempt: number;
+  method: string;
+  params: Record<string, unknown>;
+  subtask: unknown;
+}
+
+/** Body of `POST /api/runs/:id/subtasks` (browser runs). */
+export interface BrowserTaskResult {
+  ticket: string;
+  ok: boolean;
+  /** ModelResult of the subtask (validated by the coordinator). */
+  result?: unknown;
+  wallMs?: number;
+  /** `browser-cpu#<worker index>`. */
+  resource?: string;
+  error?: string;
+}

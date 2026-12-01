@@ -24,6 +24,9 @@ export default defineConfig(({ mode }) => ({
     exports: {
       RunCoordinator: exports.durableObject({ storage: "sqlite" }),
     },
+    // M3a: solver subtasks run for seconds of CPU (the run coordinator's alarm and the fan-out
+    // `SubtaskRunner` invocations); size caps in `worker/lib/limits.ts` keep each one far below this.
+    limits: { cpuMs: 120_000 },
     observability: { enabled: true },
     env: {
       APP_VERSION: bindings.text(pkg.version),
@@ -35,6 +38,12 @@ export default defineConfig(({ mode }) => ({
       }),
       BLOBS: bindings.r2({ name: "ams-production" }),
       RUNS: bindings.durableObject({ worker: "ams", exportName: "RunCoordinator" }),
+      // Edge fan-out: the coordinator calls this entrypoint of the same Worker over RPC, one call
+      // per subtask (not reachable from the public internet, so it needs no token).
+      SUBTASKS: bindings.worker({ worker: "ams", exportName: "SubtaskRunner" }),
+      // Request-rate limits per client IP: cheap analysis endpoints and heavy compute starts.
+      RL_COMPUTE: bindings.rateLimit({ namespace: "1001", simple: { limit: 60, period: 60 } }),
+      RL_HEAVY: bindings.rateLimit({ namespace: "1002", simple: { limit: 12, period: 60 } }),
     },
   },
 }));

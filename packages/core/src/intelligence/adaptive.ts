@@ -15,10 +15,10 @@
  * resources, error, time, utilization, criteria met.
  */
 import type { EfficiencyVector, KnowledgeRecord, ModelResult } from "../control.ts";
-import type { MethodId } from "../domain.ts";
-import type { InMemoryKnowledgeBase } from "../kb/memory.ts";
-import type { MLPredictor, ResultAggregator, RLController } from "../modules.ts";
-import type { ObjectiveWeights, ProblemSpec } from "../problems.ts";
+import type { MethodId, MethodParams, TaskFeatures } from "../domain.ts";
+import type { Neighbour } from "../kb/memory.ts";
+import type { AbortSignalLike, MLPredictor, ResultAggregator, RLController } from "../modules.ts";
+import type { ObjectiveWeights, ProblemId, ProblemSpec } from "../problems.ts";
 import { expandUnits, type SchedMode } from "../scheduler/listsched.ts";
 import { HeuristicScheduler, planFromResult, summarizeSchedule } from "../scheduler/scheduler.ts";
 import type { DecompositionLevel, Resource, Strategy, StrategyTier, Subtask } from "../strategy.ts";
@@ -30,10 +30,131 @@ import { SystemMonitorImpl } from "./monitor.ts";
 import { at, round, sum } from "./prng.ts";
 import type { SolverRegistry, SubtaskSolveContext } from "./solver-registry.ts";
 
+/**
+ * Knowledge base as the loop uses it. `InMemoryKnowledgeBase` (sync) and the D1-backed one of the
+ * platform (async) both satisfy it.
+ */
+export interface KnowledgeStore {
+  query(
+    features: TaskFeatures,
+    k: number,
+    opts?: { problem?: ProblemId },
+  ): Neighbour[] | Promise<Neighbour[]>;
+  add(record: KnowledgeRecord): Promise<void>;
+  size(): number | Promise<number>;
+}
+
+/** One subtask handed to a dispatcher (a graph node with a subdomain, plus the attempt's Θ). */
+export interface SubtaskRequest {
+  spec: ProblemSpec;
+  subtask: Subtask;
+  method: MethodId;
+  params: MethodParams;
+  iteration: number;
+  attempt: number;
+  /** Compute subtasks in this iteration (dispatchers run a lone subtask inline). */
+  batchSize: number;
+}
+
+export interface SubtaskOutcome {
+  result: ModelResult;
+  /** Wall-clock milliseconds the subtask took where it ran (not counting queueing). */
+  wallMs: number;
+  /** Unit that executed it, e.g. `edge-cpu#2`, `browser-cpu#0`. */
+  resource: string;
+  /** `inline | fanout | browser | …` — how it was executed. */
+  executedOn: string;
+}
+
+/** Hooks a dispatcher uses to tell the loop that a subtask really started on a unit. */
+export interface DispatchHooks {
+  started(resource: string): void;
+}
+
+/**
+ * Where subtasks execute. The default runs them in-process through the solver registry; the
+ * platform plugs in edge fan-out (separate Worker invocations) or the browser Web Worker pool.
+ */
+export interface SubtaskDispatcher {
+  /** Subtasks in flight at once (default 1). */
+  concurrency: number;
+  dispatch(req: SubtaskRequest, hooks: DispatchHooks): Promise<SubtaskOutcome>;
+}
+
+export interface SubtaskEvent {
+  phase: "start" | "end";
+  iteration: number;
+  attempt: number;
+  subtaskId: string;
+  method: MethodId;
+  /** Unit it ran on (`edge-cpu#1`, `browser-cpu#3` …). */
+  resource: string;
+  executedOn: string;
+  h?: number;
+  ok?: boolean;
+  wallMs?: number;
+  error?: string;
+}
+
+/** Everything the loop needs to continue after an interruption (persisted by the run coordinator). */
+export interface AdaptiveCheckpoint {
+  version: 1;
+  /** Iteration to run next. */
+  nextIteration: number;
+  meshStep: number;
+  prevStrategy?: Strategy;
+  prevEfficiency?: EfficiencyVector;
+  blocked: MethodId[];
+  failed: string[];
+  trace: IterationRow[];
+  events: RunEvent[];
+  /** Predictor calibration learned by the FeedbackProcessor, per method. */
+  calibration: Record<string, { error: number; time: number }>;
+  /** Last successful iteration (for the final KB record). */
+  last?: {
+    efficiency: EfficiencyVector;
+    strategy: Strategy;
+    result: ModelResult;
+    subtaskCount: number;
+  };
+  converged: boolean;
+  noStrategy: boolean;
+}
+
+/** Thrown inside the loop when `deps.signal` aborts; `runAdaptive` turns it into status `cancelled`. */
+export class RunCancelledError extends Error {
+  readonly code = "cancelled";
+  constructor() {
+    super("run cancelled");
+    this.name = "RunCancelledError";
+  }
+}
+
 export interface AdaptiveDeps {
   solvers: SolverRegistry;
   resources?: readonly Resource[];
-  kb?: InMemoryKnowledgeBase;
+  kb?: KnowledgeStore;
+  /** Id generator for the KB record of this run (default `kb-<problem>-<size+1>`). */
+  newKbId?: () => string;
+  /** Execution backend for subtasks (default: in-process registry call, sequential). */
+  dispatcher?: SubtaskDispatcher;
+  /** Cooperative cancellation: checked between iterations and before every dispatch. */
+  signal?: AbortSignalLike;
+  onSubtask?: (event: SubtaskEvent) => void;
+  /** Called with the decision of an iteration right before its subtasks are dispatched. */
+  onIterationStart?: (info: {
+    iteration: number;
+    tier: StrategyTier;
+    method: MethodId;
+    level: DecompositionLevel;
+    h: number;
+    subtasks: number;
+    resources: ResourceUse[];
+  }) => void | Promise<void>;
+  /** Called after every iteration with the state needed to resume the loop. */
+  onCheckpoint?: (checkpoint: AdaptiveCheckpoint) => void | Promise<void>;
+  /** Continue a previous run from its last checkpoint. */
+  resume?: AdaptiveCheckpoint;
   ml?: MLPredictor;
   rl?: RLController;
   /** Maximum adaptation iterations (default 8). */
@@ -97,6 +218,22 @@ export interface IterationRow {
   /** Admissible / total candidates of the decision. */
   candidates: { admissible: number; total: number };
   message?: string;
+  /** Measurements of the real execution of this iteration's subtasks. */
+  execution?: ExecutionStats;
+}
+
+/** Real timings of one iteration's subtask execution (`timeMs` of the row is the planned makespan). */
+export interface ExecutionStats {
+  /** Wall-clock time from the first dispatch to the last result. */
+  wallMs: number;
+  /** Σ of the subtasks' own durations. */
+  subtaskMs: number;
+  /** subtaskMs / wallMs — how many subtasks were effectively running at once. */
+  parallelism: number;
+  /** Subtask counts by execution backend (`inline`, `fanout`, `browser`, `edge-fallback` …). */
+  executedOn: Record<string, number>;
+  /** Per-subtask `[id, resource, ms]`. */
+  timings: Array<[string, string, number]>;
 }
 
 export interface RunEvent {
@@ -107,7 +244,7 @@ export interface RunEvent {
 
 export interface AdaptiveRun {
   problem: ProblemSpec["problem"];
-  status: "converged" | "max-iterations" | "failed";
+  status: "converged" | "max-iterations" | "failed" | "cancelled";
   iterations: number;
   maxIterations: number;
   epsilon: number;
@@ -121,8 +258,8 @@ export interface AdaptiveRun {
     results: Record<string, unknown> | null;
   };
   kb: { neighbours: number; stored: string | null };
-  /** True: solvers are synthetic and the time is simulated. */
-  simulated: true;
+  /** True when a result or a resource of the run is simulated (synthetic solver, virtual cluster). */
+  simulated: boolean;
   solver: "synthetic" | "registered";
 }
 
@@ -185,9 +322,45 @@ function describeChange(prev: IterationRow | undefined, next: IterationRow): str
 interface Execution {
   ok: boolean;
   results: Map<string, ModelResult>;
+  /** Duration of every graph node in ms (compute nodes: measured; setup/aggregate: modelled). */
   actual: Record<string, number>;
+  stats: ExecutionStats;
   failedMethod?: MethodId;
   message?: string;
+}
+
+/** Monotonic clock of the platform (frozen between I/O in Workers; dispatchers tick before reading). */
+const platformNow: () => number = (() => {
+  const perf = (globalThis as { performance?: { now(): number } }).performance;
+  return perf && typeof perf.now === "function" ? () => perf.now() : Date.now;
+})();
+
+/** Default dispatcher: the subtask runs in-process through the solver registry, one at a time. */
+function localDispatcher(deps: AdaptiveDeps): SubtaskDispatcher {
+  const now = deps.now ?? platformNow;
+  return {
+    concurrency: 1,
+    async dispatch(req, hooks) {
+      const solver = deps.solvers.get(req.method, req.spec.problem);
+      if (!solver) throw new Error(`no solver registered for ${req.method} on ${req.spec.problem}`);
+      hooks.started("local#0");
+      const ctx: SubtaskSolveContext = {
+        subtask: req.subtask,
+        iteration: req.iteration,
+        attempt: req.attempt,
+        ...(deps.signal ? { signal: deps.signal } : {}),
+      };
+      const t0 = now();
+      const result = await solver.solve(req.spec, req.params, ctx);
+      const measured = now() - t0;
+      return {
+        result,
+        wallMs: result.wallTimeMs > 0 ? result.wallTimeMs : measured,
+        resource: "local#0",
+        executedOn: "inline",
+      };
+    },
+  };
 }
 
 async function executeSubtasks(
@@ -200,43 +373,139 @@ async function executeSubtasks(
   const results = new Map<string, ModelResult>();
   const actual: Record<string, number> = {};
   const maxRetries = deps.maxRetries ?? 2;
+  const dispatcher = deps.dispatcher ?? localDispatcher(deps);
+  const now = deps.now ?? platformNow;
+  const timings: Array<[string, string, number]> = [];
+  const executedOn: Record<string, number> = {};
+  const compute: Subtask[] = [];
   for (const node of decomposition.graph.nodes) {
-    if (!node.subdomain) {
-      actual[node.id] = node.cost;
-      continue;
-    }
-    const solver = deps.solvers.get(node.method, spec.problem);
-    if (!solver) {
+    if (!node.subdomain) actual[node.id] = node.cost;
+    else compute.push(node as Subtask);
+  }
+  const emptyStats = (): ExecutionStats => ({
+    wallMs: 0,
+    subtaskMs: 0,
+    parallelism: 1,
+    executedOn,
+    timings,
+  });
+  for (const node of compute) {
+    if (!deps.solvers.get(node.method, spec.problem)) {
       const message = `no solver registered for ${node.method} on ${spec.problem}`;
       events.push({ iteration, kind: "solver-error", message });
-      return { ok: false, results, actual, failedMethod: node.method, message };
+      return {
+        ok: false,
+        results,
+        actual,
+        stats: emptyStats(),
+        failedMethod: node.method,
+        message,
+      };
     }
-    let done = false;
-    for (let attempt = 0; attempt <= maxRetries && !done; attempt++) {
-      const params = {
+  }
+  let failure: { method: MethodId; message: string } | undefined;
+  let cursor = 0;
+  const t0 = now();
+
+  const runNode = async (node: Subtask): Promise<void> => {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (deps.signal?.aborted) throw new RunCancelledError();
+      const params: MethodParams = {
         ...node.params,
         ...(node.params.tau === undefined ? {} : { tau: node.params.tau / 2 ** attempt }),
       };
-      const ctx: SubtaskSolveContext = { subtask: node as Subtask, iteration, attempt };
+      let resource = "";
+      const emit = (e: Partial<SubtaskEvent> & Pick<SubtaskEvent, "phase">): void =>
+        deps.onSubtask?.({
+          iteration,
+          attempt,
+          subtaskId: node.id,
+          method: node.method,
+          resource,
+          executedOn: "",
+          ...(node.params.h === undefined ? {} : { h: node.params.h }),
+          ...e,
+        });
+      let startedEmitted = false;
       try {
-        const result = await solver.solve(spec, params, ctx);
-        results.set(node.id, result);
-        actual[node.id] = result.wallTimeMs;
-        done = true;
+        const outcome = await dispatcher.dispatch(
+          {
+            spec,
+            subtask: node,
+            method: node.method,
+            params,
+            iteration,
+            attempt,
+            batchSize: compute.length,
+          },
+          {
+            started(r) {
+              resource = r;
+              startedEmitted = true;
+              emit({ phase: "start" });
+            },
+          },
+        );
+        resource = outcome.resource;
+        if (!startedEmitted) emit({ phase: "start", executedOn: outcome.executedOn });
+        results.set(node.id, outcome.result);
+        const ms = Math.max(outcome.wallMs, 1e-3);
+        actual[node.id] = ms;
+        timings.push([node.id, outcome.resource, ms]);
+        executedOn[outcome.executedOn] = (executedOn[outcome.executedOn] ?? 0) + 1;
+        emit({ phase: "end", ok: true, wallMs: ms, executedOn: outcome.executedOn });
+        return;
       } catch (e) {
+        if (e instanceof RunCancelledError) throw e;
         const message = `${node.id} (${node.method}) attempt ${attempt}: ${(e as Error).message}`;
         events.push({ iteration, kind: "solver-error", message });
-        if (attempt < maxRetries)
+        if (!startedEmitted) emit({ phase: "start" });
+        emit({ phase: "end", ok: false, error: (e as Error).message });
+        if (attempt < maxRetries) {
           events.push({
             iteration,
             kind: "retry",
             message: `retrying ${node.id} with τ/${2 ** (attempt + 1)}`,
           });
-        else return { ok: false, results, actual, failedMethod: node.method, message };
+        } else {
+          failure ??= { method: node.method, message };
+          return;
+        }
       }
     }
+  };
+
+  const lane = async (): Promise<void> => {
+    while (!failure) {
+      if (deps.signal?.aborted) throw new RunCancelledError();
+      const node = compute[cursor++];
+      if (!node) return;
+      await runNode(node);
+    }
+  };
+  const lanes = Math.max(1, Math.min(dispatcher.concurrency, compute.length));
+  await Promise.all(Array.from({ length: compute.length ? lanes : 0 }, lane));
+
+  const wallMs = Math.max(0, now() - t0);
+  const subtaskMs = timings.reduce((a, t) => a + t[2], 0);
+  const stats: ExecutionStats = {
+    wallMs,
+    subtaskMs,
+    parallelism: wallMs > 0 ? subtaskMs / wallMs : 1,
+    executedOn,
+    timings: timings.sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+  };
+  if (failure) {
+    return {
+      ok: false,
+      results,
+      actual,
+      stats,
+      failedMethod: failure.method,
+      message: failure.message,
+    };
   }
-  return { ok: true, results, actual };
+  return { ok: true, results, actual, stats };
 }
 
 /** Peak concurrent memory of a schedule (MB). */
@@ -281,186 +550,257 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
   const trace: IterationRow[] = [];
   const blocked = new Set<MethodId>();
   const failed = new Set<string>();
-  const neighbours = deps.kb ? deps.kb.query(model.features, 3, { problem: spec.problem }) : [];
+  const neighbours = deps.kb
+    ? await deps.kb.query(model.features, 3, { problem: spec.problem })
+    : [];
   let prevStrategy: Strategy | undefined;
   let prevEfficiency: EfficiencyVector | undefined;
   let finalE: EfficiencyVector | undefined;
   let finalStrategy: Strategy | undefined;
-  let finalDecomp: Decomposition | undefined;
+  let finalSubtasks = 0;
   let finalResult: ModelResult | undefined;
   let converged = false;
   let noStrategy = false;
+  let cancelled = false;
+  let startIteration = 0;
 
-  for (let t = 0; t < maxIterations; t++) {
-    const probing = t === 0 && (deps.probe ?? true);
-    const report: DecisionReport = probing
-      ? engine.baselineReport(spec, { t, meshStep, blockedMethods: [...blocked] })
-      : engine.decideWithReport(spec, {
-          t,
-          meshStep,
-          strategy: prevStrategy,
-          efficiency: prevEfficiency,
-          previousEfficiency: prevEfficiency,
-          neighbours: t <= 1 ? neighbours : [],
-          blockedMethods: [...blocked],
-          failedStrategies: failed,
-          weights: deps.weights,
-          schedulerMode: deps.schedulerMode,
-          correction: t > 0,
-        });
-    if (!report.decision || !report.decomposition) {
-      events.push({
-        iteration: t,
-        kind: "no-strategy",
-        message: "no executable strategy left (all methods blocked or unavailable)",
-      });
-      noStrategy = true;
-      break;
+  const resume = deps.resume;
+  if (resume) {
+    startIteration = resume.nextIteration;
+    meshStep = resume.meshStep;
+    prevStrategy = resume.prevStrategy;
+    prevEfficiency = resume.prevEfficiency;
+    for (const m of resume.blocked) blocked.add(m);
+    for (const k of resume.failed) failed.add(k);
+    trace.push(...resume.trace);
+    events.push(...resume.events);
+    for (const [method, c] of Object.entries(resume.calibration)) {
+      engine.predictor.calibration.set(method, c);
     }
-    const strategy = report.decision.strategy;
-    const decomposition = report.decomposition;
-    const chosen = report.candidates.find((c) => c.selected);
-    const mode = probing ? "static" : (deps.schedulerMode ?? TIER_MODE[report.tier]);
-    const meshOfStrategy = strategy.params.h ?? href;
+    if (resume.last) {
+      finalE = resume.last.efficiency;
+      finalStrategy = resume.last.strategy;
+      finalResult = resume.last.result;
+      finalSubtasks = resume.last.subtaskCount;
+    }
+    converged = resume.converged;
+    noStrategy = resume.noStrategy;
+  }
 
-    const exec = await executeSubtasks(spec, decomposition, deps, t, events);
-    if (!exec.ok) {
-      if (exec.failedMethod) {
-        blocked.add(exec.failedMethod);
+  const snapshot = (nextIteration: number): AdaptiveCheckpoint => ({
+    version: 1,
+    nextIteration,
+    meshStep,
+    ...(prevStrategy ? { prevStrategy } : {}),
+    ...(prevEfficiency ? { prevEfficiency } : {}),
+    blocked: [...blocked],
+    failed: [...failed],
+    trace: [...trace],
+    events: [...events],
+    calibration: Object.fromEntries(engine.predictor.calibration),
+    ...(finalE && finalStrategy && finalResult
+      ? {
+          last: {
+            efficiency: finalE,
+            strategy: finalStrategy,
+            result: finalResult,
+            subtaskCount: finalSubtasks,
+          },
+        }
+      : {}),
+    converged,
+    noStrategy,
+  });
+
+  try {
+    for (let t = startIteration; t < maxIterations && !converged && !noStrategy; t++) {
+      if (deps.signal?.aborted) throw new RunCancelledError();
+      const probing = t === 0 && (deps.probe ?? true);
+      const report: DecisionReport = probing
+        ? engine.baselineReport(spec, { t, meshStep, blockedMethods: [...blocked] })
+        : engine.decideWithReport(spec, {
+            t,
+            meshStep,
+            strategy: prevStrategy,
+            efficiency: prevEfficiency,
+            previousEfficiency: prevEfficiency,
+            neighbours: t <= 1 ? neighbours : [],
+            blockedMethods: [...blocked],
+            failedStrategies: failed,
+            weights: deps.weights,
+            schedulerMode: deps.schedulerMode,
+            correction: t > 0,
+          });
+      if (!report.decision || !report.decomposition) {
         events.push({
           iteration: t,
-          kind: "method-blocked",
-          message: `${exec.failedMethod} blocked after repeated failure; deciding again`,
+          kind: "no-strategy",
+          message: "no executable strategy left (all methods blocked or unavailable)",
         });
+        noStrategy = true;
+        break;
       }
-      const row = failureRow(
-        t,
-        report,
-        strategy,
-        decomposition,
-        mode,
-        trace.at(-1),
-        exec.message ?? "solver error",
+      const strategy = report.decision.strategy;
+      const decomposition = report.decomposition;
+      const chosen = report.candidates.find((c) => c.selected);
+      const mode = probing ? "static" : (deps.schedulerMode ?? TIER_MODE[report.tier]);
+      const meshOfStrategy = strategy.params.h ?? href;
+
+      await deps.onIterationStart?.({
+        iteration: t,
+        tier: report.tier,
+        method: strategy.method,
+        level: strategy.level,
+        h: meshOfStrategy,
+        subtasks: decomposition.subtaskCount,
+        resources: resourceUse(strategy),
+      });
+      const exec = await executeSubtasks(spec, decomposition, deps, t, events);
+      if (!exec.ok) {
+        if (exec.failedMethod) {
+          blocked.add(exec.failedMethod);
+          events.push({
+            iteration: t,
+            kind: "method-blocked",
+            message: `${exec.failedMethod} blocked after repeated failure; deciding again`,
+          });
+        }
+        const row = failureRow(
+          t,
+          report,
+          strategy,
+          decomposition,
+          mode,
+          trace.at(-1),
+          exec.message ?? "solver error",
+        );
+        row.execution = exec.stats;
+        trace.push(row);
+        deps.onIteration?.(row);
+        meshStep = meshOfStrategy;
+        prevStrategy = strategy;
+        if (chosen) failed.add(chosen.id);
+        await deps.onCheckpoint?.(snapshot(t + 1));
+        continue;
+      }
+
+      // Execute on the assigned resources (durations are the solvers' own times).
+      const scheduler = new HeuristicScheduler({ mode });
+      const units = expandUnits(
+        strategy.resources.filter((r) => r.available),
+        { includeSimulated: true },
       );
+      const sched = scheduler.run(decomposition.graph, units, exec.actual);
+      let plan = planFromResult(sched, mode);
+      const partials = [...exec.results.values()];
+      const aggregated = aggregator.aggregate(spec, partials);
+      const memory = new Map<string, number>();
+      for (const [id, r] of exec.results) memory.set(id, r.scalars.memoryMB ?? 0);
+      const result: ModelResult = {
+        ...aggregated,
+        scalars: { ...aggregated.scalars, memoryMB: peakMemory(sched.placements, memory) },
+      };
+      let efficiency = monitor.observe(result, plan, spec, sched.makespan);
+      let correction: IterationRow["correction"] = t === 0 ? "initial" : "S'";
+      let rowMode = mode;
+
+      // E → U′: error is fine but time/balance is not → fix the plan locally, no strategy change.
+      if (
+        !efficiency.admissible &&
+        efficiency.criteria.error &&
+        !efficiency.criteria.time &&
+        mode !== "dynamic-ml"
+      ) {
+        const better = new HeuristicScheduler({ mode: "dynamic-ml" });
+        const s2 = better.run(decomposition.graph, units, exec.actual);
+        const rebalanced = better.rebalance(
+          planFromResult(s2, "dynamic-ml"),
+          decomposition.graph,
+          {},
+          units,
+        );
+        const e2 = monitor.observe(result, rebalanced, spec, rebalanced.makespan ?? s2.makespan);
+        events.push({
+          iteration: t,
+          kind: "scheduler-correction",
+          message: `U′: ${mode} → dynamic-ml, makespan ${round(efficiency.timeMs, 1)} → ${round(e2.timeMs, 1)} ms`,
+        });
+        if (e2.timeMs < efficiency.timeMs) {
+          plan = rebalanced;
+          efficiency = e2;
+          correction = "U'";
+          rowMode = "dynamic-ml";
+        }
+      }
+
+      const forecast = chosen?.forecast ?? { error: efficiency.error, timeMs: efficiency.timeMs };
+      const fb = chosen
+        ? engine.feedback.process(strategy, chosen.forecast, efficiency)
+        : { errorRatio: 1, timeRatio: 1 };
+      const stats = summarizeSchedule(sched, decomposition.graph, exec.actual);
+      const mix: Record<string, number> = {};
+      for (const s of decomposition.subdomains) mix[s.method] = (mix[s.method] ?? 0) + 1;
+      const row: IterationRow = {
+        iteration: t,
+        status: "ok",
+        complexity: report.complexity,
+        tier: report.tier,
+        method: strategy.method,
+        source: strategy.source,
+        methodMix: mix,
+        h: meshOfStrategy,
+        ...(strategy.params.tau === undefined ? {} : { tau: strategy.params.tau }),
+        level: strategy.level,
+        subtasks: decomposition.subtaskCount,
+        meshNodes: decomposition.meshNodes,
+        resources: resourceUse(strategy),
+        threads: sum(resourceUse(strategy).map((u) => u.units)),
+        schedulerMode: rowMode,
+        error: efficiency.error,
+        timeMs: efficiency.timeMs,
+        utilization: efficiency.utilization,
+        utilizationMean: stats.perUnit.length
+          ? sum(stats.perUnit.map((u) => u.utilization)) / stats.perUnit.length
+          : 0,
+        memoryMB: efficiency.memoryMB,
+        criteria: efficiency.criteria,
+        criteriaMet: efficiency.admissible,
+        correction,
+        changes: [],
+        forecast: { error: forecast.error, timeMs: forecast.timeMs },
+        ratio: { error: fb.errorRatio, time: fb.timeRatio },
+        candidates: { admissible: report.counts.admissible, total: report.counts.total },
+        ...(report.relaxed ? { message: "no candidate met every goal (relaxed choice)" } : {}),
+        execution: exec.stats,
+      };
+      const lastOk = [...trace].reverse().find((r) => r.status === "ok");
+      row.changes = describeChange(lastOk ?? trace.at(-1), row);
       trace.push(row);
       deps.onIteration?.(row);
-      meshStep = meshOfStrategy;
+
+      finalE = efficiency;
+      finalStrategy = strategy;
+      finalSubtasks = decomposition.subtaskCount;
+      finalResult = result;
       prevStrategy = strategy;
-      if (chosen) failed.add(chosen.id);
-      continue;
-    }
-
-    // Execute on the assigned resources (durations are the solvers' own times).
-    const scheduler = new HeuristicScheduler({ mode });
-    const units = expandUnits(
-      strategy.resources.filter((r) => r.available),
-      { includeSimulated: true },
-    );
-    const sched = scheduler.run(decomposition.graph, units, exec.actual);
-    let plan = planFromResult(sched, mode);
-    const partials = [...exec.results.values()];
-    const aggregated = aggregator.aggregate(spec, partials);
-    const memory = new Map<string, number>();
-    for (const [id, r] of exec.results) memory.set(id, r.scalars.memoryMB ?? 0);
-    const result: ModelResult = {
-      ...aggregated,
-      scalars: { ...aggregated.scalars, memoryMB: peakMemory(sched.placements, memory) },
-    };
-    let efficiency = monitor.observe(result, plan, spec, sched.makespan);
-    let correction: IterationRow["correction"] = t === 0 ? "initial" : "S'";
-    let rowMode = mode;
-
-    // E → U′: error is fine but time/balance is not → fix the plan locally, no strategy change.
-    if (
-      !efficiency.admissible &&
-      efficiency.criteria.error &&
-      !efficiency.criteria.time &&
-      mode !== "dynamic-ml"
-    ) {
-      const better = new HeuristicScheduler({ mode: "dynamic-ml" });
-      const s2 = better.run(decomposition.graph, units, exec.actual);
-      const rebalanced = better.rebalance(
-        planFromResult(s2, "dynamic-ml"),
-        decomposition.graph,
-        {},
-        units,
-      );
-      const e2 = monitor.observe(result, rebalanced, spec, rebalanced.makespan ?? s2.makespan);
-      events.push({
-        iteration: t,
-        kind: "scheduler-correction",
-        message: `U′: ${mode} → dynamic-ml, makespan ${round(efficiency.timeMs, 1)} → ${round(e2.timeMs, 1)} ms`,
-      });
-      if (e2.timeMs < efficiency.timeMs) {
-        plan = rebalanced;
-        efficiency = e2;
-        correction = "U'";
-        rowMode = "dynamic-ml";
+      prevEfficiency = efficiency;
+      if (efficiency.admissible) {
+        converged = true;
+      } else {
+        if (chosen) failed.add(chosen.id);
+        meshStep = meshOfStrategy;
       }
+      await deps.onCheckpoint?.(snapshot(t + 1));
     }
-
-    const forecast = chosen?.forecast ?? { error: efficiency.error, timeMs: efficiency.timeMs };
-    const fb = chosen
-      ? engine.feedback.process(strategy, chosen.forecast, efficiency)
-      : { errorRatio: 1, timeRatio: 1 };
-    const stats = summarizeSchedule(sched, decomposition.graph, exec.actual);
-    const mix: Record<string, number> = {};
-    for (const s of decomposition.subdomains) mix[s.method] = (mix[s.method] ?? 0) + 1;
-    const row: IterationRow = {
-      iteration: t,
-      status: "ok",
-      complexity: report.complexity,
-      tier: report.tier,
-      method: strategy.method,
-      source: strategy.source,
-      methodMix: mix,
-      h: meshOfStrategy,
-      ...(strategy.params.tau === undefined ? {} : { tau: strategy.params.tau }),
-      level: strategy.level,
-      subtasks: decomposition.subtaskCount,
-      meshNodes: decomposition.meshNodes,
-      resources: resourceUse(strategy),
-      threads: sum(resourceUse(strategy).map((u) => u.units)),
-      schedulerMode: rowMode,
-      error: efficiency.error,
-      timeMs: efficiency.timeMs,
-      utilization: efficiency.utilization,
-      utilizationMean: stats.perUnit.length
-        ? sum(stats.perUnit.map((u) => u.utilization)) / stats.perUnit.length
-        : 0,
-      memoryMB: efficiency.memoryMB,
-      criteria: efficiency.criteria,
-      criteriaMet: efficiency.admissible,
-      correction,
-      changes: [],
-      forecast: { error: forecast.error, timeMs: forecast.timeMs },
-      ratio: { error: fb.errorRatio, time: fb.timeRatio },
-      candidates: { admissible: report.counts.admissible, total: report.counts.total },
-      ...(report.relaxed ? { message: "no candidate met every goal (relaxed choice)" } : {}),
-    };
-    const lastOk = [...trace].reverse().find((r) => r.status === "ok");
-    row.changes = describeChange(lastOk ?? trace.at(-1), row);
-    trace.push(row);
-    deps.onIteration?.(row);
-
-    finalE = efficiency;
-    finalStrategy = strategy;
-    finalDecomp = decomposition;
-    finalResult = result;
-    prevStrategy = strategy;
-    prevEfficiency = efficiency;
-    if (efficiency.admissible) {
-      converged = true;
-      break;
-    }
-    if (chosen) failed.add(chosen.id);
-    meshStep = meshOfStrategy;
+  } catch (e) {
+    if (!(e instanceof RunCancelledError)) throw e;
+    cancelled = true;
   }
 
   // Knowledge base: store the outcome (X, S, Z, E).
   let stored: string | null = null;
   if (deps.kb && finalStrategy && finalE && finalResult) {
-    const id = `kb-${spec.problem}-${deps.kb.size() + 1}`;
+    const id = deps.newKbId?.() ?? `kb-${spec.problem}-${(await deps.kb.size()) + 1}`;
     const record: KnowledgeRecord = {
       id,
       problem: spec.problem,
@@ -477,11 +817,13 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
 
   const nominalComplexity = engine.estimator.estimate(model.features);
   const strategySwitches = trace.filter((r, i) => i > 0 && r.changes.length > 0).length;
-  const status: AdaptiveRun["status"] = converged
-    ? "converged"
-    : noStrategy
-      ? "failed"
-      : "max-iterations";
+  const status: AdaptiveRun["status"] = cancelled
+    ? "cancelled"
+    : converged
+      ? "converged"
+      : noStrategy
+        ? "failed"
+        : "max-iterations";
   const last = [...trace].reverse().find((r) => r.status === "ok");
   const cpuUtil = last
     ? Object.entries(last.utilization)
@@ -521,14 +863,14 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         tier: engine.estimator.tier(nominalComplexity),
       },
       strategy:
-        finalStrategy && finalDecomp && last
+        finalStrategy && finalSubtasks > 0 && last
           ? {
               method: finalStrategy.method,
               h: last.h,
               tau: finalStrategy.params.tau ?? null,
               epsilon: spec.tolerance,
               level: finalStrategy.level,
-              subtasks: finalDecomp.subtaskCount,
+              subtasks: finalSubtasks,
               resources: last.resources,
               threads: last.threads,
               schedulerMode: last.schedulerMode,
@@ -549,7 +891,9 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         : null,
     },
     kb: { neighbours: neighbours.length, stored },
-    simulated: true,
+    simulated:
+      (finalResult?.simulated ?? true) ||
+      (finalStrategy?.resources.some((r) => r.available && r.simulated) ?? false),
     solver: deps.solvers.list().every((s) => (s as { synthetic?: boolean }).synthetic)
       ? "synthetic"
       : "registered",
