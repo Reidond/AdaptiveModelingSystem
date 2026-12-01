@@ -131,7 +131,10 @@ export class RealSolver implements Solver {
       throw new SolverInputError(`${this.method} has no real solver for ${spec.problem}`);
     }
     if (ctx.subtask) {
-      return solveSubtask(spec, { method: this.method, params, subtask: ctx.subtask, ctx });
+      return finiteErrorOrThrow(
+        solveSubtask(spec, { method: this.method, params, subtask: ctx.subtask, ctx }),
+        spec,
+      );
     }
     const delegate =
       this.method === "AdaptiveFDM"
@@ -141,13 +144,32 @@ export class RealSolver implements Solver {
           : fdmSolver;
     const result = await delegate.solve(spec, params, ctx);
     const reference = REFERENCE_OF[spec.problem as keyof typeof REFERENCE_OF];
-    return {
-      ...result,
-      method: this.method,
-      scalars: { ...result.scalars, error: wholeProblemError(spec, result, ctx) },
-      meta: { ...result.meta, subtask: null, solver: "real", reference },
-    };
+    return finiteErrorOrThrow(
+      {
+        ...result,
+        method: this.method,
+        scalars: { ...result.scalars, error: wholeProblemError(spec, result, ctx) },
+        meta: { ...result.meta, subtask: null, solver: "real", reference },
+      },
+      spec,
+    );
   }
+}
+
+/**
+ * The error of a result must be a finite number. NaN/∞ means the numerics broke down (overflow or
+ * NaN from extreme coefficients, an under-resolved or degenerate reference) — reporting it as a
+ * result (or as error 0) would let the loop converge on garbage, so it is a solver error and takes
+ * the loop's normal error handling (retry, block the method, decide again).
+ */
+function finiteErrorOrThrow(result: ModelResult, spec: ProblemSpec): ModelResult {
+  const error = result.scalars.error;
+  if (typeof error !== "number" || !Number.isFinite(error)) {
+    throw new SolverInputError(
+      `${spec.problem}: the solution or its reference is not finite (error = ${String(error)}) — check the coefficients of the problem`,
+    );
+  }
+  return result;
 }
 
 /** FDM, AdaptiveFDM, FDTD and TMM with real numerics (P6 has none). */

@@ -71,9 +71,11 @@ export function relativeErrorsP1(
     const reference = Math.sqrt(
       meanSquare(Float64Array.from(global, (x) => analyticP1(p.D, x, snap.t))),
     );
-    const e = reference > 0 ? rms / reference : rms;
+    // A zero reference falls back to the absolute RMS; a NaN reference/solution is not "no error":
+    // it propagates (NaN is sticky below) and the solver wrapper rejects the result.
+    const e = reference > 0 ? rms / reference : reference === 0 ? rms : Number.NaN;
     out.byTime[String(snap.t)] = e;
-    if (e >= out.error) {
+    if (!Number.isFinite(e) || e >= out.error) {
       out.error = e;
       out.rmsError = rms;
       out.referenceRms = reference;

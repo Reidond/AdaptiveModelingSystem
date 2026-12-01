@@ -547,6 +547,18 @@ const OVERSIZED: [name: string, spec: Json, path: string][] = [
   ["P3 conductivity scale", { problem: "P3", params: { kScale: 100 } }, "params.kScale"],
   ["P4 wave speed (1e9)", { problem: "P4", params: { c: 1e9 } }, "params.c"],
   ["P4 damping", { problem: "P4", params: { gamma: 1e12 } }, "params.gamma"],
+  // optical constants whose transfer-matrix products overflow to ∞/NaN must never reach a solver
+  [
+    "P5 optical depth (2π·κ·d/λ overflows)",
+    { problem: "P5", params: { layers: [{ n: 1.5, d: 1e5, k: 100 }] } },
+    "params.layers",
+  ],
+  [
+    "P5 layer index range",
+    { problem: "P5", params: { layers: [{ n: 1e6, d: 100 }] } },
+    "params.layers",
+  ],
+  ["P5 wavelength range", { problem: "P5", params: { lambda: [1, 800] } }, "params.lambda"],
   ["P6 subtasks", { problem: "P6", params: { subtasks: 1_000_000 } }, "params.subtasks"],
   ["P6 mesh", { problem: "P6", params: { mesh: 1_000_000 } }, "params.mesh"],
 ];
@@ -579,6 +591,37 @@ describe("size caps on every allocation-driving parameter", () => {
       const kb = await api("POST", "/api/kb/neighbours", { spec });
       expect(kb.status, `kb: ${name}`).toBe(422);
     }
+  });
+
+  it("counts bytes while streaming: chunked bodies (no Content-Length) over the limit get 413", async () => {
+    /** A request body streamed in `chunks` pieces of `size` bytes — sent chunked, no Content-Length. */
+    const streamed = (path: string, chunks: number, size: number, prefix = "") =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": freshIp() },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            if (prefix) controller.enqueue(new TextEncoder().encode(prefix));
+          },
+          pull(controller) {
+            if (chunks-- <= 0) controller.close();
+            else controller.enqueue(new TextEncoder().encode(" ".repeat(size)));
+          },
+        }),
+        duplex: "half",
+      } as RequestInit);
+    // 640 KiB of whitespace after a valid document: over the 64 KiB limit though it is valid JSON
+    for (const path of ["/api/analyze", "/api/validate", "/api/decide"]) {
+      const r = await streamed(path, 40, 16 * 1024, '{"problem":"P1"}');
+      expect(r.status, path).toBe(413);
+      expect(((await r.json()) as Json).error?.code, path).toBe("payload_too_large");
+    }
+    // a 20 MiB stream is refused as well (read and discarded, not accumulated)
+    const huge = await streamed("/api/analyze", 1280, 16 * 1024, '{"problem":"P1"}');
+    expect(huge.status).toBe(413);
+    // and a small chunked body within the limit is accepted
+    const ok = await streamed("/api/analyze", 2, 1024, '{"problem":"P1"}');
+    expect(ok.status).toBe(200);
   });
 
   it("rejects oversized request bodies with 413", async () => {

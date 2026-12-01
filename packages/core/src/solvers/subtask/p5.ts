@@ -19,7 +19,7 @@ import type { ModelResult } from "../../control.ts";
 import type { ProblemSpecOf } from "../../problems.ts";
 import { interpOnto } from "../math.ts";
 import { referenceScan, stackOf } from "../p5.ts";
-import { checkpoint, timed } from "../runtime.ts";
+import { checkpoint, SolverInputError, timed } from "../runtime.ts";
 import { adaptiveSamples, type SpectralSamples, uniformSamples } from "../sampling.ts";
 import { fieldAt } from "../tmm.ts";
 import {
@@ -59,6 +59,11 @@ export function referenceP5(p: P5Spec["params"]): P5Reference {
     let s = 0;
     for (let i = 0; i < scan.lambda.length; i++) {
       s += (scan.T[i] as number) ** 2 + (scan.R[i] as number) ** 2;
+    }
+    if (!Number.isFinite(s)) {
+      throw new SolverInputError(
+        "P5: the reference spectrum is not finite (NaN/∞ in T or R) — check n, k and the thicknesses of the stack",
+      );
     }
     return { scan, meanSquare: s / scan.lambda.length };
   });
@@ -148,7 +153,12 @@ export function solveP5Subtask(spec: P5Spec, req: SubtaskRequest): ModelResult {
   const { meanSquare, count } = spectrumMeanSquare(scan, samples, first, last);
   const rms = Math.sqrt(meanSquare);
   const refRms = Math.sqrt(reference.meanSquare);
-  const error = count > 0 && refRms > 0 ? rms / refRms : 0;
+  // An empty band has nothing to compare (error 0). Otherwise the error must be a real number:
+  // NaN/∞ spectra or a zero/NaN reference are a broken stack, never "no error".
+  const error = count === 0 ? 0 : refRms > 0 ? rms / refRms : rms === 0 ? 0 : Number.NaN;
+  if (!Number.isFinite(fieldMaxAbsE)) {
+    throw new SolverInputError("P5: the |E(z,λ)| map is not finite (overflow in the layer stack)");
+  }
 
   const n = samples.lambda.length;
   let hMin = Number.POSITIVE_INFINITY;

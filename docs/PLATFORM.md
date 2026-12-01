@@ -91,7 +91,11 @@ makespan of the measured subtask durations on the assigned units (the scheduler'
   reference boundary-trace table —, `uniformNodes`, finest adaptive cells; P4 `grid`, aspect ratio, adaptive grid), time
   steps and node-steps (CFL-limited for explicit schemes; P4 from `c`), array lengths (times, probes, pulse centres,
   layers, processors), the P5 field map (samples × layers × depth points) and spectral/noise mode counts;
-  `maxIterations ≤ 12`; tolerance ≥ 1e-9; JSON bodies ≤ 64 KiB (`413`; browser subtask results 4 MiB).
+  `maxIterations ≤ 12`; tolerance ≥ 1e-9; JSON bodies ≤ 64 KiB (`413`; browser subtask results 4 MiB) — counted
+  *while streaming* from the request body (chunked uploads have no `Content-Length`; a declared oversize is refused
+  early), never buffered past the limit; P5 optical constants (n, κ, thicknesses, wavelengths and the optical depth
+  2π·κ·d/λ ≤ 300) are bounded so the transfer-matrix products cannot overflow. Independently of the caps, a real solver
+  whose solution or reference is NaN/∞ fails (`not finite`) instead of reporting error 0.
 * **Work budget — bounds what is actually dispatched** (`shared/budget.ts`: 4·10⁸ node-steps per subtask, 1.5·10⁹ per
   iteration; node-steps = Σ nodes × time steps). The analyzer derives its own time step τ from the stability limit
   (P1/P2 `0.4h²/D`, P3 CFL on k_max, P4 `0.7h/(c√2)`) and the subtask solvers run with that Θ.τ, so a coefficient such as

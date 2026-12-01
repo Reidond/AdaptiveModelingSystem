@@ -21,12 +21,17 @@ export function errorResponse(
   return c.json(errorBody(code, message, issues), status, headers);
 }
 
-/** Reads and discards the rest of the request body (bounded), without buffering it. */
-async function drain(c: Ctx, limit = 32 * 1024 * 1024): Promise<void> {
-  const body = c.req.raw.body;
-  if (!body) return;
-  const reader = body.getReader();
-  let seen = 0;
+/**
+ * Consumes (and drops, never buffers) the rest of an upload, up to `limit` bytes, then cancels it.
+ * Answering a request before its body ended can reset the connection under the client, so
+ * oversized uploads are read to the end — but only up to a bound, so this cannot be abused.
+ */
+async function discard(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  already = 0,
+  limit = 32 * 1024 * 1024,
+): Promise<void> {
+  let seen = already;
   try {
     while (seen < limit) {
       const { done, value } = await reader.read();
@@ -38,6 +43,37 @@ async function drain(c: Ctx, limit = 32 * 1024 * 1024): Promise<void> {
   } finally {
     reader.cancel().catch(() => {});
   }
+}
+
+/**
+ * Reads the request body as text while counting bytes. Past `maxBytes` the reading stops
+ * accumulating (the remainder is only discarded) and `null` is returned: the body is never
+ * buffered beyond the limit, whether or not the client declared a `Content-Length`
+ * (chunked uploads have none).
+ */
+export async function readLimited(c: Ctx, maxBytes: number): Promise<string | null> {
+  const body = c.req.raw.body;
+  if (!body) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let seen = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    seen += value.byteLength;
+    if (seen > maxBytes) {
+      await discard(reader, seen);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(seen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 /** Reads and validates a JSON body with a Zod schema; failures become 400 `validation_error`. */
@@ -52,12 +88,15 @@ export async function readBody<S extends z.ZodType>(
     ok: false,
     response: errorResponse(c, 413, "payload_too_large", `Request body exceeds ${maxBytes} bytes`),
   });
+  // Declared too large: refuse early, without reading the body into memory.
   if (Number(c.req.header("content-length") ?? 0) > maxBytes) {
-    await drain(c); // answering before the upload ends can reset the connection under the client
+    const reader = c.req.raw.body?.getReader();
+    if (reader) await discard(reader);
     return tooLarge();
   }
-  const text = await c.req.text();
-  if (text.length > maxBytes) return tooLarge();
+  // Not declared (chunked) or honest: count the bytes while streaming and stop at the limit.
+  const text = await readLimited(c, maxBytes);
+  if (text === null) return tooLarge();
   if (text.trim() === "" && opts.allowEmpty) input = {};
   else {
     try {

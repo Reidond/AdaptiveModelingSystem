@@ -155,7 +155,8 @@ export function relativeErrorP3(
 ): { error: number; rms: number } {
   const points = midpoints(a, b, quadratureCount(ref.quadraturePoints, b - a, length));
   const rms = Math.sqrt(meanSquareDiff(interpOnto(x, u, points), interpOnto(ref.x, ref.u, points)));
-  return { error: ref.rms > 0 ? rms / ref.rms : rms, rms };
+  // zero reference → absolute RMS; NaN reference/solution → NaN (rejected by the solver wrapper)
+  return { error: ref.rms > 0 ? rms / ref.rms : ref.rms === 0 ? rms : Number.NaN, rms };
 }
 
 /** Dirichlet datum at coarse node `column`: the reference trace, linear in time. */

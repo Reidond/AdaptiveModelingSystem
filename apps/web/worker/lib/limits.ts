@@ -172,6 +172,34 @@ function collect(spec: ProblemSpec, c: Caps): void {
       );
       c.atMost("params.adaptive.maxPoints", p.adaptive.maxPoints, 8001, "adaptive sample points");
       c.atMost("params.harmonics", p.harmonics, 100, "Fourier harmonics");
+      // Optical constants: outside these ranges the transfer-matrix products overflow to ∞/NaN
+      // (cosh of 2π·k·d/λ exceeds 1.8·10³⁰⁸ at ≈ 710), which no result may be built on.
+      const [lam0, lam1] = p.lambda;
+      c.atLeast("params.lambda", lam0, 10, "shortest wavelength (nm)");
+      c.atMost("params.lambda", lam1, 1e5, "longest wavelength (nm)");
+      c.atLeast("params.nIncident", p.nIncident, 0.01, "incident index n");
+      c.atMost("params.nIncident", p.nIncident, 100, "incident index n");
+      c.atLeast("params.nSubstrate", p.nSubstrate, 0.01, "substrate index n");
+      c.atMost("params.nSubstrate", p.nSubstrate, 100, "substrate index n");
+      c.atMost("params.kSubstrate", p.kSubstrate, 100, "substrate extinction κ");
+      const ns = p.layers.map((l) => l.n);
+      const ds = p.layers.map((l) => l.d);
+      c.atLeast("params.layers", Math.min(...ns), 0.01, "layer index n");
+      c.atMost("params.layers", Math.max(...ns), 100, "layer index n");
+      c.atLeast("params.layers", Math.min(...ds), 0.01, "layer thickness (nm)");
+      c.atMost("params.layers", Math.max(...ds), 1e5, "layer thickness (nm)");
+      c.atMost(
+        "params.layers",
+        Math.max(...p.layers.map((l) => l.k ?? 0)),
+        100,
+        "layer extinction κ",
+      );
+      c.atMost(
+        "params.layers",
+        Math.max(...p.layers.map((l) => (2 * Math.PI * (l.k ?? 0) * l.d) / lam0)),
+        300,
+        "optical depth 2π·κ·d/λ of a layer",
+      );
       break;
     }
     case "P6": {

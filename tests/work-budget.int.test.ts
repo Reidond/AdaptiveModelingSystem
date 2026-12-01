@@ -54,16 +54,71 @@ describe("work budget (ams run --work-budget)", () => {
     expect(bounded.code).toBe(0);
     const a = parse(plain.stdout);
     const b = parse(bounded.stdout);
+    expect(a.status).toBe("converged");
     expect(b.status).toBe("converged");
-    expect(b.trace.map((r: Json) => [r.method, r.level, r.subtasks])).toEqual(
-      a.trace.map((r: Json) => [r.method, r.level, r.subtasks]),
-    );
-    expect(b.trace.map((r: Json) => r.error)).toEqual(a.trace.map((r: Json) => r.error));
+    // The baseline probe (iteration 0) is deterministic: the budget changes nothing about it.
+    // (Later iterations calibrate on measured wall times, so their paths may differ between runs.)
+    expect(b.trace[0].error).toBe(a.trace[0].error);
+    expect(b.trace[0].subtasks).toBe(a.trace[0].subtasks);
+    // no strategy of this run was refused for its work
+    expect(b.events.some((e: Json) => e.kind === "work-budget")).toBe(false);
+    expect(b.trace.every((r: Json) => r.status === "ok")).toBe(true);
   });
 
   it("rejects a non-positive budget", () => {
     const r = ams(["run", tmpJson({ problem: "P1" }), "--work-budget", "0"]);
     expect(r.code).toBe(2);
+  });
+});
+
+/**
+ * A stack whose transfer-matrix products overflow (cosh of 2π·κ·d/λ ≈ 10⁶ is ∞) used to yield NaN
+ * spectra that the error code turned into "error 0" — a converged run on garbage. The platform's
+ * caps refuse such stacks (422); this checks the solver-level rejection (the CLI has no caps).
+ */
+describe("non-finite numerics never become a result", () => {
+  const OVERFLOW = {
+    problem: "P5",
+    tolerance: 0.1,
+    params: { layers: [{ n: 1.5, d: 1e6, k: 100 }], samples: 101, referenceSamples: 801 },
+  };
+
+  it("ams subtask rejects the whole problem instead of reporting error 0", () => {
+    const r = ams(["subtask", tmpJson(OVERFLOW)]);
+    expect(r.code).toBe(1);
+    const out = parse(r.stdout);
+    expect(out.error.code).toBe("invalid_input");
+    expect(out.error.message).toMatch(/not finite/);
+    expect(out.scalars).toBeUndefined();
+  });
+
+  it("ams subtask rejects a band of the stack too", () => {
+    const band = { id: "S-0", subdomain: [[400, 600]] };
+    const r = ams(["subtask", tmpJson(OVERFLOW), "--subtask", JSON.stringify(band)]);
+    expect(r.code).toBe(1);
+    expect(parse(r.stdout).error.message).toMatch(/not finite/);
+  });
+
+  it("ams run fails with the reason; no iteration reports error 0", { timeout: 60_000 }, () => {
+    const r = ams(["run", tmpJson(OVERFLOW), "--max-iterations", "3"]);
+    expect(r.code).toBe(1);
+    const out = parse(r.stdout);
+    expect(out.status).toBe("failed");
+    expect(out.trace.length).toBeGreaterThanOrEqual(1);
+    for (const row of out.trace as Json[]) {
+      expect(row.status).toBe("solver-error");
+      expect(row.message).toMatch(/not finite/);
+      expect(row.error).not.toBe(0);
+    }
+  });
+
+  it("a healthy stack still reports a real, finite error", () => {
+    const ok = { problem: "P5", params: { samples: 101, referenceSamples: 801 } };
+    const r = ams(["subtask", tmpJson(ok)]);
+    expect(r.code).toBe(0);
+    const err = parse(r.stdout).scalars.error;
+    expect(Number.isFinite(err)).toBe(true);
+    expect(err).toBeGreaterThanOrEqual(0);
   });
 });
 

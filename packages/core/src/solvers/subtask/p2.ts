@@ -67,7 +67,11 @@ export function relativeErrorP2(
   const [dlo, dhi] = p.domain;
   const local = midpoints(a, b, quadratureCount(GLOBAL_POINTS, b - a, dhi - dlo));
   const rms = Math.sqrt(meanSquareDiff(interpOnto(x, u, local), reference.at(local, p.T)));
-  return { error: reference.rms > 0 ? rms / reference.rms : rms, rms };
+  // zero reference → absolute RMS; NaN reference/solution → NaN (rejected by the solver wrapper)
+  return {
+    error: reference.rms > 0 ? rms / reference.rms : reference.rms === 0 ? rms : Number.NaN,
+    rms,
+  };
 }
 
 export function solveP2Subtask(spec: ProblemSpecOf<"P2">, req: SubtaskRequest): ModelResult {
