@@ -535,6 +535,36 @@ describe("ams subtask — the per-subtask contract", () => {
     expect(adaptive.scalars.meshHMin).toBeLessThan(adaptive.scalars.meshHMax);
   });
 
+  it("honours a time budget through the cancellation signal (exit 3)", () => {
+    const heavy = {
+      problem: "P3",
+      params: { referenceNodes: 4096, coarseNodes: 256, steps: 1000 },
+    };
+    const r = ams([
+      "subtask",
+      tmpJson(heavy),
+      "--subtask",
+      JSON.stringify({ id: "S-0", subdomain: [[0, 1]] }),
+      "--params",
+      JSON.stringify({ h: 1 / 2048 }),
+      "--timeout-ms",
+      "0",
+    ]);
+    expect(r.code).toBe(3);
+    expect(r.stdout).toBe("");
+    expect(JSON.parse(r.stderr).error.code).toBe("aborted");
+    // without the budget the same request completes
+    const ok = ams([
+      "subtask",
+      tmpJson(SPECS.P1),
+      "--subtask",
+      JSON.stringify({ id: "S-0", subdomain: [[-1, 1]] }),
+      "--timeout-ms",
+      "60000",
+    ]);
+    expect(ok.code).toBe(0);
+  });
+
   it("reports invalid input as JSON errors, never as a crash", () => {
     const sub = { id: "S-0", subdomain: [[0, 1]] };
     // P6 has no real solver

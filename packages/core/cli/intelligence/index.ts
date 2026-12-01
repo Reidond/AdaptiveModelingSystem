@@ -32,7 +32,7 @@ export const INTELLIGENCE_USAGE = [
   "ams schedule <spec|graph> --mode static|dynamic|dynamic-ml --p <n> [--rebalance]",
   "ams scaling <hotspots|multilayer|multiphysics> --p 1,2,4,8,16,32 [--modes ...]",
   "ams run <spec> [--solver real|demo] [--max-iterations n] [--inject-failure it,it] [--fail-methods M] [--kb]",
-  "ams subtask <request.json|spec.json|-> [--subtask <json>] [--method M] [--params <json>] [--iteration n] [--attempt n]",
+  "ams subtask <request.json|spec.json|-> [--subtask <json>] [--method M] [--params <json>] [--iteration n] [--attempt n] [--timeout-ms n]",
   "ams kb demo [--query features.json] [--k n]",
   "ams fixtures [name]",
 ];

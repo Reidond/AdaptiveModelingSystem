@@ -1,6 +1,6 @@
 /**
  * `ams subtask <request.json|spec.json|-> [--subtask <json>] [--method M] [--params <json>]
- *               [--iteration n] [--attempt n]`
+ *               [--iteration n] [--attempt n] [--timeout-ms n]`
  *
  * Executes ONE subtask with the real solver and prints the full `ModelResult` JSON. This is the
  * contract a platform mirrors over HTTP: the request is
@@ -12,7 +12,9 @@
  * ProblemSpec; the flags override request fields. `subtask` needs only `id` and `subdomain`
  * (`method`, `params`, `cost` default from `--method`, `--params`); `params` defaults to the
  * subtask's own params, `epsilon` to the spec's tolerance. Without a subtask the whole problem is
- * solved as one task (`meta.subtask: null`; the M2a scalars plus `scalars.error`).
+ * solved as one task (`meta.subtask: null`; the M2a scalars plus `scalars.error`). With
+ * `--timeout-ms` the run is cancelled through `ctx.signal` from the progress checkpoints of the
+ * solver (exit code 3, like `ams solve`).
  */
 import {
   createRealRegistry,
@@ -60,7 +62,7 @@ export async function subtask(args: string[]): Promise<number> {
   if (!arg) {
     throw new CliError(
       "usage",
-      "usage: ams subtask <request.json|spec.json|-> [--subtask <json>] [--method M] [--params <json>]",
+      "usage: ams subtask <request.json|spec.json|-> [--subtask <json>] [--method M] [--params <json>] [--timeout-ms n]",
     );
   }
   const input = readJson(arg);
@@ -140,11 +142,21 @@ export async function subtask(args: string[]): Promise<number> {
       `${methodId} has no real solver for ${spec.problem}`,
     );
   }
+  const budget = numberFlag(p, "timeout-ms");
+  if (budget !== undefined && !(budget >= 0))
+    throw new CliError("usage", "--timeout-ms must be a non-negative number");
+  const started = performance.now();
+  const controller = new AbortController();
   try {
     const ctx: SubtaskSolveContext = {
       ...(subtaskNode ? { subtask: subtaskNode } : {}),
       ...(iteration === undefined ? {} : { iteration }),
       ...(attempt === undefined ? {} : { attempt }),
+      now: () => performance.now(),
+      signal: controller.signal,
+      onProgress: () => {
+        if (budget !== undefined && performance.now() - started > budget) controller.abort();
+      },
     };
     const result = await solver.solve(spec, params, ctx);
     const checked = ModelResultSchema.safeParse(result);
@@ -157,7 +169,12 @@ export async function subtask(args: string[]): Promise<number> {
     return 0;
   } catch (e) {
     if (e instanceof SolverInputError) throw new CliError(e.code, e.message, 1);
-    if (e instanceof SolveAbortedError) throw new CliError("aborted", e.message, 2);
+    if (e instanceof SolveAbortedError) {
+      process.stderr.write(
+        `${JSON.stringify({ error: { code: "aborted", message: `time budget of ${budget} ms exceeded` } })}\n`,
+      );
+      return 3;
+    }
     throw e;
   }
 }
