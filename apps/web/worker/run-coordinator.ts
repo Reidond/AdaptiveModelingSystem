@@ -24,7 +24,6 @@ import {
   type IterationRow,
   type ProblemSpec,
   runAdaptive,
-  type SubtaskDispatcher,
 } from "@ams/core";
 import type {
   BrowserTaskResult,
@@ -363,6 +362,9 @@ export class RunCoordinator extends DurableObject<Env> {
       ...(options.weights ? { weights: options.weights } : {}),
       resume: cp,
       onIterationStart: async (info) => {
+        // Real parallelism follows the strategy: subtasks run on as many lanes as units were assigned.
+        const units = info.resources.reduce((n, r) => n + r.units, 0);
+        dispatcher.limitTo(units);
         this.write("status", "iterating");
         await withRetry(() =>
           touchRun(db, runId, { status: "iterating", currentIteration: info.iteration }),
@@ -452,7 +454,7 @@ export class RunCoordinator extends DurableObject<Env> {
     await this.finalize(init, run);
   }
 
-  private makeDispatcher(init: RunInit, signal: AbortSignal): SubtaskDispatcher {
+  private makeDispatcher(init: RunInit, signal: AbortSignal): FanOutDispatcher | BrowserDispatcher {
     const { options } = init;
     if (options.execution === "edge") {
       return new FanOutDispatcher(this.env, options.solver, LIMITS.edgeLanes, signal);

@@ -53,19 +53,25 @@ interface SubtaskRpc {
 }
 
 export class FanOutDispatcher implements SubtaskDispatcher {
-  readonly concurrency: number;
+  /** Subtasks in flight: set per iteration to the units the strategy assigned (≤ `lanes`). */
+  concurrency: number;
   private readonly free: number[];
   private readonly inline: InlineDispatcher;
 
   constructor(
     private readonly env: Env,
     private readonly solver: SolverMode,
-    lanes: number,
+    private readonly lanes: number,
     signal?: AbortSignal,
   ) {
     this.concurrency = lanes;
     this.free = Array.from({ length: lanes }, (_, i) => lanes - 1 - i);
     this.inline = new InlineDispatcher(solver, signal);
+  }
+
+  /** Limits parallelism to the units the strategy assigned (1 ≤ units ≤ lanes). */
+  limitTo(units: number): void {
+    this.concurrency = Math.max(1, Math.min(this.lanes, Math.floor(units)));
   }
 
   async dispatch(req: SubtaskDispatchRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
@@ -123,14 +129,17 @@ const close = (a: number, b: number): boolean =>
   Math.abs(a - b) <= 1e-6 * Math.max(Math.abs(a), Math.abs(b)) + 1e-12;
 
 export class BrowserDispatcher implements SubtaskDispatcher {
-  readonly concurrency: number;
+  /** Tasks outstanding at once: the pool size, limited per iteration to the units assigned. */
+  concurrency: number;
+  private readonly poolSize: number;
   private readonly pending = new Map<string, Pending>();
   private readonly inline: InlineDispatcher;
   private seq = 0;
   private lane = 0;
 
   constructor(private readonly opt: BrowserDispatcherOptions) {
-    this.concurrency = Math.max(1, opt.workers);
+    this.poolSize = Math.max(1, opt.workers);
+    this.concurrency = this.poolSize;
     this.inline = new InlineDispatcher(opt.solver, opt.signal);
   }
 
@@ -220,8 +229,13 @@ export class BrowserDispatcher implements SubtaskDispatcher {
     return { result, wallMs, resource, executedOn: "browser" };
   }
 
+  /** Limits parallelism to the units the strategy assigned (1 ≤ units ≤ pool size). */
+  limitTo(units: number): void {
+    this.concurrency = Math.max(1, Math.min(this.poolSize, Math.floor(units)));
+  }
+
   private nextLane(): string {
-    this.lane = (this.lane + 1) % this.concurrency;
+    this.lane = (this.lane + 1) % this.poolSize;
     return `browser-cpu#${this.lane}`;
   }
 }
