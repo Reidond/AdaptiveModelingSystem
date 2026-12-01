@@ -17,12 +17,7 @@
  */
 import type { KnowledgeRecord } from "../control.ts";
 import type { TaskFeatures } from "../domain.ts";
-import {
-  buildProblemModel,
-  featuresAtStep,
-  hReference,
-  type ProblemModel,
-} from "../intelligence/analyzer.ts";
+import { buildProblemModel, hReference, type ProblemModel } from "../intelligence/analyzer.ts";
 import { METHOD_PROFILES } from "../intelligence/methods.ts";
 import { levelParallelism, parallelSpeedup, strategyUnits } from "../intelligence/predictor.ts";
 import { type ProblemSpec, type ProblemSpecInput, ProblemSpecSchema } from "../problems.ts";
@@ -38,6 +33,7 @@ import {
   predictorInputs,
 } from "./predictor.ts";
 import { Rng } from "./rng.ts";
+import { type ResolvedStrategy, resolveStrategy, type StrategyRequest } from "./strategy-input.ts";
 
 /** ms per node-step (and fixed overhead) of the work-based time model, per kernel and variant. */
 export const WORK_MS = {
@@ -53,17 +49,6 @@ export function workMs(
   const k = problem === "P4" ? WORK_MS.wave : WORK_MS.diffusion;
   return nodeSteps * (adaptive ? k.adaptive : k.uniform) + k.overhead;
 }
-
-const EDGE_CPU = [
-  {
-    id: "edge-cpu",
-    kind: "edge-cpu" as const,
-    capacity: 1,
-    relativeSpeed: 1,
-    available: true,
-    simulated: false,
-  },
-];
 
 const clampPos = (x: number): number => Math.max(x, 1e-9);
 
@@ -115,7 +100,6 @@ function sampleSpecInput(rng: Rng, problem: GenProblem): ProblemSpecInput {
           kScale: rng.logUniform(2e-6, 2e-5),
           noise: { sigma: rng.uniform(0.3, 1.2) },
           pulse: { width: rng.uniform(0.003, 0.012) },
-          steps: 100 * (1 + rng.int(10)),
         },
       };
     }
@@ -143,131 +127,87 @@ interface Outcome {
   nodeSteps: number;
 }
 
-function strategyOf(
-  method: "FDM" | "AdaptiveFDM",
-  spec: ProblemSpec,
-  params: { h: number; tau?: number; hMin?: number; hMax?: number; epsilon?: number },
-): Strategy {
-  return {
-    method,
-    params: {
-      h: params.h,
-      ...(params.tau === undefined ? {} : { tau: params.tau }),
-      ...(params.hMin === undefined ? {} : { hMin: params.hMin }),
-      ...(params.hMax === undefined ? {} : { hMax: params.hMax }),
-      epsilon: params.epsilon ?? spec.tolerance,
-      r: 1,
-    },
-    level: "L3",
-    resources: EDGE_CPU,
-    source: "heuristic",
-  };
-}
-
-/** Number of candidates run per task is small and fixed per problem (see below). */
+/** Candidate runs per task: a few mesh steps for FDM, a few (hMin, hMax) pairs for AdaptiveFDM. */
 async function candidatesFor(spec: ProblemSpec, model: ProblemModel, rng: Rng): Promise<Outcome[]> {
   const out: Outcome[] = [];
   const href = hReference(model);
   const ctx = {};
+  /** Strategy + features exactly as inference builds them (`resolveStrategy`). */
+  const resolve = (m: ProblemModel, tolerance: number, req: StrategyRequest) =>
+    resolveStrategy(m, tolerance, req);
   const record = (
-    strategy: Strategy,
-    h: number,
+    r: { strategy: Strategy; features: TaskFeatures },
     error: number,
     scalars: Record<string, number>,
   ): void => {
-    const features = {
-      ...featuresAtStep(model, h),
-      accuracyTarget: spec.tolerance,
-    };
     out.push({
-      strategy,
-      features,
+      ...r,
       error: clampPos(error),
       nodes: Math.max(1, (scalars.nodes as number) ?? 1),
       nodeSteps: Math.max(1, (scalars.nodeSteps as number) ?? 1),
     });
   };
 
-  if (spec.problem === "P1") {
-    for (const mult of [1, 2, 4, 8]) {
-      const h = href * mult;
-      const tau = model.tau(h);
-      const o: RunOverrides = { h, ...(tau === undefined ? {} : { tau }) };
-      const { result } = await solveProblem(spec, { variant: "uniform", overrides: o }, ctx);
-      record(
-        strategyOf("FDM", spec, { h, tau }),
-        h,
-        (result.scalars.relativeL2Percent as number) / 100,
-        result.scalars,
-      );
-    }
-    for (const [hMax, levels] of [
-      [0.04, 2],
-      [0.08, 3],
-      [0.16, 3],
-    ] as const) {
-      const hMin = hMax / 2 ** levels;
+  if (spec.problem === "P1" || spec.problem === "P2") {
+    // The solver is run with the very τ recorded in the strategy (uniform and adaptive alike).
+    const uniform =
+      spec.problem === "P1" ? [1, 2, 4, 8].map((m) => href * m) : [0.0125, 0.025, 0.05, 0.1];
+    const adaptive: Array<[number, number]> =
+      spec.problem === "P1"
+        ? [
+            [0.01, 0.04],
+            [0.01, 0.08],
+            [0.02, 0.16],
+          ]
+        : [
+            [0.005, 0.05],
+            [0.01, 0.1],
+            [0.0125, 0.1],
+          ];
+    for (const h of uniform) {
+      const r = resolve(model, spec.tolerance, { method: "FDM", h });
+      const tau = r.strategy.params.tau;
       const { result } = await solveProblem(
         spec,
-        { variant: "adaptive", overrides: { hMin, hMax } },
+        { variant: "uniform", overrides: { h, ...(tau === undefined ? {} : { tau }) } },
         ctx,
       );
-      record(
-        strategyOf("AdaptiveFDM", spec, { h: hMax, hMin, hMax }),
-        hMax,
-        (result.scalars.relativeL2Percent as number) / 100,
-        result.scalars,
-      );
+      record(r, (result.scalars.relativeL2Percent as number) / 100, result.scalars);
     }
-  } else if (spec.problem === "P2") {
-    for (const h of [0.0125, 0.025, 0.05, 0.1]) {
-      const tau = model.tau(h);
+    for (const [hMin, hMax] of adaptive) {
+      const r = resolve(model, spec.tolerance, { method: "AdaptiveFDM", hMin, hMax });
+      const tau = r.strategy.params.tau;
       const { result } = await solveProblem(
         spec,
-        { variant: "uniform", overrides: { h, ...(tau ? { tau } : {}) } },
+        { variant: "adaptive", overrides: { hMin, hMax, ...(tau === undefined ? {} : { tau }) } },
         ctx,
       );
-      record(
-        strategyOf("FDM", spec, { h, tau }),
-        h,
-        (result.scalars.relativeL2Percent as number) / 100,
-        result.scalars,
-      );
-    }
-    for (const [hMin, hMax] of [
-      [0.005, 0.05],
-      [0.01, 0.1],
-      [0.0125, 0.1],
-    ] as const) {
-      const { result } = await solveProblem(
-        spec,
-        { variant: "adaptive", overrides: { hMin, hMax } },
-        ctx,
-      );
-      record(
-        strategyOf("AdaptiveFDM", spec, { h: hMax, hMin, hMax }),
-        hMax,
-        (result.scalars.relativeL2Percent as number) / 100,
-        result.scalars,
-      );
+      record(r, (result.scalars.relativeL2Percent as number) / 100, result.scalars);
     }
   } else if (spec.problem === "P3") {
     const L = spec.params.length;
-    const reference = runP3(spec, "reference", ctx);
-    const run = (variant: Variant, o: RunOverrides) => {
-      const r = runP3(spec, variant, ctx, o);
-      return { r, e: compareP3(reference, r).l2Percent / 100 };
+    const references = new Map<number, ReturnType<typeof runP3>>();
+    /** P3 (implicit, shared time grid) takes its step from `steps = T/τ`; the reference shares it. */
+    const run = (variant: Variant, o: RunOverrides, r: ResolvedStrategy) => {
+      const tau = r.strategy.params.tau as number;
+      const steps = Math.max(1, Math.round(spec.params.T / tau));
+      const stepped = ProblemSpecSchema.parse({
+        ...spec,
+        params: { ...spec.params, steps },
+      }) as ProblemSpec;
+      if (stepped.problem !== "P3") throw new Error("unreachable");
+      let reference = references.get(steps);
+      if (!reference) {
+        reference = runP3(stepped, "reference", ctx);
+        references.set(steps, reference);
+      }
+      const result = runP3(stepped, variant, ctx, o);
+      record(r, compareP3(reference, result).l2Percent / 100, result.scalars);
     };
     const mults = [4, 8, 16, 32].filter(() => rng.next() < 0.85);
     for (const mult of mults.length ? mults : [8]) {
-      const h = href * mult;
-      const { r, e } = run("uniform", { h });
-      record(
-        strategyOf("FDM", spec, { h, tau: spec.params.T / spec.params.steps }),
-        h,
-        e,
-        r.scalars,
-      );
+      const r = resolve(model, spec.tolerance, { method: "FDM", h: href * mult });
+      run("uniform", { h: href * mult }, r);
     }
     for (const [cells, levels] of [
       [64, 3],
@@ -278,17 +218,10 @@ async function candidatesFor(spec: ProblemSpec, model: ProblemModel, rng: Rng): 
       if (rng.next() > 0.8) continue;
       const hMax = L / cells;
       const hMin = hMax / 2 ** levels;
-      const { r, e } = run("adaptive", { hMin, hMax });
-      record(
-        strategyOf("AdaptiveFDM", spec, {
-          h: hMax,
-          tau: spec.params.T / spec.params.steps,
-          hMin,
-          hMax,
-        }),
-        hMax,
-        e,
-        r.scalars,
+      run(
+        "adaptive",
+        { hMin, hMax },
+        resolve(model, spec.tolerance, { method: "AdaptiveFDM", hMin, hMax }),
       );
     }
   } else if (spec.problem === "P4") {
@@ -298,17 +231,12 @@ async function candidatesFor(spec: ProblemSpec, model: ProblemModel, rng: Rng): 
         params: { ...spec.params, grid },
       }) as ProblemSpec;
       const m2 = buildProblemModel(s2);
-      const h = hReference(m2);
-      const tau = m2.tau(h);
       const { result } = await solveProblem(s2, { variant: "uniform" }, ctx);
-      const features = { ...featuresAtStep(m2, h), accuracyTarget: spec.tolerance };
-      out.push({
-        strategy: strategyOf("FDM", spec, { h, tau }),
-        features,
-        error: clampPos((result.scalars.maxRelativeErrorPercent as number) / 100),
-        nodes: Math.max(1, result.scalars.nodes as number),
-        nodeSteps: Math.max(1, result.scalars.nodeSteps as number),
-      });
+      record(
+        resolve(m2, spec.tolerance, { method: "FDM", h: hReference(m2) }),
+        (result.scalars.maxRelativeErrorPercent as number) / 100,
+        { nodes: result.scalars.nodes as number, nodeSteps: result.scalars.nodeSteps as number },
+      );
     }
     for (const eps of [1e-2, 1e-3, 1e-4]) {
       const { result } = await solveProblem(
@@ -316,14 +244,11 @@ async function candidatesFor(spec: ProblemSpec, model: ProblemModel, rng: Rng): 
         { variant: "adaptive", overrides: { epsilon: eps } },
         ctx,
       );
-      const h = href;
-      out.push({
-        strategy: strategyOf("AdaptiveFDM", spec, { h, tau: model.tau(h), epsilon: eps }),
-        features: { ...featuresAtStep(model, h), accuracyTarget: eps },
-        error: clampPos((result.scalars.maxRelativeErrorPercent as number) / 100),
-        nodes: Math.max(1, result.scalars.nodes as number),
-        nodeSteps: Math.max(1, result.scalars.nodeSteps as number),
-      });
+      record(
+        resolve(model, eps, { method: "AdaptiveFDM", h: href, epsilon: eps }),
+        (result.scalars.maxRelativeErrorPercent as number) / 100,
+        { nodes: result.scalars.nodes as number, nodeSteps: result.scalars.nodeSteps as number },
+      );
     }
   }
   return out;

@@ -6,33 +6,30 @@
 import { readFileSync } from "node:fs";
 import {
   buildProblemModel,
-  defaultResources,
-  featuresAtStep,
   HeuristicMLPredictor,
-  hReference,
   MLPredictorModel,
-  type Strategy,
+  resolveStrategy,
+  type StrategyRequest,
+  StrategyRequestSchema,
 } from "../../src/index.ts";
 import { CliError, loadSpec, parseArgs, print } from "../intelligence/shared.ts";
 import { resolveModel } from "./models.ts";
 
-interface StrategyInput {
-  method?: "FDM" | "AdaptiveFDM" | "FDTD";
-  h?: number;
-  hMult?: number;
-  tau?: number;
-  hMin?: number;
-  hMax?: number;
-  epsilon?: number;
-  level?: Strategy["level"];
-}
-
-function readStrategy(value: string | undefined): StrategyInput {
+function readStrategy(value: string | undefined): StrategyRequest {
   if (value === undefined) return {};
   try {
     const text = value.startsWith("@") ? readFileSync(value.slice(1), "utf8") : value;
-    return JSON.parse(text) as StrategyInput;
+    const parsed = StrategyRequestSchema.safeParse(JSON.parse(text));
+    if (!parsed.success) {
+      throw new CliError(
+        "validation_error",
+        `--strategy: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`,
+        1,
+      );
+    }
+    return parsed.data;
   } catch (e) {
+    if (e instanceof CliError) throw e;
     throw new CliError("invalid_json", `--strategy: ${(e as Error).message}`, 1);
   }
 }
@@ -42,26 +39,8 @@ export async function predict(args: string[]): Promise<number> {
   const { spec } = loadSpec(p);
   const input = readStrategy(p.flags.get("strategy"));
   const model = buildProblemModel(spec);
-  const href = hReference(model);
-  const h = input.h ?? href * (input.hMult ?? 4);
-  const method = input.method ?? "FDM";
-  const tau = input.tau ?? model.tau(h);
-  const resources = defaultResources();
-  const strategy: Strategy = {
-    method,
-    params: {
-      h,
-      ...(tau === undefined ? {} : { tau }),
-      ...(input.hMin === undefined ? {} : { hMin: input.hMin }),
-      ...(input.hMax === undefined ? {} : { hMax: input.hMax }),
-      epsilon: input.epsilon ?? spec.tolerance,
-      r: 1,
-    },
-    level: input.level ?? "L3",
-    resources: resources.filter((r) => r.id === "edge-cpu").map((r) => ({ ...r, capacity: 1 })),
-    source: "ml",
-  };
-  const features = { ...featuresAtStep(model, h), accuracyTarget: spec.tolerance };
+  // The same (strategy, features) construction as dataset generation and POST /api/models/predict.
+  const { strategy, features } = resolveStrategy(model, spec.tolerance, input);
   const resolved = resolveModel("mlp-predictor", p.flags.get("model"));
   const { predictor, warning } = MLPredictorModel.fromJson(resolved.json);
   const warnings = [resolved.warning, warning ?? predictor.warning].filter(

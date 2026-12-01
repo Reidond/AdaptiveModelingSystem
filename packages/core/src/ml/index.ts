@@ -19,3 +19,4 @@ export * from "./ppo.ts";
 export * from "./ppo-env.ts";
 export * from "./predictor.ts";
 export * from "./rng.ts";
+export * from "./strategy-input.ts";

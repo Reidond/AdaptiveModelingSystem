@@ -12,11 +12,9 @@
 import {
   BUNDLED_MODELS,
   buildProblemModel,
-  defaultResources,
-  featuresAtStep,
   HeuristicMLPredictor,
-  hReference,
-  type Strategy,
+  resolveStrategy,
+  StrategyRequestSchema,
   validateProblemSpec,
 } from "@ams/core";
 import { Hono } from "hono";
@@ -182,7 +180,7 @@ models.post("/train", async (c) => {
 });
 
 models.post("/predict", async (c) => {
-  let body: { spec?: unknown; strategy?: Record<string, unknown> };
+  let body: { spec?: unknown; strategy?: unknown };
   try {
     body = (await c.req.json()) as typeof body;
   } catch {
@@ -197,33 +195,23 @@ models.post("/predict", async (c) => {
   }
   const spec = v.spec;
   const model = buildProblemModel(spec);
-  const input = (body.strategy ?? {}) as {
-    method?: "FDM" | "AdaptiveFDM";
-    h?: number;
-    hMult?: number;
-    tau?: number;
-    hMin?: number;
-    hMax?: number;
-  };
-  const h = input.h ?? hReference(model) * (input.hMult ?? 4);
-  const tau = input.tau ?? model.tau(h);
-  const strategy: Strategy = {
-    method: input.method ?? "FDM",
-    params: {
-      h,
-      ...(tau === undefined ? {} : { tau }),
-      ...(input.hMin === undefined ? {} : { hMin: input.hMin }),
-      ...(input.hMax === undefined ? {} : { hMax: input.hMax }),
-      epsilon: spec.tolerance,
-      r: 1,
-    },
-    level: "L3",
-    resources: defaultResources()
-      .filter((r) => r.id === "edge-cpu")
-      .map((r) => ({ ...r, capacity: 1 })),
-    source: "ml",
-  };
-  const features = { ...featuresAtStep(model, h), accuracyTarget: spec.tolerance };
+  const request = StrategyRequestSchema.safeParse(body.strategy ?? {});
+  if (!request.success) {
+    return c.json(
+      errorBody(
+        "validation_error",
+        `${request.error.issues.length} validation issue(s)`,
+        request.error.issues.map((i) => ({
+          path: i.path.join("."),
+          code: i.code,
+          message: i.message,
+        })),
+      ),
+      400,
+    );
+  }
+  // The same (strategy, features) construction as dataset generation and `ams predict`.
+  const { strategy, features } = resolveStrategy(model, spec.tolerance, request.data);
   const { predictor, info } = await loadActiveModels(c.env);
   c.header("Cache-Control", "no-store");
   return c.json({

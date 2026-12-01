@@ -43,7 +43,8 @@ function readDataset(name: string): {
 beforeAll(() => {
   for (const kind of ["predictor", "cost", "ppo", "depth-sweep"]) {
     const t0 = Date.now();
-    const r = amsJson(["train", kind, "--profile", "smoke", "--seed", "1", "--out", out]);
+    const dump = kind === "predictor" ? ["--dump-dataset", file("predictor-dataset.json")] : [];
+    const r = amsJson(["train", kind, "--profile", "smoke", "--seed", "1", "--out", out, ...dump]);
     r.wallMs = Date.now() - t0;
     trained[kind] = r;
   }
@@ -80,6 +81,15 @@ describe("ams train — smoke profile", () => {
     expect(m.training.metrics.testR2_timeMs).toBeGreaterThan(0.8);
     expect(m.training.metrics.testR2_nodes).toBeGreaterThan(0.8);
     expect(m.training.curves.val.length).toBeGreaterThan(5);
+  });
+
+  it("predictor samples follow the inference convention: every sample carries τ, N is that of the nominal step", () => {
+    const d = readDataset("predictor-dataset.json");
+    expect(d.n).toBeGreaterThan(300);
+    expect(d.x.hasTau?.every((v) => v === 1)).toBe(true);
+    // Adaptive P1–P3 samples record hMin/hMax (their nominal step is hMax); P4's adaptive grid selection has none.
+    const ranges = (d.x.log2AdaptiveRange as number[]).filter((v) => v > 0);
+    expect(ranges.length).toBeGreaterThan(50);
   });
 
   it("cost model: valid, and the correction ratio is learnable", () => {
@@ -330,6 +340,37 @@ describe("ams predict", () => {
       }
       expect(r.warnings).toEqual([]);
     }
+  });
+
+  it("one strategy convention: explicit and derived h / τ give identical forecasts", () => {
+    const run = (strategy: unknown) =>
+      amsJson([...spec, "--strategy", JSON.stringify(strategy), "--model", file("predictor.json")]);
+    // Adaptive request with only hMin/hMax: nominal step = hMax, τ = τ(hMax).
+    const derived = run({ method: "AdaptiveFDM", hMin: 0.0005, hMax: 0.004 });
+    expect(derived.strategy.params.h).toBe(0.004);
+    expect(derived.strategy.params.tau).toBeGreaterThan(0);
+    const explicit = run({
+      method: "AdaptiveFDM",
+      hMin: 0.0005,
+      hMax: 0.004,
+      h: derived.strategy.params.h,
+      tau: derived.strategy.params.tau,
+    });
+    expect(explicit.forecast).toEqual(derived.forecast);
+    expect(explicit.features).toEqual(derived.features);
+    // hMult form vs the h it resolves to.
+    const byMult = run({ method: "FDM", hMult: 8 });
+    const byStep = run({
+      method: "FDM",
+      h: byMult.strategy.params.h,
+      tau: byMult.strategy.params.tau,
+    });
+    expect(byStep.forecast).toEqual(byMult.forecast);
+    // N is that of the nominal mesh step, so a coarser nominal step has fewer nodes in X.
+    expect(derived.features.N).toBeLessThan(byMult.features.N);
+    // Invalid requests are reported, not guessed.
+    expect(ams([...spec, "--strategy", '{"h":-1}']).code).toBe(1);
+    expect(ams([...spec, "--strategy", '{"bogus":1}']).code).toBe(1);
   });
 
   it("predicts more nodes and time for a finer uniform mesh, and a smaller error", () => {
