@@ -62,11 +62,7 @@ export class SyntheticSolver implements Solver {
     if (this.failures.methods?.includes(this.method)) {
       throw new Error(`synthetic ${this.method} solver failure (injected, persistent)`);
     }
-    const firstTask =
-      subtask === undefined ||
-      subtask.id === "S-0" ||
-      subtask.id.startsWith("S-0-") ||
-      subtask.id === "S-0@0";
+    const firstTask = subtask === undefined || /^S(-0)+(@0)?$/.test(subtask.id);
     if (
       this.failures.iterations?.includes(ctx.iteration ?? -1) &&
       (ctx.attempt ?? 0) === 0 &&
