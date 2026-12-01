@@ -27,7 +27,7 @@ async function probe(
   }
 }
 
-/** D1: `SELECT 1`, plus whether the migrated tables exist. */
+/** D1: `SELECT 1`, plus whether the migrated tables exist (reads only). */
 async function probeDb(env: Env) {
   const row = await env.DB.prepare("SELECT 1 AS ok").first<{ ok: number }>();
   if (row?.ok !== 1) throw new Error("SELECT 1 returned an unexpected result");
@@ -39,17 +39,28 @@ async function probeDb(env: Env) {
   return { tables: present.size, migrated: missing.length === 0, missing };
 }
 
-/** R2: put + head of a probe object. */
+/**
+ * R2: `head` of a probe object. Read-only in steady state — `/api/health` is public, so it must
+ * not cause a paid write per request; the object is `put` only when it is missing (first call
+ * after a deploy / bucket reset), which also proves the bucket accepts writes.
+ */
 async function probeBlobs(env: Env) {
   const key = "_health/probe.txt";
-  const body = new Date().toISOString();
-  await env.BLOBS.put(key, body, { httpMetadata: { contentType: "text/plain" } });
-  const head = await env.BLOBS.head(key);
+  let head = await env.BLOBS.head(key);
+  let wrote = false;
+  if (!head) {
+    await env.BLOBS.put(key, "ams health probe", { httpMetadata: { contentType: "text/plain" } });
+    wrote = true;
+    head = await env.BLOBS.head(key);
+  }
   if (!head) throw new Error("probe object missing after put");
-  return { key, size: head.size };
+  return { key, size: head.size, uploaded: head.uploaded.toISOString(), wrote };
 }
 
-/** Durable Object: RPC ping against the `health` instance (SQLite storage). */
+/**
+ * Durable Object: RPC ping against the `health` instance (SQLite storage). Its state is one
+ * counter row (upsert), so it stays bounded no matter how often health is polled.
+ */
 async function probeRuns(env: Env) {
   // `bindings.durableObject({ worker: "ams", … })` refers to the Worker by name, so the generated
   // `Env` types the namespace without the class; narrow it here.

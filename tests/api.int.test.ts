@@ -44,12 +44,27 @@ describe("GET /api/health", () => {
     expect(json.bindings.db.detail.missing).toEqual([]);
     expect(json.bindings.db.detail.tables).toBeGreaterThanOrEqual(7);
     expect(json.bindings.blobs.detail.size).toBeGreaterThan(0);
+    expect(json.bindings.blobs.status).toBe("ok");
     expect(json.bindings.runs.detail.storage).toBe("sqlite");
     expect(json.bindings.runs.detail.status).toBe("idle");
 
     // The DO keeps a ping counter in its SQLite storage: it grows across requests.
     const again = await get("/api/health");
     expect(again.json.bindings.runs.detail.pings).toBeGreaterThan(json.bindings.runs.detail.pings);
+  });
+});
+
+describe("GET /api/health is read-only for R2 in steady state", () => {
+  it("does not rewrite the probe object on every request", async () => {
+    await get("/api/health"); // ensures the probe object exists (first call may write it)
+    const first = (await get("/api/health")).json.bindings.blobs;
+    await new Promise((r) => setTimeout(r, 25));
+    const second = (await get("/api/health")).json.bindings.blobs;
+    expect(first.status).toBe("ok");
+    expect(second.status).toBe("ok");
+    expect(second.detail.wrote).toBe(false);
+    expect(second.detail.uploaded).toBe(first.detail.uploaded);
+    expect(second.detail.size).toBe(first.detail.size);
   });
 });
 
