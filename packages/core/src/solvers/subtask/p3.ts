@@ -91,25 +91,27 @@ function buildReference(spec: P3Spec, ctx: SubtaskRequest["ctx"]): P3Reference {
     i0[j] = i;
     frac[j] = pos - i;
   }
-  const times: number[] = [0];
-  const rows: Float64Array[] = [];
-  const first = new Float64Array(columns);
-  for (let j = 1; j < columns - 1; j++) first[j] = p3Pulse(p, j * coarseStep);
-  rows.push(first);
+  // Row 0 is the initial condition; then every `stride`-th step and always the last one.
+  const capacity = Math.ceil(totalRows / stride) + 2;
+  const values = new Float64Array(capacity * columns);
+  const times = new Float64Array(capacity);
+  let rows = 1;
+  for (let j = 1; j < columns - 1; j++) values[j] = p3Pulse(p, j * coarseStep);
   let stepIndex = 0;
   const record = (t: number, engine: DiffusionEngine): void => {
     stepIndex++;
     const last = t >= p.T - 1e-12 * Math.max(1, p.T);
     if (!last && stepIndex % stride !== 0) return;
-    const row = new Float64Array(columns);
     const u = engine.u;
+    const row = Math.min(rows, capacity - 1); // (never exceeded: the last row stays the latest)
+    const base = row * columns;
     for (let j = 0; j < columns; j++) {
       const i = i0[j] as number;
       const w = frac[j] as number;
-      row[j] = (1 - w) * (u[i] as number) + w * (u[i + 1] as number);
+      values[base + j] = (1 - w) * (u[i] as number) + w * (u[i + 1] as number);
     }
-    times.push(t);
-    rows.push(row);
+    times[row] = t;
+    rows = row + 1;
   };
   const now = clockOf(ctx);
   const t0 = now();
@@ -121,10 +123,6 @@ function buildReference(spec: P3Spec, ctx: SubtaskRequest["ctx"]): P3Reference {
   const u = Float64Array.from(series.y);
   const quadraturePoints = Math.min(16384, Math.max(2000, 2 * p.referenceNodes));
   const rms = Math.sqrt(meanSquare(interpOnto(x, u, midpoints(0, L, quadraturePoints))));
-  const values = new Float64Array(rows.length * columns);
-  rows.forEach((row, r) => {
-    values.set(row, r * columns);
-  });
   return {
     x,
     u,
@@ -132,9 +130,9 @@ function buildReference(spec: P3Spec, ctx: SubtaskRequest["ctx"]): P3Reference {
     quadraturePoints,
     coarseStep,
     columns,
-    times: Float64Array.from(times),
-    values,
-    rows: rows.length,
+    times: times.subarray(0, rows),
+    values: values.subarray(0, rows * columns),
+    rows,
     wallMs,
     nodeSteps: run.scalars.nodeSteps ?? 0,
     steps: run.scalars.Nt ?? 0,
