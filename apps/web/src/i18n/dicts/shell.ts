@@ -121,7 +121,7 @@ export const uk = {
   "status.summary.degraded": "Є несправні сервіси",
   "status.summary.loading": "Перевіряємо сервіси…",
   "status.latency": "{n} мс",
-  "status.refreshNote": "Оновлюється щоразу при відкритті та кожні 30 с.",
+  "status.refreshNote": "Оновлюється при відкритті та кожні 30 с.",
 
   "debug.title": "Налагодження запуску",
   "debug.lead":
@@ -278,7 +278,7 @@ export const en: Record<keyof typeof uk, string> = {
   "status.summary.degraded": "Some services are failing",
   "status.summary.loading": "Checking services…",
   "status.latency": "{n} ms",
-  "status.refreshNote": "Refreshed whenever this opens and every 30 s.",
+  "status.refreshNote": "Refreshed when this opens and every 30 s.",
 
   "debug.title": "Run debugger",
   "debug.lead":
