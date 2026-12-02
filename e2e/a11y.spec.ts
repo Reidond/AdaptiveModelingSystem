@@ -40,13 +40,32 @@ async function prefer(page: Page, lang: Lang, scheme: Scheme) {
   );
 }
 
+/** Waits for finite animations (route fade-in, tab indicator): axe must not read colours mid-transition. */
+async function settle(page: Page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+}
+
 async function expectNoSeriousViolations(page: Page, where: string) {
+  await settle(page);
   const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
   const serious = results.violations.filter(
     (v) => v.impact === "serious" || v.impact === "critical",
   );
   expect(
-    serious.map((v) => `${where}: ${v.id} [${v.impact}] (${v.nodes.length}) ${v.help}`),
+    serious.map(
+      (v) =>
+        `${where}: ${v.id} [${v.impact}] (${v.nodes.length}) ${v.help} — ${v.nodes
+          .slice(0, 3)
+          .map((n) => n.target.join(" "))
+          .join(", ")}`,
+    ),
     `axe violations on ${where}`,
   ).toEqual([]);
 }
