@@ -30,6 +30,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const toggle = useCallback(() => {
     setTheme((prev) => {
       const next: Theme = prev === "dark" ? "light" : "dark";
+      // Apply the class right away: charts read the CSS variables while re-rendering (child effects
+      // run before this provider's effect).
+      document.documentElement.classList.toggle("dark", next === "dark");
       try {
         localStorage.setItem(STORAGE_KEY, next);
       } catch {

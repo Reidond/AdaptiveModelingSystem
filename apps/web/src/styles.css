@@ -1,3 +1,6 @@
+/* UI SDK behaviours live in this cascade layer; declared first so our own styles win over it. */
+@layer ui-sdk;
+
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -6,14 +9,35 @@
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-sunken: var(--sunken);
+  --color-raised: var(--raised);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
   --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
   --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-tier-base: var(--tier-base);
+  --color-tier-base-soft: var(--tier-base-soft);
+  --color-tier-adaptive: var(--tier-adaptive);
+  --color-tier-adaptive-soft: var(--tier-adaptive-soft);
+  --color-tier-intelligent: var(--tier-intelligent);
+  --color-tier-intelligent-soft: var(--tier-intelligent-soft);
+  --color-s1: var(--s1);
+  --color-s2: var(--s2);
+  --color-s3: var(--s3);
+  --color-s4: var(--s4);
+  --color-s5: var(--s5);
+  --color-s6: var(--s6);
+  --shadow-card: var(--shadow-card);
+  --shadow-pop: var(--shadow-pop);
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
   --font-sans:
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
@@ -22,32 +46,77 @@
 }
 
 :root {
-  --bg: #f6f7f9;
+  --bg: #f5f6f8;
   --surface: #ffffff;
-  --sunken: #eef1f5;
-  --fg: #161b22;
+  --raised: #ffffff;
+  --sunken: #eef0f4;
+  --fg: #14181f;
   --muted: #566170;
-  --line: #d9dee6;
+  --line: #dde2ea;
+  --line-strong: #c3cad6;
   --accent: #1f5fbf;
   --accent-fg: #ffffff;
   --accent-soft: #e6eefb;
   --ok: #17794a;
+  --ok-soft: #e3f4ea;
   --bad: #b3261e;
+  --bad-soft: #fbe9e7;
+  --warn: #8a5300;
+  --warn-soft: #fdf1dc;
+  --tier-base: #46566b;
+  --tier-base-soft: #e8ecf1;
+  --tier-adaptive: #0d6b62;
+  --tier-adaptive-soft: #dff3f0;
+  --tier-intelligent: #5f35b0;
+  --tier-intelligent-soft: #eee8fb;
+  /* categorical chart palette (also read by the ECharts theme) */
+  --s1: #2c6fd6;
+  --s2: #d9731a;
+  --s3: #1f9d6a;
+  --s4: #8a55d6;
+  --s5: #d4443b;
+  --s6: #12a0b8;
+  --shadow-card:
+    0 0 0 1px rgb(20 24 31 / 0.03), 0 1px 2px rgb(20 24 31 / 0.06),
+    0 4px 12px -6px rgb(20 24 31 / 0.08);
+  --shadow-pop:
+    0 0 0 1px rgb(20 24 31 / 0.06), 0 8px 24px -8px rgb(20 24 31 / 0.22),
+    0 2px 6px rgb(20 24 31 / 0.08);
   color-scheme: light;
 }
 
 :root.dark {
   --bg: #0d1117;
   --surface: #151b23;
+  --raised: #1a222c;
   --sunken: #1b232d;
   --fg: #e6eaf0;
   --muted: #98a3b3;
   --line: #29323e;
+  --line-strong: #3a4553;
   --accent: #6ea3f5;
   --accent-fg: #0b1220;
   --accent-soft: #172338;
   --ok: #4cc38a;
+  --ok-soft: #12291f;
   --bad: #ff8a80;
+  --bad-soft: #351a18;
+  --warn: #f0b45a;
+  --warn-soft: #33260f;
+  --tier-base: #a9b6c8;
+  --tier-base-soft: #232d39;
+  --tier-adaptive: #5fd3c4;
+  --tier-adaptive-soft: #11302c;
+  --tier-intelligent: #b79bf5;
+  --tier-intelligent-soft: #271c42;
+  --s1: #6ea3f5;
+  --s2: #f0a050;
+  --s3: #4cc38a;
+  --s4: #b392f0;
+  --s5: #ff8a80;
+  --s6: #4fd1e6;
+  --shadow-card: 0 0 0 1px rgb(255 255 255 / 0.04), inset 0 1px 0 rgb(255 255 255 / 0.03);
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.6);
   color-scheme: dark;
 }
 
@@ -56,11 +125,18 @@ html {
   color: var(--fg);
   font-family: var(--font-sans);
   -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 body {
   min-height: 100dvh;
   margin: 0;
+}
+
+/* Numbers in data views line up in columns. */
+.tnum {
+  font-variant-numeric: tabular-nums;
 }
 
 :focus-visible {
@@ -69,12 +145,155 @@ body {
   border-radius: 4px;
 }
 
+/* Keep native pointer feedback on touch from flashing a grey box. */
+button,
+[role="tab"],
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@keyframes ams-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ams-shimmer {
+  to {
+    background-position-x: -200%;
+  }
+}
+
+.ams-enter {
+  animation: ams-fade-in 220ms var(--ease-out-strong) both;
+}
+
+.ams-skeleton {
+  background: linear-gradient(90deg, var(--sunken) 25%, var(--line) 37%, var(--sunken) 63%);
+  background-size: 200% 100%;
+  animation: ams-shimmer 1.4s linear infinite;
+}
+
+/* ───────── toasts (UI SDK stack: positions come from its CSS variables) ───────── */
+.ams-toast-region {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  width: min(356px, calc(100vw - 32px));
+  height: var(--toast-front-height);
+}
+
+.ams-toast-region[data-expanded] {
+  height: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 12px);
+}
+
+.ams-toast {
+  --y: calc(var(--toast-index) * -12px);
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: calc(100 - var(--toast-index));
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  overflow: hidden;
+  height: var(--toast-height);
+  padding: 12px 12px 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--fg);
+  box-shadow: var(--shadow-pop);
+  translate: var(--toast-swipe-x, 0px) calc(var(--y) + var(--toast-swipe-y, 0px));
+  scale: calc(1 - var(--toast-index) * 0.05);
+  transition-property: translate, scale, opacity, height;
+  transition-duration: 350ms;
+  transition-timing-function: var(--ease-out-strong);
+  user-select: none;
+}
+
+.ams-toast[data-type="error"] {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--line));
+}
+
+.ams-toast[data-type="success"] {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+}
+
+.ams-toast:not([data-front], [data-expanded]) {
+  height: var(--toast-front-height);
+}
+
+.ams-toast[data-expanded] {
+  --y: calc(-1 * (var(--toast-offset) + var(--toast-index) * 12px));
+  scale: 1;
+}
+
+.ams-toast[data-starting-style] {
+  transition: none;
+}
+
+.ams-toast[data-starting-style][data-front] {
+  --y: 100%;
+}
+
+.ams-toast:is([data-starting-style]:not([data-front]), [data-ending-style]) {
+  opacity: 0;
+}
+
+.ams-toast-body {
+  min-width: 0;
+}
+
+.ams-toast-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ams-toast-desc {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.ams-toast-close {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px -4px 0 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ams-toast-close:hover {
+  background: var(--sunken);
+  color: var(--fg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     /* biome-ignore lint/complexity/noImportantStyles: the reduced-motion override must win */
     animation-duration: 0.01ms !important;
+    /* biome-ignore lint/complexity/noImportantStyles: the reduced-motion override must win */
+    animation-iteration-count: 1 !important;
     /* biome-ignore lint/complexity/noImportantStyles: the reduced-motion override must win */
     transition-duration: 0.01ms !important;
   }

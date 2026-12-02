@@ -243,6 +243,28 @@ export interface IterationRow {
   execution?: ExecutionStats;
   /** Learned models behind this iteration (`predictor`, `costModel`, `controller` → `kind@version` | `heuristic`). */
   models?: Record<string, string>;
+  /** Spatial decomposition of this iteration (L₄/L₅ subdomains: the decomposition heatmap, thesis fig. Д2). */
+  decomposition?: RowDecomposition;
+}
+
+/** Compact view of a {@link Decomposition} stored on an iteration row. */
+export interface RowDecomposition {
+  level: DecompositionLevel;
+  /** Subdomain counts per axis. */
+  split: number[];
+  subdomains: Array<{
+    id: string;
+    /** Position in the subdomain grid, one index per axis. */
+    index: number[];
+    bounds: [number, number][];
+    /** ℓᵢ: local complexity indicator. */
+    local: number;
+    h: number;
+    method: MethodId;
+    nodes: number;
+    /** Estimated relative cost (ms on one edge-cpu unit, per window). */
+    cost: number;
+  }>;
 }
 
 /** Real timings of one iteration's subtask execution (`timeMs` of the row is the planned makespan). */
@@ -894,6 +916,20 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         candidates: { admissible: report.counts.admissible, total: report.counts.total },
         ...(report.relaxed ? { message: "no candidate met every goal (relaxed choice)" } : {}),
         execution: exec.stats,
+        decomposition: {
+          level: decomposition.level,
+          split: decomposition.split,
+          subdomains: decomposition.subdomains.map((d) => ({
+            id: d.id,
+            index: d.index,
+            bounds: d.bounds,
+            local: round(d.local, 4),
+            h: d.h,
+            method: d.method,
+            nodes: d.nodes,
+            cost: round(d.cost, 3),
+          })),
+        },
       };
       const lastOk = [...trace].reverse().find((r) => r.status === "ok");
       row.changes = describeChange(lastOk ?? trace.at(-1), row);

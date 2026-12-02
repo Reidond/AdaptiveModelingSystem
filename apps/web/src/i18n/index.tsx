@@ -7,6 +7,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { type Formatter, makeFormatter } from "../lib/format.ts";
 import { type Dict, type DictKey, en, uk } from "./dict.ts";
 
 export type Lang = "uk" | "en";
@@ -20,6 +21,10 @@ interface I18nValue {
   lang: Lang;
   setLang: (lang: Lang) => void;
   t: Translate;
+  /** Locale-aware number / date formatting. */
+  fmt: Formatter;
+  /** Picks the string of the current language from a `{ uk, en }` pair (API catalogs). */
+  loc: (s: { uk: string; en: string }) => string;
 }
 
 const I18nContext = createContext<I18nValue | null>(null);
@@ -55,7 +60,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       if (!vars) return raw;
       return raw.replace(/\{(\w+)\}/g, (m, name: string) => String(vars[name] ?? m));
     };
-    return { lang, setLang, t };
+    return { lang, setLang, t, fmt: makeFormatter(lang), loc: (s) => s[lang] };
   }, [lang, setLang]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
