@@ -98,15 +98,15 @@ export const METHOD_PROFILES: Record<MethodId, MethodProfile> = {
   // read off measured solver runs (docs/DEVIATIONS.md, "M2c"). 1D diffusion: at equal node counts the
   // error is ≈ 0.7–1× FDM on smooth data (consistent mass, Galerkin-exact stiffness) and ≈ equal on
   // layered media (interface elements take the harmonic mean), so FEM has no real accuracy edge there
-  // and the profile says so (small errorConst/penalty gain, no stability gain: the FDM runs of P2/P3
-  // are Crank–Nicolson too). 2D wave: the Newmark/consistent-mass
+  // and the profile says so (the FDM error constant, a slightly smaller roughness penalty, no stability
+  // gain: the FDM runs of P2/P3 are Crank–Nicolson too). 2D wave: the Newmark/consistent-mass
   // dispersion error nearly cancels the time error, ≈ 0.3× the FDM error at working meshes
   // (`errorFactor2d`, `scoreMethods`). Cost: a node-step is ≈ 1.5× FDM in 1D (three-coefficient
   // tridiagonal solve, element assembly) and ≈ 9× in 2D (Jacobi-CG per Newmark step); a run holds more
   // arrays per node.
   FEM: {
     order: 2,
-    errorConst: 2.8,
+    errorConst: 3,
     errorFactor2d: 0.35,
     adaptivity: 0,
     nodeStepMs: 6e-5,
@@ -121,7 +121,7 @@ export const METHOD_PROFILES: Record<MethodId, MethodProfile> = {
   },
   AdaptiveFEM: {
     order: 2,
-    errorConst: 2.9,
+    errorConst: 3,
     errorFactor2d: 0.35,
     adaptivity: 0.35,
     nodeStepMs: 7.8e-5,
