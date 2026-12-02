@@ -1,10 +1,12 @@
 /**
- * Executes one subtask with the registry's solver and measures its duration.
+ * Executes one subtask with the registry's solver.
  *
- * Workers' clocks only advance at I/O boundaries (Spectre mitigation), so a synchronous solver
- * measures 0 ms with `performance.now()` around it. `tick()` yields to the event loop (a timer
- * turn), which refreshes the clock; reading it before and after gives the real elapsed time
- * (± the timer turn). Locally (`cf dev`) the clock is continuous and `tick` is just a yield.
+ * `SubtaskReply.wallMs` is the callee's own reading around the solve and is NOT the reported
+ * duration: Workers' clocks only advance at I/O boundaries (Spectre mitigation), so in production it
+ * reads ≈ 0 for a synchronous solver (yielding with `tick()` does not move the clock). Dispatchers
+ * time real subtasks by the caller's clock around the awaited RPC instead (`edge-rpc.ts`,
+ * `timing: "edge-roundtrip"`); locally (`cf dev`) the clock is continuous and both agree to within
+ * the dispatch overhead. Only the demo solver's modelled `wallTimeMs` is taken from the callee.
  */
 import {
   type MethodId,

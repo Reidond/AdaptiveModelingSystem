@@ -25,6 +25,7 @@ import { HeuristicScheduler, planFromResult, summarizeSchedule } from "../schedu
 import type { DxController } from "../solvers/controller.ts";
 import { isWorkBudgetError } from "../solvers/runtime.ts";
 import type { DecompositionLevel, Resource, Strategy, StrategyTier, Subtask } from "../strategy.ts";
+import { type AggregateTiming, combineTiming, type TimingSource } from "../timing.ts";
 import { axisNodesFor, buildProblemModel, hReference, nodesFor } from "./analyzer.ts";
 import { defaultResources } from "./config.ts";
 import { DecisionEngineImpl, type DecisionReport, strategyKey } from "./decision.ts";
@@ -67,6 +68,8 @@ export interface SubtaskOutcome {
   resource: string;
   /** `inline | fanout | browser | …` — how it was executed. */
   executedOn: string;
+  /** Where `wallMs` comes from (a dispatcher that does not label its times leaves it out). */
+  timing?: TimingSource;
 }
 
 /** Hooks a dispatcher uses to tell the loop that a subtask really started on a unit. */
@@ -96,6 +99,8 @@ export interface SubtaskEvent {
   h?: number;
   ok?: boolean;
   wallMs?: number;
+  /** Source of `wallMs` (end events of a labelled dispatcher). */
+  timing?: TimingSource;
   error?: string;
 }
 
@@ -279,6 +284,8 @@ export interface ExecutionStats {
   executedOn: Record<string, number>;
   /** Per-subtask `[id, resource, ms]`. */
   timings: Array<[string, string, number]>;
+  /** Where the durations above come from: one {@link TimingSource}, or `mixed` (absent: unlabelled). */
+  timing?: AggregateTiming;
 }
 
 export interface RunEvent {
@@ -464,6 +471,8 @@ function localDispatcher(deps: AdaptiveDeps): SubtaskDispatcher {
         wallMs: result.wallTimeMs > 0 ? result.wallTimeMs : measured,
         resource: "local#0",
         executedOn: "inline",
+        // The process clock (CLI, tests); synthetic solvers model their own durations.
+        timing: result.simulated ? "simulated" : "node",
       };
     },
   };
@@ -482,6 +491,7 @@ async function executeSubtasks(
   const dispatcher = deps.dispatcher ?? localDispatcher(deps);
   const now = deps.now ?? platformNow;
   const timings: Array<[string, string, number]> = [];
+  const sources: TimingSource[] = [];
   const executedOn: Record<string, number> = {};
   const compute: Subtask[] = [];
   for (const node of decomposition.graph.nodes) {
@@ -563,8 +573,15 @@ async function executeSubtasks(
         const ms = Math.max(outcome.wallMs, 1e-3);
         actual[node.id] = ms;
         timings.push([node.id, outcome.resource, ms]);
+        if (outcome.timing) sources.push(outcome.timing);
         executedOn[outcome.executedOn] = (executedOn[outcome.executedOn] ?? 0) + 1;
-        emit({ phase: "end", ok: true, wallMs: ms, executedOn: outcome.executedOn });
+        emit({
+          phase: "end",
+          ok: true,
+          wallMs: ms,
+          executedOn: outcome.executedOn,
+          ...(outcome.timing ? { timing: outcome.timing } : {}),
+        });
         return;
       } catch (e) {
         if (e instanceof RunCancelledError) throw e;
@@ -607,12 +624,14 @@ async function executeSubtasks(
   // trace stays deterministic. Real results are timed against the clock.
   const modelled = results.size > 0 && [...results.values()].every((r) => r.simulated);
   const wallMs = modelled ? subtaskMs : Math.max(0, now() - t0);
+  const timing = combineTiming(sources);
   const stats: ExecutionStats = {
     wallMs,
     subtaskMs,
     parallelism: wallMs > 0 ? subtaskMs / wallMs : 1,
     executedOn,
     timings: timings.sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+    ...(timing ? { timing } : {}),
   };
   if (failure) {
     return {
@@ -839,6 +858,11 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
       const result: ModelResult = {
         ...aggregated,
         scalars: { ...aggregated.scalars, memoryMB: peakMemory(sched.placements, memory) },
+        // `wallTimeMs` (Σ of the subtasks' times) and E.timeMs are only as good as their source.
+        meta: {
+          ...aggregated.meta,
+          ...(exec.stats.timing ? { timing: exec.stats.timing } : {}),
+        },
       };
       let efficiency = monitor.observe(result, plan, spec, sched.makespan);
       let correction: IterationRow["correction"] = t === 0 ? "initial" : "S'";
@@ -875,6 +899,7 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
           rowMode = "dynamic-ml";
         }
       }
+      if (exec.stats.timing) efficiency = { ...efficiency, timing: exec.stats.timing };
 
       const forecast = chosen?.forecast ?? { error: efficiency.error, timeMs: efficiency.timeMs };
       const fb = chosen
@@ -1046,6 +1071,7 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         ? {
             error: last.error,
             timeMs: last.timeMs,
+            timing: last.execution?.timing ?? null,
             converged: last.criteria.error,
             cpuPercent: cpuUtil.length ? round((100 * sum(cpuUtil)) / cpuUtil.length, 1) : null,
             gpuPercent: gpuUtil === undefined ? null : round(100 * gpuUtil, 1),

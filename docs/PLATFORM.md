@@ -10,7 +10,7 @@ POST /api/runs ─► D1 (task, run row; slot check) ─► RunCoordinator DO (p
                                                        │ alarm()  ─ drives runAdaptive ─┐
    WebSocket /api/runs/:id/ws ◄── events (seq) ◄───────┤                                │
                                                        │   per iteration: Decision Engine → decomposition → dispatch
-   D1: iterations · strategies · metrics · kb_records  │       edge:    inline | fan-out (SUBTASKS service binding → SubtaskRunner)
+   D1: iterations · strategies · metrics · kb_records  │       edge:    fan-out (SUBTASKS service binding → SubtaskRunner), timed by the awaited round trip
    R2: runs/{id}/result.json · trace.json              │       browser: `browser.work` events → Web Worker pool → POST /subtasks
                                                        └── checkpoint (SQLite) + watchdog alarm ⇒ resume after eviction
 ```
@@ -71,17 +71,38 @@ D1 outage on the terminal write), `debug.repeatCreate` (replays the creation) on
 
 | Resource | Implementation |
 |---|---|
-| `edge-cpu` | one subtask inline in the coordinator (lone / tiny subtasks) |
-| edge "cluster" | fan-out: one RPC per subtask to `SubtaskRunner` through the `SUBTASKS` service binding of the same Worker (separate invocations; ≤ 4 in flight; not reachable from the internet) |
+| `edge-cpu` | the demo (synthetic) solver's lone subtask runs inline in the coordinator; real subtasks never do (their time is only measurable around an RPC) |
+| edge "cluster" | fan-out: one RPC per real subtask — a lone one too — to `SubtaskRunner` through the `SUBTASKS` service binding of the same Worker (separate invocations; ≤ 4 in flight; not reachable from the internet); the caller times the round trip (see "Timing honesty") |
 | `browser-cpu` | Web Worker pool (`navigator.hardwareConcurrency`, ≤ 16) in `src/runtime/`; the coordinator publishes `browser.work`, validates every result (schema, problem, finite error) and re-computes every 3rd subtask on the edge (mismatch → edge result); a timeout falls back to the edge (`executedOn: "edge-fallback"`) |
 | `browser-gpu` | always unavailable — no WebGPU kernels, numbers are never faked |
 | `virtual-cluster` | scaling studies only (`/api/experiments/scaling`), always labelled simulated |
 
-Timing honesty: a Worker's clock only advances at I/O boundaries in production, so `SubtaskRunner` yields to the event
-loop before and after each solve and reports the elapsed time between the two reads. Per-iteration `execution.wallMs`
-(from the coordinator, around the awaits) is the ground truth; `execution.subtaskMs`/`parallelism` are informational —
-under serialized execution (e.g. `cf dev`) a subtask's own time includes queueing. `timeMs` of a row is the planned
-makespan of the measured subtask durations on the assigned units (the scheduler's ρ/rebalancing input).
+### Timing honesty (M3c)
+
+A Worker's clock (`Date.now()`/`performance.now()`) only advances at I/O boundaries in production, so CPU work *inside*
+a Worker cannot be timed there (yielding to the event loop does not move it). What the system measures, and how every
+number says where it comes from (`timing`, `core/src/timing.ts`):
+
+| `timing` | Meaning | Where it appears |
+|---|---|---|
+| `edge-roundtrip` | the coordinator's clock around the awaited `SUBTASKS` RPC: solver CPU **plus dispatch overhead** (isolate start, serialization) — an upper bound of the solve, the only real duration a Worker can observe | real edge subtasks: `subtask.end.timing` / `wallMs`, `IterationRow.execution.timing`, `efficiency.timing`, `GET …/result` → `result.timing`, `summary.results.timing`; experiment `wallTimeMs` (`wallTimeSource`) |
+| `browser` | `performance.now()` in a client Web Worker (continuous clock) | browser-pool subtasks |
+| `work-model` | not a clock reading: measured node-steps (field-map points for optics) × the calibrated constants `WORK_MS`; speedups/efficiencies are ratios of work | per-run times of `/api/experiments` tables (`ExperimentColumn.timing`, result `timing`) |
+| `node` | the process clock (CLI, tests, local dispatcher) | `ams run`, `ams experiment` |
+| `simulated` | modelled durations (demo solver, virtual cluster) | demo runs, `/api/experiments/scaling` |
+
+Runs: every real subtask — a lone one too — is one RPC (`executedOn: "fanout"`, `edge-cpu#n`), timed in the caller; the
+round trip is the subtask's `wallMs`, replaces the result's `wallTimeMs` (Σ over subtasks = `Z.wallTimeMs`) and feeds the
+scheduler (`E.timeMs` = makespan of those durations). A mixed iteration (browser results with edge fallbacks) reports
+`timing: "mixed"`. Per-iteration `execution.wallMs` (coordinator clock around the awaits) is the ground truth for a
+whole iteration; `execution.subtaskMs`/`parallelism` are informational — under serialized execution (e.g. `cf dev`) a
+subtask's round trip includes queueing. A cancelled run stops between subtasks (the RPC is not interruptible).
+
+Experiments: `/api/experiments/:id` is computed in a `SubtaskRunner.experiment` invocation (same binding); its own
+compute time is the awaited round trip (`wallTimeMs`, `wallTimeSource: "edge-roundtrip"`), and the per-run times in its
+tables use the work model (`timing: "work-model"`, deterministic, so the cache key — id, params, code version —
+fully determines the payload). `cf dev` has a continuous clock; the black-box tests (`tests/timing.int.test.ts`) pin
+labels and `> 0`, never speedups or absolute values.
 
 ## Abuse protection
 

@@ -1,11 +1,15 @@
 /**
  * Subtask dispatchers of the run coordinator (Execution Engine + Resource Manager on Cloudflare):
  *
- *  - `InlineDispatcher`  — `edge-cpu` in the coordinating isolate (small tasks, fallbacks);
- *  - `FanOutDispatcher`  — edge "cluster": one Worker invocation per subtask through the `SUBTASKS`
- *    service binding, up to `lanes` in flight, measuring each subtask's duration;
+ *  - `InlineDispatcher`  — the demo (synthetic) solver in the coordinating isolate: its durations are
+ *    modelled, so nothing is measured;
+ *  - `FanOutDispatcher`  — edge "cluster": every real subtask — a lone one included — is one Worker
+ *    invocation through the `SUBTASKS` service binding, up to `lanes` in flight. The duration is the
+ *    awaited round trip timed here, in the caller (`timing: "edge-roundtrip"`, see `edge-rpc.ts`): a
+ *    Worker's clock does not advance during CPU work, so the callee cannot time itself;
  *  - `BrowserDispatcher` — `browser-cpu`: publishes work on the run's WebSocket, the client's Web
- *    Worker pool posts results back; results are validated and a sample is re-computed on the edge.
+ *    Worker pool posts results back (real `performance.now()` there, `timing: "browser"`); results are
+ *    validated and a sample is re-computed on the edge.
  */
 import {
   type DispatchHooks,
@@ -16,8 +20,8 @@ import {
 } from "@ams/core";
 import type { BrowserTask, BrowserTaskResult, SolverMode } from "../../shared/api.ts";
 import { WORK_BUDGET } from "../../shared/budget.ts";
-import { withRetry } from "../lib/retry.ts";
-import { runSubtask, type SubtaskCall, type SubtaskReply } from "./subtask-run.ts";
+import { subtaskRpc, timedRoundTrip } from "./edge-rpc.ts";
+import { runSubtask, type SubtaskCall } from "./subtask-run.ts";
 
 const callOf = (
   req: SubtaskDispatchRequest,
@@ -34,6 +38,11 @@ const callOf = (
   solver,
 });
 
+/**
+ * Runs the *demo* solver in the coordinating isolate. Its durations are modelled by the synthetic
+ * solver (`timing: "simulated"`); a real solver is never run here — its CPU time cannot be measured
+ * inside a Worker, so real subtasks go through {@link runOnEdge}.
+ */
 export class InlineDispatcher implements SubtaskDispatcher {
   readonly concurrency = 1;
   constructor(
@@ -50,13 +59,43 @@ export class InlineDispatcher implements SubtaskDispatcher {
       wallMs: reply.wallMs,
       resource: "edge-cpu#0",
       executedOn: "inline",
+      ...(this.solver === "demo" ? { timing: "simulated" as const } : {}),
     };
   }
 }
 
-/** The RPC surface of `SubtaskRunner` as seen through the service binding. */
-interface SubtaskRpc {
-  run(call: SubtaskCall): Promise<SubtaskReply>;
+/**
+ * One subtask in its own Worker invocation (`SUBTASKS`), timed by the awaited round trip. For a real
+ * solver the round trip replaces the callee's own reading (always ≈ 0 in a Worker): it becomes
+ * `wallMs`, the result's `wallTimeMs` and `meta.timing`. The demo solver models its own duration.
+ */
+async function runOnEdge(
+  env: Env,
+  call: SubtaskCall,
+  resource: string,
+  executedOn: string,
+): Promise<SubtaskOutcome> {
+  const { value: reply, ms } = await timedRoundTrip(() => subtaskRpc(env).run(call));
+  if (call.solver === "demo") {
+    return {
+      result: reply.result,
+      wallMs: reply.wallMs,
+      resource,
+      executedOn,
+      timing: "simulated",
+    };
+  }
+  return {
+    result: {
+      ...reply.result,
+      wallTimeMs: ms,
+      meta: { ...reply.result.meta, timing: "edge-roundtrip" },
+    },
+    wallMs: ms,
+    resource,
+    executedOn,
+    timing: "edge-roundtrip",
+  };
 }
 
 export class FanOutDispatcher implements SubtaskDispatcher {
@@ -83,25 +122,16 @@ export class FanOutDispatcher implements SubtaskDispatcher {
   }
 
   async dispatch(req: SubtaskDispatchRequest, hooks: DispatchHooks): Promise<SubtaskOutcome> {
-    // A lone subtask (L3, no decomposition) is not worth a fan-out round trip.
-    if (req.batchSize <= 1) {
+    // A lone demo subtask (L3, no decomposition) needs no fan-out: its duration is modelled anyway.
+    // A real one always goes through the binding — that round trip is the only place its time is measurable.
+    if (this.solver === "demo" && req.batchSize <= 1) {
       return this.inline.dispatch(req, hooks);
     }
     const lane = this.free.pop() ?? 0;
     const resource = `edge-cpu#${lane}`;
     try {
       hooks.started(resource);
-      const svc = this.env.SUBTASKS as unknown as SubtaskRpc;
-      const call = callOf(req, this.solver, this.policy);
-      const t0 = Date.now();
-      const reply = await withRetry(() => svc.run(call));
-      const roundTrip = Date.now() - t0;
-      // The callee's own measurement excludes dispatch overhead; fall back to the round trip when
-      // the callee's clock did not advance, and never report more than the round trip.
-      const own = reply.wallMs > 0 ? reply.wallMs : roundTrip;
-      const wallMs =
-        this.solver === "demo" ? reply.wallMs : Math.min(own, Math.max(roundTrip, 1e-3));
-      return { result: reply.result, wallMs, resource, executedOn: "fanout" };
+      return await runOnEdge(this.env, callOf(req, this.solver, this.policy), resource, "fanout");
     } finally {
       this.free.push(lane);
     }
@@ -116,6 +146,8 @@ interface Pending {
 }
 
 export interface BrowserDispatcherOptions {
+  /** For the edge fallback and the spot checks (real solvers run behind the `SUBTASKS` binding). */
+  env: Env;
   solver: SolverMode;
   /** Client pool size = concurrent tasks. */
   workers: number;
@@ -198,8 +230,17 @@ export class BrowserDispatcher implements SubtaskDispatcher {
 
     const fallback = async (why: string): Promise<SubtaskOutcome> => {
       this.opt.onValidation?.(`${req.subtask.id}: ${why}; computed on the edge instead`);
-      // The start was already announced when the task was published; run it silently on the edge.
-      const out = await this.inline.dispatch(req, { started() {} });
+      // The start was already announced when the task was published; run it silently on the edge
+      // (a real solver behind the binding, timed by its round trip; the demo solver inline).
+      const out =
+        this.opt.solver === "demo"
+          ? await this.inline.dispatch(req, { started() {} })
+          : await runOnEdge(
+              this.opt.env,
+              callOf(req, this.opt.solver),
+              "edge-cpu#0",
+              "edge-fallback",
+            );
       return { ...out, executedOn: "edge-fallback" };
     };
     if (!answer.ok) {
@@ -236,7 +277,15 @@ export class BrowserDispatcher implements SubtaskDispatcher {
         }
       }
     }
-    return { result, wallMs, resource, executedOn: "browser" };
+    // The pool times the solve with the client's `performance.now()` (continuous there); the demo
+    // solver's durations are modelled.
+    return {
+      result,
+      wallMs,
+      resource,
+      executedOn: "browser",
+      timing: this.opt.solver === "demo" ? "simulated" : "browser",
+    };
   }
 
   /** Limits parallelism to the units the strategy assigned (1 ≤ units ≤ pool size). */

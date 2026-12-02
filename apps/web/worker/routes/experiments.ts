@@ -2,17 +2,17 @@
  * /api/experiments — the thesis experiments (chapter 4), computed server-side from `@ams/core`
  * and cached: D1 row (`experiment_cache`) + R2 payload (`experiments/<id>.json`), keyed by
  * experiment id + parameters + code version. `?refresh=1` recomputes.
+ *
+ * Timing (a Worker's clock does not advance during CPU work): an experiment is computed in a
+ * `SubtaskRunner` invocation (`execution/experiment-run.ts`) and the *caller's* clock times the awaited
+ * round trip — that is `wallTimeMs` (`wallTimeSource: "edge-roundtrip"`). The per-run times inside its
+ * tables come from the calibrated work model (`timing: "work-model"`: node-steps × per-kernel constant;
+ * speedups are then ratios of modelled work). Every time column and the result itself state their source.
  */
-import {
-  EXPERIMENT_IDS,
-  type ExperimentResult,
-  type Localized,
-  runExperiment,
-  SCENARIO_KINDS,
-  scalingStudy,
-  THESIS_TABLE_4_5,
-} from "@ams/core";
+import { EXPERIMENT_IDS, type ExperimentResult, type Localized } from "@ams/core";
 import { Hono } from "hono";
+import { subtaskRpc, timedRoundTrip } from "../execution/edge-rpc.ts";
+import { SCALING_TITLE } from "../execution/experiment-run.ts";
 import { errorResponse } from "../lib/http.ts";
 import { checkRate } from "../lib/ratelimit.ts";
 import { withRetry } from "../lib/retry.ts";
@@ -38,10 +38,7 @@ const TITLES: Record<AnyExperimentId, Localized> = {
   "t4.4": { uk: "Таблиця 4.4 — 2D хвиля", en: "Table 4.4 — 2D damped wave" },
   "t4.6": { uk: "Таблиця 4.6 — адаптивна сітка", en: "Table 4.6 — adaptive mesh" },
   optics: { uk: "Оптика багатошарових структур (TMM)", en: "Multilayer optics (TMM)" },
-  scaling: {
-    uk: "Масштабування, таблиця 4.5 (віртуальний кластер)",
-    en: "Scaling, table 4.5 (virtual cluster)",
-  },
+  scaling: SCALING_TITLE,
 };
 
 function codeVersion(env: Env): string {
@@ -54,68 +51,6 @@ async function sha(text: string): Promise<string> {
     .slice(0, 6)
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-}
-
-/** The virtual-cluster scaling study shaped like an experiment (all numbers simulated). */
-function scalingExperiment(repeat: number): ExperimentResult {
-  const t0 = Date.now();
-  const procs = [1, 2, 4, 8, 16, 32];
-  const col = (
-    key: string,
-    uk: string,
-    en: string,
-    source: "computed" | "thesis" = "computed",
-  ) => ({
-    key,
-    label: { uk, en },
-    source,
-  });
-  const tables = SCENARIO_KINDS.map((kind) => {
-    const study = scalingStudy(kind, procs);
-    const ref = THESIS_TABLE_4_5.rows[kind];
-    return {
-      id: `scaling-${kind}`,
-      title: { uk: `Сценарій: ${study.label}`, en: `Scenario: ${study.label}` },
-      columns: [
-        col("mode", "Режим", "Mode"),
-        col("p", "p", "p"),
-        col("time", "T(p), симульований", "T(p), simulated"),
-        col("speedup", "Прискорення", "Speedup"),
-        col("efficiency", "Ефективність", "Efficiency"),
-        col("loadBalance", "Балансування", "Load balance"),
-        col("commImbalance", "Дисбаланс комунікацій", "Comm. imbalance"),
-        col(
-          "reportedInThesis",
-          "Значення з дисертації (p = 16)",
-          "Reported in thesis (p = 16, reference only)",
-          "thesis",
-        ),
-      ],
-      rows: study.rows.map((r) => ({
-        mode: r.mode,
-        p: r.p,
-        time: r.time,
-        speedup: r.speedup,
-        efficiency: r.efficiency,
-        loadBalance: r.loadBalance,
-        commImbalance: r.commImbalance,
-        simulated: true,
-        reportedInThesis: r.p === THESIS_TABLE_4_5.p ? ref[r.mode] : null,
-      })),
-    };
-  });
-  return {
-    experiment: "scaling" as unknown as ExperimentResult["experiment"],
-    title: TITLES.scaling,
-    thesisRef: "Table 4.5, fig. 4.11",
-    tables,
-    summary: { simulated: true, processors: procs, repeat },
-    extras: {},
-    notes: [
-      "All numbers come from the virtual-cluster discrete-event simulation (simulated seconds), never from real parallel runs.",
-    ],
-    wallTimeMs: Date.now() - t0,
-  };
 }
 
 interface CacheRow {
@@ -186,10 +121,16 @@ export const experiments = new Hono<{ Bindings: Env }>()
       if (!pending) {
         pending = (async () => {
           const t0 = Date.now();
-          const result =
-            id === "scaling"
-              ? scalingExperiment(repeat)
-              : await runExperiment(id, {}, { summary: !full, repeat });
+          // Computed behind the binding; the awaited round trip is the only duration this isolate can
+          // observe (its own clock stands still while a synchronous experiment runs elsewhere).
+          const { value, ms } = await timedRoundTrip(() =>
+            subtaskRpc(c.env).experiment({ id, repeat, full }),
+          );
+          const result: ExperimentResult = {
+            ...value,
+            wallTimeMs: ms,
+            wallTimeSource: "edge-roundtrip",
+          };
           const body = JSON.stringify(result);
           await withRetry(() =>
             c.env.BLOBS.put(blobKey, body, { httpMetadata: { contentType: "application/json" } }),
