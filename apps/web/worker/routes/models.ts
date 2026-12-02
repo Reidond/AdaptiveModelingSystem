@@ -101,10 +101,13 @@ function depthSweepAsModel(report: unknown) {
     bestDepth?: number;
     rows: { hiddenLayers: number; testLoss: number }[];
   };
-  const best = r.rows.reduce((b, x) => (x.testLoss < b.testLoss ? x : b), r.rows[0] ?? {
-    hiddenLayers: 0,
-    testLoss: 0,
-  });
+  const best = r.rows.reduce(
+    (b, x) => (x.testLoss < b.testLoss ? x : b),
+    r.rows[0] ?? {
+      hiddenLayers: 0,
+      testLoss: 0,
+    },
+  );
   return {
     name: "depth-sweep",
     training: {
