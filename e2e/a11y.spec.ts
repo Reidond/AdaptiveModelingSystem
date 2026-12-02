@@ -107,6 +107,9 @@ test.describe("axe: no serious or critical violations", () => {
           );
           // Charts are lazy chunks: audit the page with its charts drawn.
           await page.waitForLoadState("networkidle");
+          // The New-task preview is requested after a debounce: its Start button turns from disabled to enabled
+          // (a colour transition) when the server's answer arrives — audit the settled state.
+          if (route === "/new") await expect(page.getByTestId("start-run")).toBeEnabled();
           await expectNoSeriousViolations(page, route);
         }
       });
