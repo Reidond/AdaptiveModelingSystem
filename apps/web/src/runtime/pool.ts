@@ -5,6 +5,7 @@
  */
 import type { MethodId, MethodParams, ModelResult, ProblemSpec, Subtask } from "@ams/core";
 import type { SolverMode } from "../../shared/api.ts";
+import { handleChallenge } from "../lib/challenge.ts";
 import type { PoolRequest, PoolResponse } from "./protocol.ts";
 
 export interface PoolJob {
@@ -58,6 +59,10 @@ export class SubtaskPool {
   }
 
   private onMessage(slotIndex: number, m: PoolResponse): void {
+    if (m.type === "challenge") {
+      handleChallenge(); // a worker cannot reload the page: it asked us to
+      return;
+    }
     const p = this.pending.get(m.id);
     const slot = this.slots[slotIndex];
     if (!p || !slot) return;

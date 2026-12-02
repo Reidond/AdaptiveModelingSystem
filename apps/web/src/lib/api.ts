@@ -24,6 +24,8 @@ import type {
   TrainStarted,
 } from "../../shared/api.ts";
 
+import { guardedFetch } from "./challenge.ts";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -43,7 +45,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { headers: { accept: "application/json" }, ...init });
+  const res = await guardedFetch(path, { headers: { accept: "application/json" }, ...init });
   const text = await res.text();
   let json: unknown;
   try {

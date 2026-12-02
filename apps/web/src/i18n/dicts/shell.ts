@@ -41,6 +41,9 @@ export const uk = {
   "common.reported": "Наведено в тезі (лише довідка)",
   "common.notFound": "Не знайдено",
   "common.loadError": "Не вдалося завантажити дані.",
+  "challenge.title": "Перевірку безпеки потрібно пройти знову",
+  "challenge.manual":
+    "Термін дії перевірки безпеки Cloudflare минув, а сторінку вже було щойно оновлено. Оновіть її вручну (F5 або Ctrl+R / ⌘R) і повторіть дію.",
   "common.page": "Сторінка",
   "common.pageNav": "Сторінки",
   "common.prev": "Назад",
@@ -188,6 +191,9 @@ export const en: Record<keyof typeof uk, string> = {
   "common.reported": "Reported in thesis (reference only)",
   "common.notFound": "Not found",
   "common.loadError": "Could not load the data.",
+  "challenge.title": "The security check has to be passed again",
+  "challenge.manual":
+    "The Cloudflare security check has expired and the page was only just reloaded. Reload it manually (F5 or Ctrl+R / ⌘R) and repeat the action.",
   "common.page": "Page",
   "common.pageNav": "Pages",
   "common.prev": "Previous",
