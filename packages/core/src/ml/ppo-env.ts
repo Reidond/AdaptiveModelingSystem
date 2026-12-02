@@ -394,7 +394,9 @@ export class RolloutController implements DxController {
         const vNext = hasNext ? ((next as StepRecord).values[si] as number) : 0;
         const aNext = hasNext ? ((nextAdv as Float64Array)[si] as number) : 0;
         const delta =
-          (s.reward[i] as number) * (opt.rewardScale ?? 1) + opt.gamma * vNext - (s.values[i] as number);
+          (s.reward[i] as number) * (opt.rewardScale ?? 1) +
+          opt.gamma * vNext -
+          (s.values[i] as number);
         a[i] = delta + opt.gamma * opt.lambda * aNext;
       }
     }

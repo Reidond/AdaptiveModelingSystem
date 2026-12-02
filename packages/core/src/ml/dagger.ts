@@ -9,25 +9,12 @@
  * re-fitted by (class-weighted, label-smoothed) cross-entropy.
  */
 import type { CellAction, DxController, MeshState } from "../solvers/controller.ts";
-import { decodeF32, encodeF32 } from "./codec.ts";
 import { runP3 } from "../solvers/p3.ts";
-import {
-  adamStep,
-  type AdamConfig,
-  clipGradNorm,
-  DEFAULT_ADAM,
-  type Mlp,
-  newAdam,
-} from "./mlp.ts";
-import { OracleDxController, type OracleConfig, resolveOracle } from "./oracle.ts";
+import { decodeF32, encodeF32 } from "./codec.ts";
+import { type AdamConfig, adamStep, clipGradNorm, DEFAULT_ADAM, type Mlp, newAdam } from "./mlp.ts";
+import { type OracleConfig, OracleDxController, resolveOracle } from "./oracle.ts";
 import { POLICY_ACTIONS, POLICY_FEATURES, policyFeatures, softmax3 } from "./policy.ts";
-import {
-  computeReference,
-  type EnvConfig,
-  sampleTask,
-  taskSpec,
-  type P3Task,
-} from "./ppo-env.ts";
+import { computeReference, type EnvConfig, type P3Task, sampleTask, taskSpec } from "./ppo-env.ts";
 import { Rng } from "./rng.ts";
 
 export interface TeacherConfig {
@@ -56,7 +43,7 @@ export interface FitConfig {
 }
 
 export const DEFAULT_FIT: FitConfig = {
-  epochs: 30,
+  epochs: 15,
   lr: 3e-3,
   lrFinal: 0.1,
   smoothing: 0.1,
@@ -200,7 +187,8 @@ export function fitClassifier(
   const adam = newAdam(actor.params.length);
   const p = new Float64Array(3);
   const counts = [0, 0, 0];
-  for (let i = 0; i < n; i++) counts[labels[i] as number] = (counts[labels[i] as number] as number) + 1;
+  for (let i = 0; i < n; i++)
+    counts[labels[i] as number] = (counts[labels[i] as number] as number) + 1;
   const w = counts.map((c) => (c > 0 ? (n / (3 * c)) ** fit.weightPower : 0));
   let acc = 0;
   for (let epoch = range.from; epoch < Math.min(range.to, fit.epochs); epoch++) {

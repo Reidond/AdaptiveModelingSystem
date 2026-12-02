@@ -149,7 +149,8 @@ export class OracleDxController implements DxController {
         const pa = idx((cells[lo] as CellState).x0);
         const pb = idx((cells[hi] as CellState).x1);
         parent = interpolationError(uNext, pa, pb) / normNext;
-        if (cfg.signal === "both") parent = Math.max(parent, (err[i] as number) + (err[sib] as number));
+        if (cfg.signal === "both")
+          parent = Math.max(parent, (err[i] as number) + (err[sib] as number));
       }
       if (parent < coarsenTol && measure(sib) <= cfg.refineTol) out[i] = "coarsen";
     }

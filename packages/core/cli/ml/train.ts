@@ -23,16 +23,16 @@ import {
   depthSweepReport,
   finalizePpo,
   fitMlp,
-  type PreparedCache,
-  trainPpoLocal,
   type KnowledgeRecord,
   KnowledgeRecordSchema,
   type MlModelFile,
+  type PreparedCache,
   predictorMlpConfig,
   predictorModel,
   type TrainKind,
   type TrainProfile,
   trainMlpChunk,
+  trainPpoLocal,
 } from "../../src/index.ts";
 import { CliError, numberFlag, parseArgs, print } from "../intelligence/shared.ts";
 
@@ -113,7 +113,10 @@ export async function train(args: string[]): Promise<number> {
     if (patch !== undefined) {
       const raw = patch.startsWith("@") ? readFileSync(patch.slice(1), "utf8") : patch;
       try {
-        mergeInto(cfg as unknown as Record<string, unknown>, JSON.parse(raw) as Record<string, unknown>);
+        mergeInto(
+          cfg as unknown as Record<string, unknown>,
+          JSON.parse(raw) as Record<string, unknown>,
+        );
       } catch (e) {
         throw new CliError("usage", `--config: ${(e as Error).message}`);
       }

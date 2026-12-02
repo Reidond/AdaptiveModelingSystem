@@ -4,8 +4,9 @@
  *
  * Splits (disjoint by construction): training tasks draw `seed ∈ [1, 100 000]` from the trainer RNG
  * (`sampleTask`); the `validation` split (checkpoint selection) uses seeds from 100 001 and the
- * `test` split (the reported numbers) seeds from 200 001, on grids of material contrasts that differ
- * between the two. Every split is profiles A–D × contrasts × noise seeds, the remaining k(x)
+ * `test` split (the reported numbers of every training run) seeds from 200 001, on grids of material
+ * contrasts that differ between the two; the `confirm` split (seeds from 300 001) was not looked at while
+ * the recipe was being developed and is scored once for the frozen recipe. Every split is profiles A–D × contrasts × noise seeds, the remaining k(x)
  * parameters are drawn from a fixed per-task stream in the training ranges (in-distribution).
  *
  * Scores per task: the reward of SPEC §5.2 with the thesis normalisation, `−(α·L2 + β·cost)` with
@@ -30,7 +31,7 @@ import { Rng } from "./rng.ts";
 
 // ───────────────────────────── held-out task sets ─────────────────────────────
 
-export type TaskSplit = "validation" | "test";
+export type TaskSplit = "validation" | "test" | "confirm";
 
 /** Seeds of the trainer's own tasks are `1 + rng.int(100000)`; the held-out splits start above. */
 export const TRAIN_SEED_MAX = 100_000;
@@ -38,6 +39,8 @@ export const TRAIN_SEED_MAX = 100_000;
 const SPLITS: Record<TaskSplit, { base: number; contrasts: number[]; seeds: number }> = {
   validation: { base: 100_000, contrasts: [5, 16], seeds: 2 },
   test: { base: 200_000, contrasts: [4, 10, 25], seeds: 4 },
+  // Untouched while the recipe was developed: scored once, for the frozen recipe (docs/ML.md).
+  confirm: { base: 300_000, contrasts: [3.5, 7, 14, 28], seeds: 3 },
 };
 
 const PROFILES = ["A", "B", "C", "D"] as const;
@@ -187,7 +190,8 @@ export function scoreController(
         if (uRef) {
           const onRef = interpOnto(x, u, ref.x);
           let s = 0;
-          for (let i = 0; i < onRef.length; i++) s += ((onRef[i] as number) - (uRef[i] as number)) ** 2;
+          for (let i = 0; i < onRef.length; i++)
+            s += ((onRef[i] as number) - (uRef[i] as number)) ** 2;
           const rel = Math.sqrt(s / Math.max(ref.norm2[j] as number, 1e-300));
           timeAvg += ((t - prevT) / T) * rel;
         }
@@ -295,13 +299,19 @@ export function reportOf(
   };
   if (heuristic) {
     report.vsHeuristic = {
-      reward: pairedDelta(col(rows, (s) => s.reward), col(heuristic, (s) => s.reward)),
+      reward: pairedDelta(
+        col(rows, (s) => s.reward),
+        col(heuristic, (s) => s.reward),
+      ),
       rewardTimeAvg: pairedDelta(
         col(rows, (s) => s.rewardTimeAvg),
         col(heuristic, (s) => s.rewardTimeAvg),
       ),
       // "a − b" with a = heuristic: positive when the controller has the *lower* error.
-      l2Percent: pairedDelta(col(heuristic, (s) => s.l2Percent), col(rows, (s) => s.l2Percent)),
+      l2Percent: pairedDelta(
+        col(heuristic, (s) => s.l2Percent),
+        col(rows, (s) => s.l2Percent),
+      ),
       nodeStepRatio: pairedDelta(
         col(rows, (s) => s.nodeStepRatio),
         col(heuristic, (s) => s.nodeStepRatio),

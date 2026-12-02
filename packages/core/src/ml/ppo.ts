@@ -13,7 +13,6 @@
 import { runP3 } from "../solvers/p3.ts";
 import { decodeF64, encodeF64 } from "./codec.ts";
 import { DEFAULT_FIT, type TeacherConfig } from "./dagger.ts";
-import type { ControllerReport } from "./rl-eval.ts";
 import {
   type AdamConfig,
   type AdamState,
@@ -48,6 +47,7 @@ import {
   thesisTaskSpec,
   type ValueNorm,
 } from "./ppo-env.ts";
+import type { ControllerReport } from "./rl-eval.ts";
 import { Rng, type RngState } from "./rng.ts";
 
 export interface PpoConfig {
@@ -77,6 +77,12 @@ export interface PpoConfig {
   warmStart: { enabled: boolean; tasks: number; epochs: number; cellsPerDecision: number };
   /** Privileged-oracle teacher distilled into the policy with DAgger (M3e); runs after the BC start. */
   teacher: TeacherConfig;
+  /**
+   * The start policy's logits are multiplied by this before PPO (greedy actions unchanged): a policy
+   * fitted with label smoothing samples ≈ 10 % random actions, which wrecks the mesh and makes PPO
+   * optimise the noise. 1 = off.
+   */
+  sharpen: number;
   /** KL(π ‖ π_ref) penalty coefficient; π_ref is the policy PPO starts from (BC / distilled). 0 = off. */
   klCoef: number;
   /** Rewards are multiplied by this before GAE (per-cell rewards are ~1e-7). */
@@ -112,8 +118,8 @@ export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig
     epochs: 4,
     minibatch: 256,
     maxGradNorm: 0.5,
-    criticWarmupIterations: 6,
-    iterations: 100,
+    criticWarmupIterations: 4,
+    iterations: 20,
     tasksPerIteration: 12,
     episodesPerTask: 2,
     samplesPerEpisode: 1200,
@@ -123,17 +129,18 @@ export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig
     teacher: {
       enabled: true,
       oracle: { signal: "rep", refineTol: 2e-7, coarsenRatio: 256, lookahead: 1 },
-      rounds: 5,
-      tasksPerRound: 24,
-      teacherMix: [1, 0.5, 0.25, 0],
-      perDecision: 60,
+      rounds: 3,
+      tasksPerRound: 16,
+      teacherMix: [1, 0.5, 0],
+      perDecision: 20,
       fit: { ...DEFAULT_FIT },
     },
-    klCoef: 0.2,
+    sharpen: 3,
+    klCoef: 1,
     rewardScale: 1e5,
     lrSchedule: { kind: "cosine", final: 0.1 },
     criticWarmupEpochs: 8,
-    validation: { tasks: 16, every: 10 },
+    validation: { tasks: 16, every: 5 },
     residualMargins: [0.2, 0.4, 0.6, 0.8],
     testTasks: 48,
   };
@@ -213,7 +220,13 @@ export interface HeldOutReport {
   policy: ControllerReport;
   heuristic: ControllerReport;
   coarse: ControllerReport;
-  selected: { stage: string; iteration: number; margin: number; validationReward: number; validationDelta: number };
+  selected: {
+    stage: string;
+    iteration: number;
+    margin: number;
+    validationReward: number;
+    validationDelta: number;
+  };
   /** The policy's paired reward difference to the heuristic has a 95 % CI above 0. */
   beatsHeuristic: boolean;
 }
@@ -502,7 +515,8 @@ export function ppoUpdate(
           for (let k = 0; k < 3; k++) {
             klState +=
               (p[k] as number) *
-              (Math.log(Math.max(p[k] as number, 1e-12)) - Math.log(Math.max(q[k] as number, 1e-12)));
+              (Math.log(Math.max(p[k] as number, 1e-12)) -
+                Math.log(Math.max(q[k] as number, 1e-12)));
           }
           klRef += klState;
         }
@@ -703,6 +717,7 @@ export function exportPpoModel(
         episodesPerTask: state.config.episodesPerTask,
         warmStart: state.config.warmStart,
         teacher: state.config.teacher,
+        sharpen: state.config.sharpen,
         klCoef: state.config.klCoef,
         rewardScale: state.config.rewardScale,
         lrSchedule: state.config.lrSchedule,
@@ -735,7 +750,9 @@ export function exportPpoModel(
 }
 
 const fmtCi = (d: { mean: number; ci95: [number, number] } | undefined): string =>
-  d ? `${d.mean.toExponential(2)} (95 % CI ${d.ci95[0].toExponential(2)} … ${d.ci95[1].toExponential(2)})` : "n/a";
+  d
+    ? `${d.mean.toExponential(2)} (95 % CI ${d.ci95[0].toExponential(2)} … ${d.ci95[1].toExponential(2)})`
+    : "n/a";
 
 /** Per-task rows dropped: the summary that travels with the model file. */
 function heldOutSummary(h: HeldOutReport): unknown {
@@ -810,7 +827,10 @@ export function deserializePpo(j: Json): PpoState {
     adamCritic: { t: c.t, m: decodeF64(c.m), v: decodeF64(c.v) },
     refActor: typeof j.refActor === "string" ? decodeF64(j.refActor) : null,
     best: j.best
-      ? { ...(j.best as unknown as Checkpoint), actor: decodeF64((j.best as { actor: string }).actor) }
+      ? {
+          ...(j.best as unknown as Checkpoint),
+          actor: decodeF64((j.best as { actor: string }).actor),
+        }
       : null,
     daggerRound: (j.daggerRound as number | undefined) ?? 0,
     valHeuristic: (j.valHeuristic as number[] | null | undefined) ?? null,

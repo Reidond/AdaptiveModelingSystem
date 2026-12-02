@@ -12,12 +12,8 @@
  */
 import { collectDagger, type DaggerBatch, fitClassifier, mergeDagger } from "./dagger.ts";
 import { Mlp } from "./mlp.ts";
-import {
-  MODEL_FORMAT,
-  MODEL_VERSION,
-  type MlModelFile,
-  packNetwork,
-} from "./model.ts";
+import { type MlModelFile, MODEL_FORMAT, MODEL_VERSION, packNetwork } from "./model.ts";
+import { PPOPolicyController } from "./policy.ts";
 import {
   actorSizes,
   type Checkpoint,
@@ -28,7 +24,6 @@ import {
   ppoIteration,
   warmStart,
 } from "./ppo.ts";
-import { PPOPolicyController } from "./policy.ts";
 import { PRODUCTION_ENV } from "./ppo-env.ts";
 import {
   HEURISTIC_ENTRY,
@@ -51,7 +46,11 @@ const meanOf = (v: readonly number[]): number =>
   v.length === 0 ? 0 : v.reduce((a, b) => a + b, 0) / v.length;
 
 /** The inference controller of an actor (through the f32 model format, as it would be shipped). */
-export function actorController(actor: Float64Array, cfg: PpoConfig, margin: number): PPOPolicyController {
+export function actorController(
+  actor: Float64Array,
+  cfg: PpoConfig,
+  margin: number,
+): PPOPolicyController {
   const mlp = new Mlp({ sizes: actorSizes(cfg), activation: "tanh" }, actor);
   const model: MlModelFile = {
     format: MODEL_FORMAT,
@@ -173,10 +172,20 @@ export function fitStudent(
   return acc;
 }
 
-/** Starts PPO from the best checkpoint so far; the KL anchor is that same policy. */
+/** Scales the actor's logits by `factor` (last layer weights and biases); the greedy action is unchanged. */
+export function sharpenActor(actor: Float64Array, cfg: PpoConfig, factor: number): Float64Array {
+  const sizes = actorSizes(cfg);
+  const hidden = sizes[sizes.length - 2] as number;
+  const last = hidden * 3 + 3;
+  const out = Float64Array.from(actor);
+  for (let i = out.length - last; i < out.length; i++) out[i] = (out[i] as number) * factor;
+  return out;
+}
+
+/** Starts PPO from the best checkpoint so far (sharpened); the KL anchor is that same policy. */
 export function startPpo(state: PpoState): void {
-  const start = state.best?.actor ?? state.actor;
-  state.actor = Float64Array.from(start);
+  const start = sharpenActor(state.best?.actor ?? state.actor, state.config, state.config.sharpen);
+  state.actor = start;
   state.refActor = Float64Array.from(start);
 }
 
@@ -193,8 +202,16 @@ export function trainPpoLocal(state: PpoState, hooks: TrainHooks = {}): PpoState
   const checkpoint = (stage: Checkpoint["stage"], iteration: number): void => {
     if (!evaluating) return;
     const rows = scoreActor(cfg, state.actor, 0, undefined, hooks.cache);
-    const rec = recordCheckpoint(state, state.actor, stage, iteration, rows.map((r) => r.reward));
-    log(`checkpoint ${stage} #${iteration}: val reward ${rec.reward.toFixed(5)} (Δ vs heuristic ${rec.delta.toExponential(2)})`);
+    const rec = recordCheckpoint(
+      state,
+      state.actor,
+      stage,
+      iteration,
+      rows.map((r) => r.reward),
+    );
+    log(
+      `checkpoint ${stage} #${iteration}: val reward ${rec.reward.toFixed(5)} (Δ vs heuristic ${rec.delta.toExponential(2)})`,
+    );
   };
 
   if (evaluating) {
@@ -207,9 +224,7 @@ export function trainPpoLocal(state: PpoState, hooks: TrainHooks = {}): PpoState
     let data: DaggerBatch | null = null;
     for (let round = 0; round < cfg.teacher.rounds; round++) {
       const student =
-        round === 0
-          ? null
-          : new Mlp({ sizes: actorSizes(cfg), activation: "tanh" }, state.actor);
+        round === 0 ? null : new Mlp({ sizes: actorSizes(cfg), activation: "tanh" }, state.actor);
       const batch = collectDagger(
         cfg.env,
         cfg.teacher,
@@ -220,7 +235,9 @@ export function trainPpoLocal(state: PpoState, hooks: TrainHooks = {}): PpoState
       );
       data = data ? mergeDagger([data, batch]) : batch;
       const acc = fitStudent(state, data);
-      log(`dagger round ${round + 1}/${cfg.teacher.rounds}: ${data.m} labelled cells, accuracy ${acc.toFixed(4)}`);
+      log(
+        `dagger round ${round + 1}/${cfg.teacher.rounds}: ${data.m} labelled cells, accuracy ${acc.toFixed(4)}`,
+      );
       checkpoint("dagger", round + 1);
     }
   }
@@ -228,7 +245,9 @@ export function trainPpoLocal(state: PpoState, hooks: TrainHooks = {}): PpoState
   startPpo(state);
   for (let it = 0; it < cfg.iterations; it++) {
     ppoIteration(state);
-    log(`ppo ${state.iteration}/${cfg.iterations} return ${(state.curves.trainReturn ?? []).at(-1)?.toFixed(6)}`);
+    log(
+      `ppo ${state.iteration}/${cfg.iterations} return ${(state.curves.trainReturn ?? []).at(-1)?.toFixed(6)}`,
+    );
     if (state.iteration % cfg.validation.every === 0 || state.iteration === cfg.iterations) {
       checkpoint("ppo", state.iteration);
     }

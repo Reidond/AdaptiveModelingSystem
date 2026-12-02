@@ -47,6 +47,7 @@ const BOOLEAN_FLAGS = new Set([
   "correct",
   "help",
   "no-warm-start",
+  "per-task",
 ]);
 
 /** `--key value`, `--key=value` and boolean `--flag`. */

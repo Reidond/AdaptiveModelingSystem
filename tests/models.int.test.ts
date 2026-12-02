@@ -209,6 +209,15 @@ describe.skipIf(!adminToken)("TrainingWorkflow (smoke)", () => {
     const pd = (await call("GET", `/api/models/${policy?.id}`)).json;
     for (const c of ["trainReturn", "entropy", "valueLoss"])
       expect(pd.curves[c].length).toBeGreaterThan(1);
+    // M3e: checkpoints scored on the held-out validation split, the shipped one chosen on it, and a
+    // paired held-out *test* report with CIs — whether it wins is a result, not an assertion.
+    expect(pd.curves.valReward.length).toBeGreaterThan(2);
+    const pm = policy?.metrics ?? {};
+    expect(pm.heldOutTasks).toBeGreaterThan(1);
+    expect(pm.heldOutDeltaCiLo).toBeLessThanOrEqual(pm.heldOutDeltaReward);
+    expect(pm.heldOutDeltaCiHi).toBeGreaterThanOrEqual(pm.heldOutDeltaReward);
+    expect([0, 1]).toContain(pm.beatsHeuristic);
+    expect(pm.validationReward).toBeLessThan(0);
 
     const [sweep] = await modelsOf(runs.sweep);
     expect(sweep?.kind).toBe("depth-sweep");

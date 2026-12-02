@@ -12,23 +12,24 @@
  */
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import {
+  assembleHeldOut,
   concatDatasets,
   costMlpConfig,
   costModel,
   costPlan,
   createMlpTrainer,
   createPpo,
+  type DaggerBatch,
+  type DaggerBatchJson,
   type DataSource,
   type Dataset,
   type DatasetJson,
   type DepthRow,
-  datasetFromJson,
-  datasetToJson,
-  type DaggerBatch,
-  type DaggerBatchJson,
   daggerBatchFromJson,
   daggerBatchToJson,
   daggerSeeds,
+  datasetFromJson,
+  datasetToJson,
   defaultPpoConfig,
   depthConfig,
   depthRow,
@@ -37,7 +38,6 @@ import {
   deserializeMlpTrainer,
   deserializePpo,
   epochsPerChunk,
-  assembleHeldOut,
   finalizePpo,
   fitStudent,
   iterationSeeds,
@@ -63,8 +63,8 @@ import {
   serializePpo,
   splitSize,
   startPpo,
-  teacherMixOf,
   type TrainProfile,
+  teacherMixOf,
   trainMlpChunk,
   warmStart,
 } from "@ams/core";
@@ -405,10 +405,21 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
           const statePath = sk(sv);
           const parts = await Promise.all(
             Array.from({ length: groups }, (_, g) => {
-              const indices = Array.from({ length: count }, (_, i) => i).slice(g * per, (g + 1) * per);
+              const indices = Array.from({ length: count }, (_, i) => i).slice(
+                g * per,
+                (g + 1) * per,
+              );
               return step.do(`${name}:${g}`, STEP, async () => {
-                if (indices.length === 0) return { via: "inline" as const, data: [] as PpoEvalData };
-                const r = await dispatch({ type: "ppo-eval", statePath, what, split, indices, margin });
+                if (indices.length === 0)
+                  return { via: "inline" as const, data: [] as PpoEvalData };
+                const r = await dispatch({
+                  type: "ppo-eval",
+                  statePath,
+                  what,
+                  split,
+                  indices,
+                  margin,
+                });
                 return { via: r.via, data: (r.data ?? []) as PpoEvalData };
               });
             }),
@@ -499,7 +510,9 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
             const merged = await step.do(`ppo:dagger:${round}:merge`, STEP, async () => {
               const batches: DaggerBatch[] = [];
               if (round > 0) {
-                batches.push(daggerBatchFromJson(await getJson<DaggerBatchJson>(env, aggKey(round - 1))));
+                batches.push(
+                  daggerBatchFromJson(await getJson<DaggerBatchJson>(env, aggKey(round - 1))),
+                );
               }
               for (const part of parts) {
                 if (part.m > 0) {

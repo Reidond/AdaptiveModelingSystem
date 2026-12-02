@@ -1,7 +1,7 @@
 /**
  * `ams rl-eval` — the held-out evaluation harness of the P3 Δx controllers (M3e).
  *
- *   ams rl-eval [--split validation|test] [--tasks n] [--model a.json,b.json] [--margins 0.3,0.6]
+ *   ams rl-eval [--split validation|test|confirm] [--tasks n] [--model a.json,b.json] [--margins 0.3,0.6]
  *               [--oracle <json|list>] [--tuned-heuristic "0.05:0.01,0.08:0.02"] [--per-task] [--out file]
  *
  * Runs the heuristic (always), every `--model` policy (plus a residual variant per `--margins`
@@ -47,16 +47,14 @@ function parseJson(text: string, flag: string): unknown {
 export async function rlEval(args: string[]): Promise<number> {
   const p = parseArgs(args);
   const split = (p.flags.get("split") ?? "test") as TaskSplit;
-  if (split !== "validation" && split !== "test") {
-    throw new CliError("usage", "--split must be validation or test");
+  if (split !== "validation" && split !== "test" && split !== "confirm") {
+    throw new CliError("usage", "--split must be validation, test or confirm");
   }
   const count = numberFlag(p, "tasks");
   if (count !== undefined && (!Number.isInteger(count) || count < 1)) {
     throw new CliError("usage", "--tasks must be a positive integer");
   }
-  const env = { ...PRODUCTION_ENV };
-  const steps = numberFlag(p, "steps");
-  if (steps !== undefined) env.steps = steps;
+  const env = PRODUCTION_ENV;
   const entries: ControllerEntry[] = [];
   const warnings: Record<string, string> = {};
 
@@ -68,12 +66,14 @@ export async function rlEval(args: string[]): Promise<number> {
     } catch {
       json = null;
     }
-    for (const margin of [0, ...margins]) {
-      const policy = PPOPolicyController.fromJson(json, { residualMargin: margin });
-      const id = margin > 0 ? `${policy.id}+residual(${margin})` : policy.id;
+    // As shipped (the model file's own residual margin, if any), then each `--margins` override.
+    for (const margin of [undefined, ...margins]) {
+      const policy = policyFor(json, margin);
+      const m = policy.residualMargin;
+      const id = m > 0 ? `${policy.id}+residual(${m})` : policy.id;
       if (policy.warning) warnings[id] = policy.warning;
       entries.push({
-        id: `${file}${margin > 0 ? `#residual${margin}` : ""}`,
+        id: `${file}${margin === undefined ? "" : `#residual${margin}`}`,
         label: id,
         make: () => policyFor(json, margin),
       });
@@ -110,8 +110,7 @@ export async function rlEval(args: string[]): Promise<number> {
   const report = evaluateEntries(prepared, entries, {
     split,
     perTask: p.flags.has("per-task"),
-    onProgress: (done, total, id) =>
-      process.stderr.write(`rl-eval ${done}/${total} ${id}\n`),
+    onProgress: (done, total, id) => process.stderr.write(`rl-eval ${done}/${total} ${id}\n`),
   });
   const out = {
     ...report,
@@ -125,6 +124,6 @@ export async function rlEval(args: string[]): Promise<number> {
   return 0;
 }
 
-function policyFor(json: unknown, margin: number): PPOPolicyController {
-  return PPOPolicyController.fromJson(json, { residualMargin: margin });
+function policyFor(json: unknown, margin: number | undefined): PPOPolicyController {
+  return PPOPolicyController.fromJson(json, margin === undefined ? {} : { residualMargin: margin });
 }
