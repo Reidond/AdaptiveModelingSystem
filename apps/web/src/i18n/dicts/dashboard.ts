@@ -33,7 +33,13 @@ export const uk = {
   "dashboard.nodes": "{n} вузлів",
   "dashboard.waitingStrategy": "Стратегію буде обрано після першого рішення Decision Engine.",
   "dashboard.timeHint":
-    "Тривалість за планом (makespan) за виміряними часами підзадач на призначених ресурсах.",
+    "Тривалість за планом (makespan) за часами підзадач на призначених ресурсах; у браузерному режимі — вимірювання performance.now().",
+  "dashboard.timeEdge": "не вимірюється у Worker",
+  "dashboard.timeEdgeHint":
+    "Годинник Cloudflare Worker не рухається під час обчислень, тому час Edge-запуску не вимірюється; міра роботи — вузли сітки.",
+  "dashboard.f.work": "Робота",
+  "dashboard.workHint":
+    "Σ вузлів сітки, на яких розв'язувано задачу за виконані ітерації (не залежить від апаратури).",
   "dashboard.converged": "досягнуто ε",
   "dashboard.notConverged": "не досягнуто",
   "dashboard.simulatedNote":
@@ -97,7 +103,13 @@ export const en: Record<keyof typeof uk, string> = {
   "dashboard.nodes": "{n} nodes",
   "dashboard.waitingStrategy": "The strategy appears after the Decision Engine's first decision.",
   "dashboard.timeHint":
-    "Planned makespan computed from the measured subtask times on the assigned resources.",
+    "Planned makespan from the subtask times on the assigned resources; in browser mode they are performance.now() measurements.",
+  "dashboard.timeEdge": "not measurable in a Worker",
+  "dashboard.timeEdgeHint":
+    "A Cloudflare Worker's clock does not advance during computation, so the time of an edge run is not measured; the work is shown as mesh nodes instead.",
+  "dashboard.f.work": "Work",
+  "dashboard.workHint":
+    "Σ of the mesh nodes solved over the finished iterations (hardware-independent).",
   "dashboard.converged": "ε reached",
   "dashboard.notConverged": "not reached",
   "dashboard.simulatedNote":

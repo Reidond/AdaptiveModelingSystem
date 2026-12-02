@@ -23,6 +23,7 @@ import {
   NeighboursError,
   NeighboursTable,
   Provenance,
+  TimeNote,
   tierOf,
   useKbFormat,
 } from "./shared.tsx";
@@ -238,6 +239,7 @@ function EfficiencyCard({ record }: { record: KnowledgeRecord }) {
           tone={e.criteria.error ? "ok" : "bad"}
         />
       </div>
+      <TimeNote className="mt-3" />
       <div className="mt-4 flex flex-wrap gap-2" data-testid="record-criteria">
         {flag(e.converged, t("kb.record.converged"))}
         {flag(e.criteria.error, t("kb.record.criteria.error"))}

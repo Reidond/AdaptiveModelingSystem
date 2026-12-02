@@ -171,6 +171,17 @@ test.describe("new task", () => {
       type: string;
     }[];
     expect(events.some((e) => e.type === "browser.work")).toBe(true);
+    // Browser timings are real performance.now() readings: the time chart (not the work chart) is shown,
+    // unless a subtask fell back to the edge, whose clock is not trusted.
+    const rows = (await (await request.get(`/api/runs/${id}/iterations`)).json()).iterations as {
+      execution?: { executedOn: Record<string, number> };
+    }[];
+    const allBrowser = rows.every(
+      (r) => r.execution && Object.keys(r.execution.executedOn).every((k) => k === "browser"),
+    );
+    await expect(page.getByTestId("chart-error-time")).toContainText(
+      allBrowser ? "Похибка та час" : "обсяг роботи",
+    );
   });
 });
 
@@ -195,6 +206,28 @@ test.describe("run page", () => {
     const rows = page.getByTestId("history-row");
     await expect(rows.first()).toBeVisible();
     await expect(page.getByTestId("history-table")).toContainText(/FDM/);
+  });
+
+  test("an edge run shows its work (mesh nodes), never a measured time", async ({ page }) => {
+    await page.goto(`/runs/${p1Run}`);
+    await expect(page.getByTestId("run-page")).toHaveAttribute("data-run-status", "succeeded");
+    // A Worker's clock does not advance during computation: no duration is presented as measured.
+    const results = page.getByTestId("card-results");
+    await expect(results).toContainText("не вимірюється у Worker");
+    await expect(results).toContainText(/Робота/);
+    const chart = page.getByTestId("chart-error-time");
+    await expect(chart).toContainText("обсяг роботи");
+    await openChartData(page, "chart-error-time");
+    const table = page.getByTestId("chart-error-time-table");
+    await expect(table.getByRole("columnheader", { name: /Робота/ })).toBeVisible();
+    await expect(table).not.toContainText("Фактичний час");
+    await page.getByTestId("tab-events").click();
+    await page
+      .getByTestId("event-filter")
+      .getByText(/Усі|All/)
+      .click();
+    await expect(page.getByTestId("event-log")).toContainText("час не вимірюється у Worker");
+    await expect(page.getByTestId("event-log")).not.toContainText(/виконана \([\w-]+, [\d.,]+ мс\)/);
   });
 
   test("the thesis demo run is labelled simulated and shows decomposition cells", async ({

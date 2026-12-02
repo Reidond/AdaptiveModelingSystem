@@ -64,7 +64,15 @@ export const uk = {
     "Спостережена та прогнозована похибка; логарифмічна шкала, бо відношення на перших ітераціях може сягати ×10² … ×10¹²",
   "run.chart.waiting": "Дані з'являться після першої виконаної ітерації.",
   "run.timeNote":
-    "«Час (план)» — makespan за виміряними часами підзадач; «Фактичний час» — вимірювання координатора навколо запитів. Годинник Worker рухається лише на операціях вводу-виводу, тому час дрібних підзадач може бути близьким до нуля.",
+    "«Час (план)» — makespan за часами підзадач, які виміряв performance.now() у вкладці браузера; «Фактичний час» — вимірювання навколо запитів до пулу Web Worker.",
+  "run.timeNote.edge":
+    "Час Edge-запуску не вимірюється: годинник Cloudflare Worker не рухається під час обчислень (у production показання ≈ 0), тому замість часу показано обсяг роботи — вузли сітки за ітерацію. Час вимірюється лише у браузерному режимі (performance.now()).",
+  "run.timeNote.simulated":
+    "Запуск використовує демо-розв'язувач: час симульований і не є вимірюванням.",
+  "run.chart.errorWork": "Похибка та обсяг роботи за ітераціями",
+  "run.chart.errorWork.sub":
+    "Похибка — логарифмічна шкала (ліворуч); обсяг роботи, вузлів сітки — стовпці (праворуч); час Edge-запуску не вимірюється",
+  "run.series.work": "Робота (вузлів сітки)",
   "run.chart.decomposition": "Декомпозиція області",
 
   "run.heat.complexity": "Складність ℓ",
@@ -98,6 +106,7 @@ export const uk = {
   "run.event.iterationStart": "Ітерація {k}: {method}, h = {h}, рівень {level}, підзадач — {n}",
   "run.event.subtaskStart": "Ітерація {k}: підзадача {id} → {res}",
   "run.event.subtaskEnd": "Ітерація {k}: підзадача {id} виконана ({on}, {ms} мс)",
+  "run.event.subtaskEndUntimed": "Ітерація {k}: підзадача {id} виконана ({on}, час не вимірюється у Worker)",
   "run.event.subtaskFail": "Ітерація {k}: підзадача {id} — помилка {err}",
   "run.event.iterationEnd": "Ітерація {k} завершена: похибка {err}, критерії не виконано",
   "run.event.iterationEndOk": "Ітерація {k} завершена: похибка {err}, критерії виконано",
@@ -218,7 +227,15 @@ export const en: Record<keyof typeof uk, string> = {
     "Observed and forecast error; log scale because the ratio on early iterations can reach ×10² … ×10¹²",
   "run.chart.waiting": "Data appears after the first completed iteration.",
   "run.timeNote":
-    "“Time (planned)” is the makespan computed from the measured subtask times; “Wall time” is the coordinator's measurement around the requests. A Worker's clock only advances at I/O, so very small subtasks can read close to zero.",
+    "“Time (planned)” is the makespan computed from subtask times measured by performance.now() in the browser tab; “Wall time” is the measurement around the Web Worker pool requests.",
+  "run.timeNote.edge":
+    "The time of an edge run is not measured: a Cloudflare Worker's clock does not advance during computation (readings in production are ≈ 0), so the work done is shown instead — mesh nodes per iteration. Time is measured only in browser mode (performance.now()).",
+  "run.timeNote.simulated":
+    "This run uses the demo solver: the time is simulated, not a measurement.",
+  "run.chart.errorWork": "Error and work per iteration",
+  "run.chart.errorWork.sub":
+    "Error — log scale (left); work, mesh nodes — bars (right); the time of an edge run is not measured",
+  "run.series.work": "Work (mesh nodes)",
   "run.chart.decomposition": "Domain decomposition",
 
   "run.heat.complexity": "Complexity ℓ",
@@ -252,6 +269,7 @@ export const en: Record<keyof typeof uk, string> = {
   "run.event.iterationStart": "Iteration {k}: {method}, h = {h}, level {level}, {n} subtasks",
   "run.event.subtaskStart": "Iteration {k}: subtask {id} → {res}",
   "run.event.subtaskEnd": "Iteration {k}: subtask {id} done ({on}, {ms} ms)",
+  "run.event.subtaskEndUntimed": "Iteration {k}: subtask {id} done ({on}, time not measurable in a Worker)",
   "run.event.subtaskFail": "Iteration {k}: subtask {id} failed {err}",
   "run.event.iterationEnd": "Iteration {k} finished: error {err}, criteria not met",
   "run.event.iterationEndOk": "Iteration {k} finished: error {err}, criteria met",

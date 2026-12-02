@@ -46,8 +46,14 @@ amplitude + field, P5 T/R/A spectra, n(z) and the |E(z,λ)| map — and says so 
 
 ## Honesty and accessibility rules
 
-* Simulated numbers (demo solver, virtual cluster) carry a `simulated` badge; GPU is `n/a`, never a number; times are
-  labelled (planned makespan vs measured wall time) and a Worker's ~0 ms readings are never presented as speed claims.
+* Simulated numbers (demo solver, virtual cluster) carry a `simulated` badge; GPU is `n/a`, never a number.
+* **Clocks are labelled by their source** (`features/run/clock.ts`). Browser-pool timings are real `performance.now()`
+  readings and are shown as durations. A Cloudflare Worker's clock does not advance during computation (production
+  edge timings are always ≈ 0), so the time of an edge run is *not measurable*: the Д1 card says so and shows the work
+  (Σ mesh nodes), the Д3 chart plots the work per iteration instead of time (and its table has no time columns), the
+  event log omits subtask durations, and KB/experiment times below the clock resolution (0.01 ms) read "n/a" / "<1 ms"
+  with a note. Work units (node-steps, cost ratio) are the primary measure on the experiment pages. No chart has an
+  edge wall time on its y-axis.
 * Errors and predictor ratios (×10²…×10¹²) are plotted on log axes and the chart says "log scale".
 * axe (WCAG 2 A/AA, 2.1 AA) has no serious/critical violations on any page in both themes and both languages; keyboard
   accessible (skip link, focus moves to the page on route change, scrollable regions are focusable); responsive down to

@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useLocation, useParams } from "react-router";
 import { PageSkeleton } from "../components/Layout.tsx";
+import { rowsClock } from "../features/run/clock.ts";
 import { displayIteration, isLive, latestOk } from "../features/run/derive.ts";
 import { EventLog } from "../features/run/EventLog.tsx";
 import { HistoryTable, Timeline } from "../features/run/History.tsx";
@@ -198,7 +199,7 @@ export function RunPage() {
         <TabPanel value="monitoring">
           <div className="grid gap-4">
             <div className="grid gap-4 lg:grid-cols-2">
-              <ErrorTimeChart rows={rows} />
+              <ErrorTimeChart rows={rows} clock={rowsClock(rows, data)} />
               <UtilizationChart rows={rows} />
             </div>
             <ForecastChart rows={rows} />

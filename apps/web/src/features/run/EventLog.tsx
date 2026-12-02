@@ -55,12 +55,19 @@ export function eventText(
     case "subtask.end":
       return {
         text: e.ok
-          ? t("run.event.subtaskEnd", {
-              k: e.iteration + 1,
-              id: e.subtaskId,
-              on: e.executedOn,
-              ms: e.wallMs === undefined ? t("common.none") : fmt.sig(e.wallMs, 3),
-            })
+          ? e.executedOn === "browser" && e.wallMs !== undefined
+            ? t("run.event.subtaskEnd", {
+                k: e.iteration + 1,
+                id: e.subtaskId,
+                on: e.executedOn,
+                ms: fmt.sig(e.wallMs, 3),
+              })
+            : // Only the browser pool has a real clock; a Worker's reading (≈ 0) is not a duration.
+              t("run.event.subtaskEndUntimed", {
+                k: e.iteration + 1,
+                id: e.subtaskId,
+                on: e.executedOn,
+              })
           : t("run.event.subtaskFail", {
               k: e.iteration + 1,
               id: e.subtaskId,

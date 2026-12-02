@@ -3,6 +3,7 @@ import type { KnowledgeRecord, StrategyTier } from "@ams/core";
 import { Link } from "react-router";
 import type { KbNeighboursResponse } from "../../../shared/api.ts";
 import { useI18n } from "../../i18n/index.tsx";
+import { CLOCK_FLOOR_MS } from "../../features/run/clock.ts";
 import { ApiError } from "../../lib/api.ts";
 import { Badge, SimulatedBadge, TierBadge } from "../../ui/Badge.tsx";
 import { type Column, DataTable } from "../../ui/DataTable.tsx";
@@ -24,10 +25,24 @@ export const recordHref = (id: string): string => `/knowledge-base/${encodeURICo
 export function useKbFormat() {
   const { t, fmt } = useI18n();
   return {
-    time: (x: number | null | undefined) => fmt.ms(x, { ms: t("kb.unit.ms"), s: t("kb.unit.s") }),
+    // A reading under the clock resolution is what a Worker's frozen clock reports (≈ 0): not a duration.
+    time: (x: number | null | undefined) =>
+      x !== null && x !== undefined && x < CLOCK_FLOOR_MS
+        ? t("kb.time.untimed")
+        : fmt.ms(x, { ms: t("kb.unit.ms"), s: t("kb.unit.s") }),
     error: (x: number | null | undefined) => fmt.sig(x, 3),
     complexity: (x: number | null | undefined) => fmt.fixed(x, 3),
   };
+}
+
+/** Why a time can read "n/a": edge timings are not measurable in a Worker. */
+export function TimeNote({ className = "mt-2" }: { className?: string }) {
+  const { t } = useI18n();
+  return (
+    <p className={`${className} m-0 text-xs text-muted`} data-testid="kb-time-note">
+      {t("kb.timeNote")}
+    </p>
+  );
 }
 
 /** Link to a record: the id is long, so it is truncated visually and kept whole in the DOM. */
@@ -198,15 +213,18 @@ export function NeighboursTable({
     },
   ];
   return (
-    <DataTable
-      caption={t("kb.nb.caption")}
-      columns={columns}
-      rows={neighbours}
-      getKey={(n) => n.record.id}
-      testId={testId}
-      rowTestId="neighbour-row"
-      dense
-      empty={t("kb.nb.empty")}
-    />
+    <>
+      <DataTable
+        caption={t("kb.nb.caption")}
+        columns={columns}
+        rows={neighbours}
+        getKey={(n) => n.record.id}
+        testId={testId}
+        rowTestId="neighbour-row"
+        dense
+        empty={t("kb.nb.empty")}
+      />
+      <TimeNote />
+    </>
   );
 }

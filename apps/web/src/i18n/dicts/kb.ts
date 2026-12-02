@@ -26,6 +26,9 @@ export const uk = {
   "kb.models.costModel": "модель вартості",
   "kb.models.controller": "контролер",
   "kb.models.heuristic": "евристика",
+  "kb.time.untimed": "н/д",
+  "kb.timeNote":
+    "«н/д» — час менший за роздільність годинника: годинник Cloudflare Worker не рухається під час обчислень, тому час Edge-запусків не вимірюється. Час браузерних запусків вимірює performance.now().",
   "kb.unit.ms": "мс",
   "kb.unit.s": "с",
   "kb.unit.mb": "МБ",
@@ -150,6 +153,9 @@ export const en: Record<keyof typeof uk, string> = {
   "kb.models.costModel": "cost model",
   "kb.models.controller": "controller",
   "kb.models.heuristic": "heuristic",
+  "kb.time.untimed": "n/a",
+  "kb.timeNote":
+    "“n/a” — a time below the clock resolution: a Cloudflare Worker's clock does not advance during computation, so the time of edge runs is not measured. The time of browser runs is measured by performance.now().",
   "kb.unit.ms": "ms",
   "kb.unit.s": "s",
   "kb.unit.mb": "MB",

@@ -84,7 +84,7 @@ export const uk = {
   "experiments.serverNotes": "Примітки розв'язувача",
   "experiments.serverNotes.lead": "Дослівно з відповіді сервера (англійською):",
   "experiments.timingNote":
-    "Час — показання годинника Worker на сервері (роздільність ≈ 1 мс); значення менше 1 мс показано як «<1 мс» і не є твердженням про швидкість. Апаратно-незалежна міра вартості — вузло-кроки.",
+    "Час — показання годинника Worker на сервері: у production він не рухається під час обчислень, тому такий час не вимірюється; значення менше 1 мс показано як «<1 мс» і не є твердженням про швидкість. Міра вартості — вузло-кроки та відношення вартості (не залежать від апаратури).",
   "experiments.browserNote":
     "Профілі розв'язків відсутні у відповіді API; їх обчислюють у вашому браузері (Web Worker) тими самими розв'язувачами @ams/core.",
   "experiments.profilesError": "Не вдалося обчислити профілі в браузері.",
@@ -371,7 +371,7 @@ export const uk = {
   "experiments.note.t43.3":
     "Масштаб k₀, початкова умова (три гауссові імпульси) і профіль D (випадковий, фіксоване зерно) — наш вибір; адаптивний Δx лежить у [L/2048, L/256]. Рядок «рівномірна з тим самим числом вузлів» додано нами.",
   "experiments.note.t43.4":
-    "Час виміряно в Worker, у мілісекундах; прискорення за часом показано лише коли обидва часи ≥ 1 мс. Надійніша міра — виграш у вузло-кроках.",
+    "Час — показання годинника Worker (у production він не рухається під час обчислень, тож це не вимірювання); прискорення за часом показано лише коли обидва часи ≥ 1 мс. Міра вартості — виграш у вузло-кроках.",
   "experiments.note.t44.1":
     "Показано модальну амплітуду початкової моди sin(πx)sin(πy) проти точного демпфованого розв'язку (c = 0,5, γ = 0,5): вона монотонно спадає від {a0} (t = {t0}) до {a1} (t = {t1}). Крива з тези не випливає з u_tt + γu_t = c²Δu для власної моди.",
   "experiments.note.t44.2":
@@ -488,7 +488,7 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.serverNotes": "Solver notes",
   "experiments.serverNotes.lead": "Verbatim from the server response (English):",
   "experiments.timingNote":
-    "Times are readings of the Worker clock on the server (resolution ≈ 1 ms); values below 1 ms are shown as “<1 ms” and are not a speed claim. The hardware-independent cost measure is node-steps.",
+    "Times are readings of the Worker clock on the server: in production it does not advance during computation, so such times are not measured; values below 1 ms are shown as “<1 ms” and are not a speed claim. The cost measure is node-steps and the cost ratio (hardware-independent).",
   "experiments.browserNote":
     "Solution profiles are not part of the API response; they are computed in your browser (Web Worker) by the same @ams/core solvers.",
   "experiments.profilesError": "Could not compute the profiles in the browser.",
@@ -773,7 +773,7 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.note.t43.3":
     "The scale k₀, the initial condition (three Gaussian pulses) and profile D (random, fixed seed) are our choices; the adaptive Δx lies in [L/2048, L/256]. The “uniform with the same node count” row is our addition.",
   "experiments.note.t43.4":
-    "Times are measured in a Worker, in milliseconds; speedup by time is shown only when both times are ≥ 1 ms. The more reliable measure is the node-step ratio.",
+    "Times are Worker clock readings (in production the clock does not advance during computation, so they are not measurements); speedup by time is shown only when both times are ≥ 1 ms. The cost measure is the node-step ratio.",
   "experiments.note.t44.1":
     "The modal amplitude of the initial mode sin(πx)sin(πy) is shown against the exact damped solution (c = 0.5, γ = 0.5): it decays monotonically from {a0} (t = {t0}) to {a1} (t = {t1}). The thesis curve does not follow from u_tt + γu_t = c²Δu for an eigenmode.",
   "experiments.note.t44.2":

@@ -83,6 +83,13 @@ test("the list shows the seeded record with its strategy, outcome and provenance
   await expect(page.getByTestId("kb-range")).toContainText(/\d+–\d+ з \d+/);
 });
 
+test("the list says that the time of edge runs is not measurable", async ({ page, request }) => {
+  await getSeed(request);
+  await page.goto("/knowledge-base");
+  await expect(page.getByTestId("kb-table")).toBeVisible();
+  await expect(page.getByTestId("kb-time-note")).toContainText("не вимірюється");
+});
+
 test("the problem filter and the text search narrow the list", async ({ page, request }) => {
   const seed = await getSeed(request);
   await page.goto("/knowledge-base");

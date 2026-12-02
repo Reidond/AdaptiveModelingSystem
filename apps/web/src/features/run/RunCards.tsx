@@ -139,8 +139,17 @@ export function RunCards({ run, rows }: { run: RunDetail; rows: readonly Iterati
             { label: t("dashboard.f.error"), value: results ? fmt.sci(results.error, 3) : none },
             {
               label: t("dashboard.f.time"),
-              value: results ? fmt.ms(results.timeMs, { ms: t("unit.ms"), s: t("unit.s") }) : none,
-              hint: t("dashboard.timeHint"),
+              value: !results
+                ? none
+                : results.clock === "edge"
+                  ? t("dashboard.timeEdge")
+                  : fmt.ms(results.timeMs, { ms: t("unit.ms"), s: t("unit.s") }),
+              hint: results?.clock === "edge" ? t("dashboard.timeEdgeHint") : t("dashboard.timeHint"),
+            },
+            {
+              label: t("dashboard.f.work"),
+              value: results ? t("dashboard.nodes", { n: fmt.int(results.workNodes) }) : none,
+              hint: t("dashboard.workHint"),
             },
             {
               label: t("dashboard.f.convergence"),

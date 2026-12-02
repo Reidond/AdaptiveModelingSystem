@@ -16,6 +16,7 @@ import {
   type HeatLabels,
   utilizationOption,
 } from "./charts.ts";
+import { type ClockSource, iterationWork } from "./clock.ts";
 import { displayIteration, resourceIds } from "./derive.ts";
 import { resourceName } from "./names.ts";
 
@@ -28,6 +29,7 @@ function useLabels(): ChartLabels {
       tolerance: t("run.series.tolerance"),
       time: t("run.series.time"),
       wall: t("run.series.wall"),
+      work: t("run.series.work"),
       util: t("run.axis.util"),
       mean: t("run.series.mean"),
       forecast: t("run.series.forecast"),
@@ -79,38 +81,60 @@ export function DynamicsChart({ rows, epsilon, height = 300 }: Props & { height?
   );
 }
 
-export function ErrorTimeChart({ rows }: Pick<Props, "rows">) {
+/**
+ * Error and time (thesis Д3). Time is only plotted when its clock is real (browser pool) or labelled simulated; an
+ * edge run's time is not measurable in a Worker, so the right axis shows the work (mesh nodes) instead.
+ */
+export function ErrorTimeChart({ rows, clock }: Pick<Props, "rows"> & { clock: ClockSource }) {
   const { t, fmt } = useI18n();
   const theme = useChartTheme();
   const L = useLabels();
+  const work = clock === "edge";
   const option = useMemo(
-    () => (rows.length ? errorTimeOption(theme, rows, L, fmt) : null),
-    [theme, rows, L, fmt],
+    () => (rows.length ? errorTimeOption(theme, rows, L, fmt, work ? "work" : "time") : null),
+    [theme, rows, L, fmt, work],
   );
   const cols: Column<IterationRow>[] = [
     { key: "k", header: t("run.col.iteration"), cell: (r) => displayIteration(r.iteration) },
     { key: "error", header: t("run.axis.error"), align: "right", cell: (r) => fmt.sci(r.error, 3) },
-    {
-      key: "time",
-      header: t("run.series.time"),
-      align: "right",
-      cell: (r) => fmt.sig(r.timeMs, 3),
-    },
-    {
-      key: "wall",
-      header: t("run.series.wall"),
-      align: "right",
-      cell: (r) => fmt.sig(r.execution?.wallMs, 3),
-    },
+    ...(work
+      ? [
+          {
+            key: "work",
+            header: t("run.series.work"),
+            align: "right" as const,
+            cell: (r: IterationRow) => fmt.int(iterationWork(r)),
+          },
+        ]
+      : [
+          {
+            key: "time",
+            header: t("run.series.time"),
+            align: "right" as const,
+            cell: (r: IterationRow) => fmt.sig(r.timeMs, 3),
+          },
+          {
+            key: "wall",
+            header: t("run.series.wall"),
+            align: "right" as const,
+            cell: (r: IterationRow) => fmt.sig(r.execution?.wallMs, 3),
+          },
+        ]),
   ];
   return (
     <ChartCard
-      title={t("run.chart.errorTime")}
-      subtitle={t("run.chart.errorTime.sub")}
+      title={t(work ? "run.chart.errorWork" : "run.chart.errorTime")}
+      subtitle={t(work ? "run.chart.errorWork.sub" : "run.chart.errorTime.sub")}
       option={option}
       testId="chart-error-time"
       table={{ columns: cols, rows, getKey: (r) => r.iteration }}
-      footer={t("run.timeNote")}
+      footer={
+        clock === "edge"
+          ? t("run.timeNote.edge")
+          : clock === "simulated"
+            ? t("run.timeNote.simulated")
+            : t("run.timeNote")
+      }
       empty={t("run.chart.waiting")}
     />
   );

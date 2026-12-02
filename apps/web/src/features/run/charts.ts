@@ -18,6 +18,8 @@ export interface ChartLabels {
   tolerance: string;
   time: string;
   wall: string;
+  /** Work per iteration (mesh nodes): what the right axis shows when the run has no measurable clock. */
+  work: string;
   util: string;
   mean: string;
   forecast: string;
@@ -85,16 +87,21 @@ export function dynamicsOption(
   };
 }
 
-/** Error (log) and time per iteration (thesis Д3). */
+/**
+ * Error (log) and time per iteration (thesis Д3). `axis: "work"` replaces the time axis by the work done (mesh nodes)
+ * for runs whose clock cannot be trusted (edge: a Worker's clock does not advance during computation).
+ */
 export function errorTimeOption(
   theme: ChartTheme,
   rows: readonly IterationRow[],
   L: ChartLabels,
   fmt: Formatter,
+  axisKind: "time" | "work" = "time",
 ): Option {
   const errors = rows.map((r) => r.error);
   const log = positive(errors);
-  const hasWall = rows.some((r) => r.execution);
+  const work = axisKind === "work";
+  const hasWall = !work && rows.some((r) => r.execution);
   const base = baseOption(theme, { legend: true, right: 44 });
   return {
     ...base,
@@ -110,7 +117,15 @@ export function errorTimeOption(
         true,
       ),
       {
-        ...axis(theme, { type: "value", name: L.time, format: (v) => fmt.sig(v, 2) }, true),
+        ...axis(
+          theme,
+          {
+            type: "value",
+            name: work ? L.work : L.time,
+            format: (v) => (work ? fmt.int(v) : fmt.sig(v, 2)),
+          },
+          true,
+        ),
         position: "right",
         splitLine: { show: false },
         nameTextStyle: { color: theme.muted, fontSize: 12, align: "right" },
@@ -118,10 +133,11 @@ export function errorTimeOption(
     ],
     series: [
       {
-        name: L.time,
+        name: work ? L.work : L.time,
         type: "bar",
         yAxisIndex: 1,
-        data: rows.map((r) => r.timeMs),
+        data: rows.map((r) => (work ? r.meshNodes : r.timeMs)),
+        ...(work ? { tooltip: { valueFormatter: (v: number) => fmt.int(v) } } : {}),
         barMaxWidth: 28,
         itemStyle: { color: theme.series[1], opacity: 0.55, borderRadius: [4, 4, 0, 0] },
       },
