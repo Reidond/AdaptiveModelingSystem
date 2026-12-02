@@ -225,6 +225,29 @@ describe.skipIf(!adminToken)("TrainingWorkflow (smoke)", () => {
     expect(pm.confirmTasks).toBeGreaterThan(1);
     expect(pm.beatsHeuristic).toBe(pm.confirmDeltaCiLo > 0 ? 1 : 0);
 
+    const [sweep] = await modelsOf(runs.sweep);
+    expect(sweep?.kind).toBe("depth-sweep");
+    expect(sweep?.metrics.bestDepth).toBeGreaterThanOrEqual(1);
+
+    // The Worker now serves forecasts from the new R2 version (it re-checks the active pointer every few seconds).
+    const deadline = Date.now() + 20_000;
+    let json: Json = {};
+    while (Date.now() < deadline) {
+      json = (
+        await call("POST", "/api/models/predict", {
+          body: {
+            spec: { problem: "P3", params: { profile: "B" } },
+            strategy: { method: "FDM", hMult: 8 },
+          },
+        })
+      ).json;
+      if (json.model?.version === pred?.version) break;
+      await sleep(1000);
+    }
+    expect(json.forecast.source).toBe("ml");
+    expect(json.model.source).toBe("r2");
+    expect(json.model.version).toBe(pred?.version);
+    // Last, because the CLI run blocks this process for a while (idle keep-alive sockets would be closed).
     // The Workflow and `ams train ppo` are the same computation: same seed and profile → same model.
     const dir = mkdtempSync(path.join(tmpdir(), "ams-parity-"));
     amsJson(["train", "ppo", "--profile", "smoke", "--seed", "3", "--out", dir]);
@@ -252,29 +275,6 @@ describe.skipIf(!adminToken)("TrainingWorkflow (smoke)", () => {
         expect(v, `${c}[${i}]`).toBeCloseTo(cli.training.curves[c][i], 8);
       });
     }
-
-    const [sweep] = await modelsOf(runs.sweep);
-    expect(sweep?.kind).toBe("depth-sweep");
-    expect(sweep?.metrics.bestDepth).toBeGreaterThanOrEqual(1);
-
-    // The Worker now serves forecasts from the new R2 version (it re-checks the active pointer every few seconds).
-    const deadline = Date.now() + 20_000;
-    let json: Json = {};
-    while (Date.now() < deadline) {
-      json = (
-        await call("POST", "/api/models/predict", {
-          body: {
-            spec: { problem: "P3", params: { profile: "B" } },
-            strategy: { method: "FDM", hMult: 8 },
-          },
-        })
-      ).json;
-      if (json.model?.version === pred?.version) break;
-      await sleep(1000);
-    }
-    expect(json.forecast.source).toBe("ml");
-    expect(json.model.source).toBe("r2");
-    expect(json.model.version).toBe(pred?.version);
   }, 2_700_000);
 });
 
