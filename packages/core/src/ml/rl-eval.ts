@@ -372,6 +372,11 @@ export function evaluateEntries(
       seed: task.seed,
     })),
     controllers,
-    coarse: reportOf({ id: "coarse", label: "Uniform coarse mesh" }, coarseRows, heuristicRows),
+    coarse: reportOf(
+      { id: "coarse", label: "Uniform coarse mesh" },
+      coarseRows,
+      heuristicRows,
+      opts.perTask,
+    ),
   };
 }

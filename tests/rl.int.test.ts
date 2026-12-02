@@ -103,11 +103,17 @@ describe("ams rl-eval — held-out evaluation harness", () => {
     ]);
     expect(stable(again)).toEqual(stable(validation));
     const test = amsJson(["rl-eval", "--split", "test", "--tasks", "4"]);
+    const confirm = amsJson(["rl-eval", "--split", "confirm", "--tasks", "4"]);
     const seeds = (r: Json): number[] => r.taskList.map((t: Json) => t.seed);
     for (const s of seeds(test)) {
       expect(s).toBeGreaterThan(200_000);
       expect(seeds(validation)).not.toContain(s);
     }
+    for (const s of seeds(confirm)) {
+      expect(s).toBeGreaterThan(300_000);
+      expect(seeds(test)).not.toContain(s);
+    }
+    expect(confirm.splitSize).toBe(48);
   });
 
   it("rejects an unknown split and malformed flags with a usage error", () => {
