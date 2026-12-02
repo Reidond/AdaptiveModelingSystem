@@ -429,14 +429,15 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
         };
         const mean = (v: readonly number[]): number =>
           v.length === 0 ? 0 : v.reduce((a, b) => a + b, 0) / v.length;
-        const validating = cfg.validation.tasks > 0;
+        const nVal = Math.min(cfg.validation.tasks, splitSize("validation"));
+        const validating = nVal > 0;
         const checkpoint = async (stageName: "bc" | "dagger" | "ppo", iteration: number) => {
           if (!validating) return;
           const rows = await evalFan(
             `ppo:ckpt:${stageName}:${iteration}`,
             "actor",
             "validation",
-            cfg.validation.tasks,
+            nVal,
             0,
           );
           const rec = await mutate(`ppo:ckpt:${stageName}:${iteration}:record`, (s) =>
@@ -471,7 +472,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
             "ppo:val:heuristic",
             "heuristic",
             "validation",
-            cfg.validation.tasks,
+            nVal,
             0,
           );
           await mutate("ppo:val:heuristic:record", (s) => {
@@ -612,7 +613,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
               `ppo:residual:${margin}`,
               "best",
               "validation",
-              cfg.validation.tasks,
+              nVal,
               margin,
             );
             evaluated.push({ margin, reward: mean(rows.map((r) => r.validation?.reward ?? 0)) });
