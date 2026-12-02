@@ -53,7 +53,8 @@ export function DataTable<Row>({
       tabIndex={0}
       aria-label={caption}
       className={cn(
-        "max-w-full overflow-x-auto rounded-lg border border-line [scrollbar-width:thin]",
+        // `relative`: absolutely positioned content inside cells (sr-only text) must not escape the scroller.
+        "relative max-w-full overflow-x-auto rounded-lg border border-line [scrollbar-width:thin]",
         className,
       )}
     >

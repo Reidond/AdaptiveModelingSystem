@@ -87,10 +87,41 @@ const TrainBody = z.object({
   activate: z.boolean().default(true),
 });
 
+/**
+ * The bundled smoke depth-sweep report shaped like a registry model (what the training Workflow registers
+ * for a trained sweep: metrics `bestDepth`/`samples`, curve `testLoss` per depth), so the ML/RL page
+ * shows fig 4.5 before any full training run.
+ */
+function depthSweepAsModel(report: unknown) {
+  const r = report as {
+    profile?: string;
+    samples: number;
+    width: number;
+    notes?: string[];
+    bestDepth?: number;
+    rows: { hiddenLayers: number; testLoss: number }[];
+  };
+  const best = r.rows.reduce((b, x) => (x.testLoss < b.testLoss ? x : b), r.rows[0] ?? {
+    hiddenLayers: 0,
+    testLoss: 0,
+  });
+  return {
+    name: "depth-sweep",
+    training: {
+      profile: r.profile,
+      metrics: { bestDepth: r.bestDepth ?? best.hiddenLayers, samples: r.samples },
+      curves: { testLoss: r.rows.map((x) => x.testLoss) },
+      hyperparameters: { width: r.width, depths: r.rows.map((x) => x.hiddenLayers) },
+      notes: r.notes ?? [],
+    },
+  };
+}
+
 const BUNDLED_KINDS = [
   ["mlp-predictor", "predictor", BUNDLED_MODELS.predictor],
   ["rl-policy", "policy", BUNDLED_MODELS.policy],
   ["scheduler-cost", "cost", BUNDLED_MODELS.cost],
+  ["depth-sweep", "depth-sweep", depthSweepAsModel(BUNDLED_MODELS.depthSweep)],
 ] as const;
 
 function bundledEntry(kind: string, key: string, json: unknown, active: boolean) {
