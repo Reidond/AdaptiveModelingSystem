@@ -7,7 +7,15 @@ import { type Column, DataTable } from "../../ui/DataTable.tsx";
 import { Card } from "../../ui/Page.tsx";
 import { EmptyState, ErrorState, Skeleton } from "../../ui/States.tsx";
 import { useVisualization } from "./useVisualization.ts";
-import { fieldOption, seriesByName, type XY, xyOption, xyRows } from "./viz-charts.ts";
+import {
+  type FieldLayout,
+  fieldExtrema,
+  fieldOption,
+  seriesByName,
+  type XY,
+  xyOption,
+  xyRows,
+} from "./viz-charts.ts";
 
 interface Row {
   id: string;
@@ -244,16 +252,24 @@ export function ResultViz({ spec, ready }: { spec: ProblemSpec | null; ready: bo
     }
     case "P4": {
       const field = adaptive?.fields[0];
-      const [nx, ny] = (field?.shape ?? [0, 0]) as number[];
+      const [nx = 0, ny = 0] = (field?.shape ?? [0, 0]) as number[];
       const lx = spec.params.Lx;
       const ly = spec.params.Ly;
-      const fieldCard = field?.data && nx && ny && (
+      // The solver stores row j (constant y) after row j − 1: data[j * nx + i].
+      const layout: FieldLayout = "y-major";
+      const at = (i: number, j: number) =>
+        `${fmt.sig((i / Math.max(1, nx - 1)) * lx, 3)}; ${fmt.sig((j / Math.max(1, ny - 1)) * ly, 3)}`;
+      const peaks = field?.data && nx && ny ? fieldExtrema(field.data, [nx, ny], layout) : null;
+      const fieldCard = field?.data && nx && ny && peaks && (
         <FieldCard
           title={t("run.viz.p4field")}
           testId="viz-field"
+          maxAt={at(...peaks.max)}
+          minAt={at(...peaks.min)}
           option={fieldOption(theme, fmt, {
             data: field.data,
             shape: [nx, ny],
+            layout,
             xLabels: Array.from({ length: nx }, (_, i) =>
               fmt.sig((i / Math.max(1, nx - 1)) * lx, 2),
             ),
@@ -302,10 +318,15 @@ export function ResultViz({ spec, ready }: { spec: ProblemSpec | null; ready: bo
         ...named(seriesByName(adaptive, "R(λ)"), "R(λ)", { colorIndex: 1 }),
         ...named(seriesByName(adaptive, "A(λ)"), "A(λ)", { colorIndex: 2, dashed: true }),
       ];
-      const fieldCard = field?.data && mapLambda && zGrid && nl && nz && (
+      const at = (i: number, j: number) =>
+        `${fmt.fixed(mapLambda?.[i] ?? Number.NaN, 0)}; ${fmt.fixed(zGrid?.[j] ?? Number.NaN, 0)}`;
+      const peaks = field?.data && nl && nz ? fieldExtrema(field.data, [nl, nz]) : null;
+      const fieldCard = field?.data && mapLambda && zGrid && nl && nz && peaks && (
         <FieldCard
           title={t("run.viz.p5field")}
           testId="viz-field"
+          maxAt={at(...peaks.max)}
+          minAt={at(...peaks.min)}
           renderer="canvas"
           option={fieldOption(theme, fmt, {
             data: field.data,
@@ -358,12 +379,17 @@ function FieldCard({
   testId,
   renderer,
   rows,
+  maxAt,
+  minAt,
 }: {
   title: string;
   option: ReturnType<typeof fieldOption>;
   testId: string;
   renderer?: "svg" | "canvas";
   rows: number;
+  /** Axis position "x; y" of the field's largest / smallest cell: a probe of the map's orientation. */
+  maxAt: string;
+  minAt: string;
 }) {
   const { t, fmt } = useI18n();
   const stats = useMemo(() => {
@@ -372,8 +398,10 @@ function FieldCard({
       { id: "cells", name: t("run.viz.cells"), value: fmt.int(rows) },
       { id: "min", name: t("run.viz.min"), value: fmt.sig(o.visualMap.min, 5) },
       { id: "max", name: t("run.viz.max"), value: fmt.sig(o.visualMap.max, 5) },
+      { id: "maxAt", name: t("run.viz.maxAt"), value: maxAt },
+      { id: "minAt", name: t("run.viz.minAt"), value: minAt },
     ];
-  }, [option, rows, t, fmt]);
+  }, [option, rows, maxAt, minAt, t, fmt]);
   return (
     <ChartCard
       title={title}

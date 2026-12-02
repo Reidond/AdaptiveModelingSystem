@@ -58,6 +58,8 @@ export function NewTask() {
 
   const [problemId, setProblemId] = useState(search.get("problem") ?? "P1");
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** The problem the current draft belongs to (a draft is only ever shown with its own problem). */
+  const [draftFor, setDraftFor] = useState<string | null>(null);
   const [execution, setExecution] = useState<ExecutionMode>("edge");
   const [solver, setSolver] = useState<SolverMode>("real");
   const [maxIterations, setMaxIterations] = useState<number | null>(6);
@@ -74,34 +76,38 @@ export function NewTask() {
         }
       : null;
 
-  // (Re)initialise the draft when the problem changes — or from the run given in `?from=`.
+  // "Run again" (`?from=<run>`): copy the source run's spec and options and select *its* problem in the same step,
+  // whatever order the run and the catalog arrive in. Default drafts wait for this (below), so they never win.
+  const [appliedFrom, setAppliedFrom] = useState<string | null>(null);
+  const src = from.data;
   useEffect(() => {
-    if (!entry) return;
-    const src = from.data;
-    if (src?.task.spec && src.problem === entry.id && draft === null) {
-      const s = src.task.spec;
-      setDraft({
-        params: structuredClone(s.params) as Json,
-        epsLog: clamp(Math.log10(s.tolerance), -6, -1),
-        budgetS: s.timeBudgetMs / 1000,
-        weights: { ...s.objectives },
-      });
-      if (src.options) {
-        setExecution(src.options.execution);
-        setSolver(src.options.solver);
-        setMaxIterations(src.options.maxIterations);
-      }
-      return;
+    if (!fromId || !src?.task.spec || appliedFrom === src.id) return;
+    const s = src.task.spec;
+    setAppliedFrom(src.id);
+    setProblemId(src.problem);
+    setDraftFor(src.problem);
+    setDraft({
+      params: structuredClone(s.params) as Json,
+      epsLog: clamp(Math.log10(s.tolerance), -6, -1),
+      budgetS: s.timeBudgetMs / 1000,
+      weights: { ...s.objectives },
+    });
+    if (src.options) {
+      setExecution(src.options.execution);
+      setSolver(src.options.solver);
+      setMaxIterations(src.options.maxIterations);
     }
-    setDraft(defaults());
-  }, [entry?.id, from.data?.id]);
+  }, [fromId, src, appliedFrom]);
 
-  // Wait for the `from` run before applying defaults, so they do not flash.
+  // Default draft of the selected problem (initially, and whenever another problem is picked). While the source run
+  // of a "Run again" is loading or about to be applied, defaults would be wrong, so they wait for it.
+  const waitingForSource =
+    !!fromId && (from.isPending || (!!src?.task.spec && appliedFrom !== src.id));
   useEffect(() => {
-    if (fromId && from.data && from.data.problem !== problemId && draft === null) {
-      setProblemId(from.data.problem);
-    }
-  }, [fromId, from.data, problemId, draft]);
+    if (!entry || waitingForSource || draftFor === entry.id) return;
+    setDraft(defaults());
+    setDraftFor(entry.id);
+  }, [entry?.id, waitingForSource, draftFor]);
 
   const isP6 = problemId === "P6";
   const effectiveSolver: SolverMode = isP6 ? "demo" : solver;

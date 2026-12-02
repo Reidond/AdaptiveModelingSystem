@@ -59,13 +59,56 @@ export function xyOption(
   };
 }
 
-/** Heatmap of a row-major field `data[i * shape[1] + j]` with category axes labelled by `xLabels` / `yLabels`. */
+/**
+ * Memory layout of a 2-D field of shape `[nx, ny]` (x = first axis): `"x-major"` is `data[i * ny + j]` (P5's |E| map,
+ * λ-major), `"y-major"` is `data[j * nx + i]` (P4's grid, rows of constant y: `j * (nx + 1) + i` in the solver).
+ */
+export type FieldLayout = "x-major" | "y-major";
+
+const cellOf = (
+  data: readonly number[],
+  [nx, ny]: readonly [number, number],
+  layout: FieldLayout,
+  i: number,
+  j: number,
+): number => data[layout === "y-major" ? j * nx + i : i * ny + j] as number;
+
+/** Where the field is largest and smallest (first cell in x-then-y order on ties). */
+export function fieldExtrema(
+  data: readonly number[],
+  shape: readonly [number, number],
+  layout: FieldLayout = "x-major",
+): { max: [number, number]; min: [number, number] } {
+  const [nx, ny] = shape;
+  let max: [number, number] = [0, 0];
+  let min: [number, number] = [0, 0];
+  let hi = Number.NEGATIVE_INFINITY;
+  let lo = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < ny; j++) {
+      const v = cellOf(data, shape, layout, i, j);
+      if (v > hi) {
+        hi = v;
+        max = [i, j];
+      }
+      if (v < lo) {
+        lo = v;
+        min = [i, j];
+      }
+    }
+  }
+  return { max, min };
+}
+
+/** Heatmap of a 2-D field (see {@link FieldLayout}) with category axes labelled by `xLabels` / `yLabels`. */
 export function fieldOption(
   theme: ChartTheme,
   fmt: Formatter,
   o: {
     data: readonly number[];
     shape: readonly [number, number];
+    /** Default `"x-major"`. */
+    layout?: FieldLayout;
     xLabels: readonly string[];
     yLabels: readonly string[];
     xName: string;
@@ -79,7 +122,7 @@ export function fieldOption(
   let hi = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < nx; i++) {
     for (let j = 0; j < ny; j++) {
-      const v = o.data[i * ny + j] as number;
+      const v = cellOf(o.data, o.shape, o.layout ?? "x-major", i, j);
       cells.push([i, j, v]);
       if (v < lo) lo = v;
       if (v > hi) hi = v;
