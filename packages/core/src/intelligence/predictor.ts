@@ -12,7 +12,7 @@ import type { ExecutionForecast } from "../control.ts";
 import type { TaskFeatures } from "../domain.ts";
 import type { MLPredictor } from "../modules.ts";
 import type { Strategy } from "../strategy.ts";
-import { METHOD_PROFILES } from "./methods.ts";
+import { METHOD_PROFILES, nodeStepCost } from "./methods.ts";
 
 /** Parallel speedup of p units on `tasks` independent subtasks: p / (1 + 0.04·(p−1)). */
 export function parallelSpeedup(units: number, tasks: number): number {
@@ -45,13 +45,56 @@ export class HeuristicMLPredictor implements MLPredictor {
     const perAxis = nodes ** (1 / d);
     const rough = 1 + features.nu + features.H + 0.5 * features.G;
     const adaptiveBelief = 1 / (1 + profile.adaptivity * 2 * rough);
-    const error = profile.errorConst * rough * adaptiveBelief * perAxis ** -profile.order;
+    const errorFactor = d >= 2 ? (profile.errorFactor2d ?? 1) : 1;
+    const error =
+      profile.errorConst * rough * adaptiveBelief * perAxis ** -profile.order * errorFactor;
     const steps = Math.max(1, 2 * perAxis ** profile.stepExponent);
-    const seq = nodes * steps * profile.nodeStepMs * (1 + 0.5 * features.nu + 0.3 * features.H);
+    const seq =
+      nodes * steps * nodeStepCost(profile, d) * (1 + 0.5 * features.nu + 0.3 * features.H);
     const speedup = parallelSpeedup(strategyUnits(strategy), levelParallelism(strategy.level));
     const timeMs = seq / speedup + 0.0005 * Math.sqrt(nodes);
     const memoryMB = (nodes * profile.bytesPerNode) / 1e6;
     return { timeMs, error, memoryMB, nodes, source: "heuristic" };
+  }
+}
+
+/** The learned predictor's coverage twin of a method it was not trained on (FEM → FDM, …). */
+const COVERED_TWIN: Partial<Record<Strategy["method"], Strategy["method"]>> = {
+  FEM: "FDM",
+  AdaptiveFEM: "AdaptiveFDM",
+};
+
+/**
+ * Keeps the heuristic fallback of a method the learned predictor does not cover (FEM, AdaptiveFEM)
+ * on the learned predictor's scale. The forecast stays the heuristic one (and is labelled
+ * `source: "heuristic"`), but its error and time are multiplied by the ratio of the learned to the
+ * heuristic forecast of the covered twin method (FDM / AdaptiveFDM) for the same task and strategy:
+ * the heuristic's relation FEM-vs-FDM is kept, its level — optimistic by orders of magnitude on the
+ * heterogeneous problems, which the feedback loop would only correct after the first run — is that
+ * of the trained model. Such a forecast is labelled `source: "anchored"` (neither the model's nor the
+ * plain heuristic's number, SPEC §9). Without a trained model (the twin's forecast is itself
+ * heuristic) it is the identity and stays `heuristic`, so heuristic-only runs are unchanged.
+ */
+export class ScaleAnchoredPredictor implements MLPredictor {
+  private readonly heuristic = new HeuristicMLPredictor();
+
+  constructor(private readonly inner: MLPredictor) {}
+
+  predict(features: TaskFeatures, strategy: Strategy): ExecutionForecast {
+    const base = this.inner.predict(features, strategy);
+    const twin = COVERED_TWIN[strategy.method];
+    if (twin === undefined || base.source !== "heuristic") return base;
+    const twinStrategy: Strategy = { ...strategy, method: twin };
+    const learned = this.inner.predict(features, twinStrategy);
+    if (learned.source === "heuristic") return base;
+    const heuristic = this.heuristic.predict(features, twinStrategy);
+    if (!(heuristic.error > 0) || !(heuristic.timeMs > 0)) return base;
+    return {
+      ...base,
+      error: (base.error * learned.error) / heuristic.error,
+      timeMs: (base.timeMs * learned.timeMs) / heuristic.timeMs,
+      source: "anchored",
+    };
   }
 }
 

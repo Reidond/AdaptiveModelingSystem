@@ -8,8 +8,9 @@
  *    `tmmSolver` (all existing scalars unchanged) and additionally fill `scalars.error`, so the loop
  *    can use them directly.
  *
- * Methods: `FDM` and `AdaptiveFDM` serve P1–P4, `FDTD` (the explicit leapfrog) serves P4 — the
- * catalog lists it for the wave problem, so the method selector can pick it — and `TMM` serves P5.
+ * Methods: `FDM` and `AdaptiveFDM` serve P1–P4, `FEM` and `AdaptiveFEM` (M2c, `subtask/fem.ts`)
+ * serve P1–P4, `FDTD` (the explicit leapfrog) serves P4 — the catalog lists it for the wave problem,
+ * so the method selector can pick it — and `TMM` serves P5.
  * P6 (virtual cluster) is not solvable by M2a and is deliberately absent.
  */
 import type { ModelResult } from "../control.ts";
@@ -17,6 +18,7 @@ import type { MethodId, MethodParams } from "../domain.ts";
 import type { SubtaskSolveContext } from "../intelligence/solver-registry.ts";
 import type { SolveContext, Solver } from "../modules.ts";
 import type { ProblemId, ProblemSpec } from "../problems.ts";
+import type { Subtask } from "../strategy.ts";
 import { adaptiveFdmSolver, fdmSolver, tmmSolver } from "./index.ts";
 import { P3_FINAL_SERIES } from "./p3.ts";
 import { analyticAmplitudeP4 } from "./p4.ts";
@@ -136,6 +138,19 @@ export class RealSolver implements Solver {
         spec,
       );
     }
+    if (this.method === "FEM" || this.method === "AdaptiveFEM") {
+      // The finite-element solvers have no separate whole-problem variants: the whole problem is
+      // one subtask covering Ω (the same numerics, error definition and scalars).
+      const whole: Subtask = {
+        id: "whole",
+        method: this.method,
+        params,
+        cost: 0,
+        parallelizable: true,
+      };
+      const result = solveSubtask(spec, { method: this.method, params, subtask: whole, ctx });
+      return finiteErrorOrThrow({ ...result, meta: { ...result.meta, subtask: null } }, spec);
+    }
     const delegate =
       this.method === "AdaptiveFDM"
         ? adaptiveFdmSolver
@@ -172,11 +187,13 @@ function finiteErrorOrThrow(result: ModelResult, spec: ProblemSpec): ModelResult
   return result;
 }
 
-/** FDM, AdaptiveFDM, FDTD and TMM with real numerics (P6 has none). */
+/** FDM, AdaptiveFDM, FEM, AdaptiveFEM, FDTD and TMM with real numerics (P6 has none). */
 export function createRealSolvers(): Solver[] {
   return [
     new RealSolver("FDM", ["P1", "P2", "P3", "P4"]),
     new RealSolver("AdaptiveFDM", ["P1", "P2", "P3", "P4"]),
+    new RealSolver("FEM", ["P1", "P2", "P3", "P4"]),
+    new RealSolver("AdaptiveFEM", ["P1", "P2", "P3", "P4"]),
     new RealSolver("FDTD", ["P4"]),
     new RealSolver("TMM", ["P5"]),
   ];

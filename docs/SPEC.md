@@ -148,6 +148,17 @@ priors. KB never changes methods by itself.
 All solvers: pure TypeScript, deterministic, no DOM/Node APIs, typed inputs/outputs, run in a
 Worker, a browser Web Worker and Node. Each exposes analytic/reference where available.
 
+Executable methods (the Decision Engine chooses only among these, §3.3; the rest of the catalog M is
+listed in every decision report as rejected by χ, with the reason):
+
+| Method | Problems | Notes |
+|---|---|---|
+| FDM, AdaptiveFDM | P1–P4 | conservative flux-form finite differences; adaptive = dyadic 2:1 mesh (P1–P3) / grid selection (P4) |
+| FEM, AdaptiveFEM | P1–P4 | 1D linear Lagrange (P1–P3) and 2D bilinear Q1 (P4) elements, consistent mass (lumped optional), θ-scheme / Newmark; adaptive = h-refinement by an element residual / flux-jump indicator |
+| FDTD | P4 | explicit leapfrog |
+| TMM | P5 | RCWA reduces to TMM for planar stacks |
+| FVM, BEM, RCWA | — | catalog only: the flux-form AdaptiveFDM is already finite-volume-like; BEM needs a Green's function (not for transient heterogeneous diffusion); RCWA = TMM here |
+
 **P1 — 1D diffusion, analytic validation.** `u_t = D u_xx`, x∈[−1,1], u(x,0)=δ(x)
 (start from the analytic solution at small t₀ to avoid the delta), D=0.01, report at
 t=0.01, 0.05, 0.1 at x ∈ {−1,−0.5,0,0.5,1} + full profiles. Analytic:
@@ -263,4 +274,6 @@ Ukrainian by default, English toggle. Pages:
 - Never hardcode thesis result numbers as outputs. Compute; show thesis values only as labelled
   reference.
 - Simulated resources (virtual cluster) are labelled as simulated; unavailable GPU shows "n/a".
+- Forecast provenance is labelled: `ml` (the trained model), `heuristic` (the deterministic fallback) and
+  `anchored` (the fallback of FEM / AdaptiveFEM rescaled to the trained model's level through the FDM twin).
 - Document every deviation from the thesis in `docs/DEVIATIONS.md`.

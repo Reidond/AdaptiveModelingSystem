@@ -24,6 +24,15 @@ Plug-in points for M3: `deps.solvers` (a `SolverRegistry`; `createRegistry({ mod
 Spec extension: `featureOverrides` (optional partial `TaskFeatures`) replaces derived features; P6 got
 `mesh`. Named fixtures: `ams fixtures` (`thesis-dashboard-example`, …).
 
+M2c (FEM / AdaptiveFEM, `solvers/fem/`, `solvers/subtask/fem.ts`): `FEM` and `AdaptiveFEM` are executable for P1–P4 in the
+real registry (`executable: true` in the method catalog), so the Decision Engine chooses among FDM, AdaptiveFDM, FEM,
+AdaptiveFEM, FDTD and TMM; FVM, BEM and RCWA stay catalog-only with the reason in the catalog text. Their F(m) inputs
+(`METHOD_PROFILES`: accuracy, penalty, time, resource, stability, plus the 2D cost `nodeStepMs2d` and error factor
+`errorFactor2d`) are read off measured runs — see `docs/DEVIATIONS.md` "M2c". `ams subtask --method FEM|AdaptiveFEM`
+runs one subtask (`--params '{"h":…,"tau":…,"mass":"lumped","scheme":"leapfrog"}'`); `ams decide` / `ams decompose` show
+the candidates and the per-subdomain method mix (FEM in smooth subdomains, AdaptiveFEM near interfaces at L5);
+`ams predict` forecasts them with the heuristic (the ML predictor is trained on FDM/AdaptiveFDM/FDTD only).
+
 M3a (real per-subtask solvers, `solvers/real.ts`, `solvers/subtask/`): with `ctx.subtask` a solver solves only that
 subdomain with the subtask's own h/τ, taking Dirichlet interface data from the reference solution (analytic / spectral /
 fine-grid / dense-scan; one-way, no halo exchange) and returns `scalars.error` = its share of the global relative L2

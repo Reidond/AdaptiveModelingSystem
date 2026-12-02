@@ -133,8 +133,8 @@ export const runs = new Hono<{ Bindings: Env }>()
     const tier = estimator.tier(complexity);
     // Refuse what no registered solver can execute (P6 is a scaling study, not a solver).
     const registry = createRegistry(options.solver);
-    const executable = (["FDM", "AdaptiveFDM", "FDTD", "TMM"] as const).some((m) =>
-      registry.has(m, spec.problem),
+    const executable = (["FDM", "AdaptiveFDM", "FEM", "AdaptiveFEM", "FDTD", "TMM"] as const).some(
+      (m) => registry.has(m, spec.problem),
     );
     if (!executable) {
       return errorResponse(

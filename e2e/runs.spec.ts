@@ -56,7 +56,8 @@ test.describe("dashboard", () => {
     await expect(page.getByTestId("card-task")).toContainText("P1");
     await expect(page.getByTestId("tier-badge").first()).toBeVisible();
     await expect(page.getByTestId("complexity-value")).toContainText(/0[,.]\d{3}/);
-    await expect(page.getByTestId("card-strategy")).toContainText(/FDM|AdaptiveFDM/);
+    // M2c: FDM, AdaptiveFDM, FEM and AdaptiveFEM are all executable; the engine picks by F(m) and Q.
+    await expect(page.getByTestId("card-strategy")).toContainText(/FDM|FEM/);
     await expect(page.getByTestId("card-results")).toContainText(/10/);
     // GPU is unavailable: shown as n/a, never a number.
     await expect(page.getByTestId("util-gpu")).toContainText("н/д");
@@ -88,7 +89,7 @@ test.describe("new task", () => {
     await expect(page.getByTestId("preview-c")).toHaveText(/0[,.]\d{3}/);
     await expect(page.getByTestId("preview-gauge")).toBeVisible();
     await expect(page.getByTestId("preview-features").locator("tbody tr").first()).toBeVisible();
-    await expect(page.getByTestId("preview-method")).toHaveText(/FDM/);
+    await expect(page.getByTestId("preview-method")).toHaveText(/FDM|FEM/);
     await page.getByTestId("candidates-disclosure").getByRole("button").click();
     const rows = page.getByTestId("candidate-row");
     await expect(rows.first()).toBeVisible();
@@ -214,7 +215,32 @@ test.describe("run page", () => {
     await page.getByTestId("tab-history").click();
     const rows = page.getByTestId("history-row");
     await expect(rows.first()).toBeVisible();
-    await expect(page.getByTestId("history-table")).toContainText(/FDM/);
+    await expect(page.getByTestId("history-table")).toContainText(/FDM|FEM/);
+  });
+
+  test("the adaptation history shows the finite-element methods the engine chose (M2c)", async ({
+    page,
+    request,
+  }) => {
+    // A rough P3 task (adaptive tier): the baseline probe is the classic method with the best F(m),
+    // which for a heterogeneous, nonlinear task is FEM; the corrections may switch to AdaptiveFEM/FDM.
+    const id = await seedRun(request, {
+      spec: {
+        problem: "P3",
+        tolerance: 0.01,
+        params: { profile: "B", contrast: 100, referenceNodes: 512, coarseNodes: 64, steps: 100 },
+        featureOverrides: { nu: 0.75, H: 0.72, coupling: 0.68 },
+      },
+      options: { maxIterations: 3 },
+      title: "seed FEM",
+    });
+    await page.goto(`/runs/${id}`);
+    await expect(page.getByTestId("run-page")).toHaveAttribute("data-run-status", "succeeded");
+    await page.getByTestId("tab-history").click();
+    const rows = page.getByTestId("history-row");
+    await expect(rows.first()).toBeVisible();
+    await expect(rows.first()).toContainText("FEM");
+    await expect(page.getByTestId("history-table")).toContainText(/FEM/);
   });
 
   test("an edge run shows its measured round-trip time, labelled, next to the work", async ({

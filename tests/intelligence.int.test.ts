@@ -194,9 +194,14 @@ describe("Decision Engine", () => {
         expect(c.criteria[k]).toBeGreaterThanOrEqual(0);
     }
     // catalog-only methods are listed and rejected as not executable
-    const fem = out.candidates.find((c: Json) => c.method === "FEM");
-    expect(fem.admissible).toBe(false);
-    expect(fem.rejections.map((r: Json) => r.code)).toContain("not-executable");
+    for (const id of ["FVM", "BEM", "RCWA"]) {
+      const c = out.candidates.find((x: Json) => x.method === id);
+      expect(c.admissible, id).toBe(false);
+      expect(
+        c.rejections.map((r: Json) => r.code),
+        id,
+      ).toContain("not-executable");
+    }
     // the unavailable GPU and the simulated cluster are rejected, never silently used
     const codes = new Set(
       out.candidates.flatMap((c: Json) => c.rejections.map((r: Json) => r.code)),

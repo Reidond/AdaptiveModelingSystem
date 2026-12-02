@@ -21,8 +21,12 @@ export const ExecutionForecastSchema = z.object({
   memoryMB: z.number().min(0),
   /** Predicted number of nodes, when available. */
   nodes: z.number().min(0).optional(),
-  /** `heuristic` when the deterministic fallback produced the forecast (SPEC §5.4). */
-  source: z.enum(["ml", "heuristic"]),
+  /**
+   * `heuristic` when the deterministic fallback produced the forecast (SPEC §5.4); `anchored` when
+   * that fallback was rescaled to the trained model's level through a covered twin method (FEM /
+   * AdaptiveFEM next to a model trained on FDM / AdaptiveFDM — `ScaleAnchoredPredictor`).
+   */
+  source: z.enum(["ml", "heuristic", "anchored"]),
 });
 export type ExecutionForecast = z.infer<typeof ExecutionForecastSchema>;
 
