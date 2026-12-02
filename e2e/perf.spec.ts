@@ -45,6 +45,15 @@ async function coldLoad(page: Page, path: string): Promise<Load> {
 }
 
 test.describe("first-load budgets (cold cache)", () => {
+  // The dev server serves unbundled modules: budgets only mean something for a production build.
+  test.beforeAll(async ({ request }) => {
+    const { mode } = (await (await request.get("/api/health")).json()) as { mode: string };
+    test.skip(
+      mode === "development",
+      "bundle budgets apply to production builds (`pnpm e2e:build`)",
+    );
+  });
+
   test("the document references only the app shell: no chart library, no page chunk", async ({
     request,
   }) => {

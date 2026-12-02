@@ -14,6 +14,12 @@ const external = process.env.E2E_BASE_URL?.replace(/\/+$/, "");
 const port = Number(process.env.AMS_E2E_PORT ?? 5192);
 const baseURL = external ?? `http://127.0.0.1:${port}`;
 const root = path.resolve(import.meta.dirname, "..");
+// `AMS_E2E_PREVIEW=1`: serve the *production build* (`pnpm build` first) with `vite preview` instead of `cf dev`, so the
+// strict CSP, the real chunks and the bundle budgets are what the specs see (`pnpm e2e:build`).
+const preview = process.env.AMS_E2E_PREVIEW === "1";
+const serve = preview
+  ? `vite preview --host 127.0.0.1 --port ${port} --strictPort`
+  : `cf dev -- --host 127.0.0.1 --port ${port} --strictPort`;
 
 export default defineConfig({
   testDir: import.meta.dirname,
@@ -40,7 +46,7 @@ export default defineConfig({
   webServer: external
     ? undefined
     : {
-        command: `pnpm --filter @ams/web db:migrate:local && pnpm --filter @ams/web exec cf dev -- --host 127.0.0.1 --port ${port} --strictPort`,
+        command: `pnpm --filter @ams/web db:migrate:local && pnpm --filter @ams/web exec ${serve}`,
         cwd: root,
         url: `${baseURL}/api/health`,
         reuseExistingServer: !process.env.CI,

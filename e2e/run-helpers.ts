@@ -69,9 +69,13 @@ export const isLocalBase = (() => {
 export const HEAVY =
   "heavy or dev-only spec: runs against a local dev server only (see e2e/run-helpers.ts)";
 
-/** Id of the newest run of the deployment, if there is one (read-only). */
+/**
+ * Id of the newest *finished* run of the deployment (a live run re-renders while a spec looks at it), else the newest
+ * run, if there is one (read-only).
+ */
 export async function latestRunId(request: APIRequestContext): Promise<string | undefined> {
-  const res = await request.get("/api/runs?limit=1");
+  const res = await request.get("/api/runs?limit=20");
   if (!res.ok()) return undefined;
-  return ((await res.json()) as { runs: { id: string }[] }).runs[0]?.id;
+  const { runs } = (await res.json()) as { runs: { id: string; status: string }[] };
+  return (runs.find((r) => TERMINAL.has(r.status)) ?? runs[0])?.id;
 }
