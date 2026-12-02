@@ -257,7 +257,9 @@ export function describePolicy(stage: string, margin: number): string {
       : stage === "dagger"
         ? "DAgger student distilled from a privileged oracle"
         : "behaviour-cloned start (≈ the heuristic)";
-  return margin > 0 ? `${base}, as a residual over the heuristic (override margin ${margin})` : base;
+  return margin > 0
+    ? `${base}, as a residual over the heuristic (override margin ${margin})`
+    : base;
 }
 
 const CURVES = [

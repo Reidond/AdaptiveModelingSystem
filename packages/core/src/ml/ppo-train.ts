@@ -18,8 +18,8 @@ import {
   actorSizes,
   type Checkpoint,
   type CheckpointRecord,
-  type HeldOutReport,
   describePolicy,
+  type HeldOutReport,
   type PpoConfig,
   type PpoState,
   ppoIteration,
@@ -326,7 +326,11 @@ function splitReport(
 ): SplitReport {
   const hRows = rows.map((r) => r.heuristic);
   const heuristic = reportOf(HEURISTIC_ENTRY, hRows);
-  const policy = reportOf({ id: "policy", label }, rows.map((r) => r.policy), hRows);
+  const policy = reportOf(
+    { id: "policy", label },
+    rows.map((r) => r.policy),
+    hRows,
+  );
   const coarse = reportOf(
     { id: "coarse", label: "Uniform coarse mesh" },
     rows.map((r) => r.coarse),

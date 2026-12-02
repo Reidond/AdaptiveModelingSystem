@@ -343,7 +343,9 @@ function CardBody({ model }: { model: ModelDetail }) {
                 {
                   label: t("mlrl.card.beats"),
                   value: (
-                    <span data-testid="model-beats">{beatsHeuristicText(model.metrics, t, fmt)}</span>
+                    <span data-testid="model-beats">
+                      {beatsHeuristicText(model.metrics, t, fmt)}
+                    </span>
                   ),
                 },
               ]

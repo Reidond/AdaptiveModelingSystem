@@ -39,9 +39,9 @@ import {
   deserializePpo,
   epochsPerChunk,
   finalizePpo,
+  fitStudent,
   type HeldOutRow,
   heldOutCount,
-  fitStudent,
   iterationSeeds,
   type KnowledgeRecord,
   KnowledgeRecordSchema,
@@ -65,8 +65,8 @@ import {
   serializePpo,
   splitSize,
   startPpo,
-  type TrainProfile,
   type TaskScore,
+  type TrainProfile,
   teacherMixOf,
   trainMlpChunk,
   warmStart,
@@ -432,7 +432,9 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
                 const data = (r.data ?? []) as PpoEvalData;
                 // A missing or non-finite score must fail the step (and be retried), never count as a value.
                 if (data.length !== indices.length || !data.every(validScore)) {
-                  throw new Error(`${name}: incomplete or non-finite scores for tasks ${indices.join(",")}`);
+                  throw new Error(
+                    `${name}: incomplete or non-finite scores for tasks ${indices.join(",")}`,
+                  );
                 }
                 return { via: r.via, data };
               });
@@ -463,13 +465,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
             0,
           );
           const rec = await mutate(`ppo:ckpt:${stageName}:${iteration}:record`, (s) =>
-            recordCheckpoint(
-              s,
-              s.actor,
-              stageName,
-              iteration,
-              rows.map(rewardOf),
-            ),
+            recordCheckpoint(s, s.actor, stageName, iteration, rows.map(rewardOf)),
           );
           await stage("ppo:checkpoint", {
             stage: stageName,
@@ -542,7 +538,10 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
             // One step for the whole fit, with one Adam over all epochs — the computation `ams train ppo`
             // runs (≈ 99k rows × 15 epochs of a 1.7k-parameter MLP: seconds of CPU, far below `cpuMs`).
             const accuracy = await mutate(`ppo:dagger:${round}:fit`, async (s) =>
-              fitStudent(s, daggerBatchFromJson(await getJson<DaggerBatchJson>(env, aggKey(round)))),
+              fitStudent(
+                s,
+                daggerBatchFromJson(await getJson<DaggerBatchJson>(env, aggKey(round))),
+              ),
             );
             await stage("ppo:dagger", {
               round: round + 1,
