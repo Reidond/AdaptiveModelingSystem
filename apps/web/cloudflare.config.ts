@@ -16,6 +16,11 @@ export default defineConfig(({ mode }) => ({
     name: "ams",
     compatibilityDate: "2026-11-01",
     entrypoint,
+    // Production is served only on the owner's custom domain (Cloudflare creates the DNS record and
+    // certificate on deploy); the workers.dev hostname and per-version preview URLs are switched off.
+    domains: ["ams.sands.red"],
+    workersDev: false,
+    previewUrls: false,
     // SPA: static assets from the Vite client build; the Worker runs first only for /api/*.
     assets: {
       notFoundHandling: "single-page-application",
