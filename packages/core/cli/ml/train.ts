@@ -26,12 +26,13 @@ import {
   type KnowledgeRecord,
   KnowledgeRecordSchema,
   type MlModelFile,
-  ppoIteration,
+  type PreparedCache,
   predictorMlpConfig,
   predictorModel,
   type TrainKind,
   type TrainProfile,
   trainMlpChunk,
+  trainPpoLocal,
 } from "../../src/index.ts";
 import { CliError, numberFlag, parseArgs, print } from "../intelligence/shared.ts";
 
@@ -56,7 +57,7 @@ export async function train(args: string[]): Promise<number> {
   if (!kind || !KINDS.includes(kind)) {
     throw new CliError(
       "usage",
-      `usage: ams train <${KINDS.join("|")}> --profile smoke|full [--seed n] [--out dir] [--source synthetic|kb|both --kb-file file]`,
+      `usage: ams train <${KINDS.join("|")}> --profile smoke|full [--seed n] [--out dir] [--source synthetic|kb|both --kb-file file] [--config json|@file]`,
     );
   }
   const profile = profileOf(p.flags.get("profile"));
@@ -108,16 +109,59 @@ export async function train(args: string[]): Promise<number> {
     const iterations = numberFlag(p, "iterations");
     if (iterations !== undefined) cfg.iterations = iterations;
     if (p.flags.has("no-warm-start")) cfg.warmStart.enabled = false;
-    const state = createPpo(cfg);
-    while (!state.done) {
-      ppoIteration(state);
-      process.stderr.write(
-        `ppo iteration ${state.iteration}/${cfg.iterations} return=${(state.curves.trainReturn ?? []).at(-1)?.toFixed(5)}\n`,
-      );
+    const patch = p.flags.get("config");
+    if (patch !== undefined) {
+      const raw = patch.startsWith("@") ? readFileSync(patch.slice(1), "utf8") : patch;
+      try {
+        mergeInto(
+          cfg as unknown as Record<string, unknown>,
+          JSON.parse(raw) as Record<string, unknown>,
+        );
+      } catch (e) {
+        throw new CliError("usage", `--config: ${(e as Error).message}`);
+      }
     }
+    const state = createPpo(cfg);
+    const cache: PreparedCache = new Map();
+    trainPpoLocal(state, { cache, log: (m) => process.stderr.write(`ppo ${m}\n`) });
     const model = finalizePpo(state, `ppo-${profile}`, profile);
     file = write("policy.json", model);
-    summary = describe(model);
+    summary = {
+      ...describe(model),
+      heldOut: state.heldOut
+        ? {
+            tasks: state.heldOut.tasks,
+            selected: state.heldOut.selected,
+            // activation gate: the 95 % CI of the paired reward difference on the confirm split is above 0
+            beatsHeuristic: state.heldOut.confirm?.beatsHeuristic ?? false,
+            testBeatsHeuristic: state.heldOut.beatsHeuristic,
+            confirm: state.heldOut.confirm
+              ? {
+                  tasks: state.heldOut.confirm.tasks,
+                  reward: {
+                    policy: state.heldOut.confirm.policy.reward,
+                    heuristic: state.heldOut.confirm.heuristic.reward,
+                    delta: state.heldOut.confirm.policy.vsHeuristic?.reward,
+                  },
+                }
+              : null,
+            reward: {
+              policy: state.heldOut.policy.reward,
+              heuristic: state.heldOut.heuristic.reward,
+              delta: state.heldOut.policy.vsHeuristic?.reward,
+            },
+            l2Percent: {
+              policy: state.heldOut.policy.l2Percent,
+              heuristic: state.heldOut.heuristic.l2Percent,
+            },
+            nodeStepRatio: {
+              policy: state.heldOut.policy.nodeStepRatio,
+              heuristic: state.heldOut.heuristic.nodeStepRatio,
+            },
+          }
+        : null,
+      checkpoints: state.checkpoints,
+    };
   } else {
     const data = await buildPredictorDataset(profile, seed, source, loadKb(p.flags.get("kb-file")));
     const plan = depthSweepPlan(profile);
@@ -148,6 +192,16 @@ export async function train(args: string[]): Promise<number> {
     ...summary,
   });
   return 0;
+}
+
+/** Deep-merges `patch` into `target` (objects recursively, everything else replaced). */
+function mergeInto(target: Record<string, unknown>, patch: Record<string, unknown>): void {
+  for (const [k, v] of Object.entries(patch)) {
+    const cur = target[k];
+    if (v && typeof v === "object" && !Array.isArray(v) && cur && typeof cur === "object") {
+      mergeInto(cur as Record<string, unknown>, v as Record<string, unknown>);
+    } else target[k] = v;
+  }
 }
 
 function describe(model: MlModelFile): Record<string, unknown> {

@@ -15,7 +15,8 @@ permissions:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The job takes 25-30 min on main (integration ~6 min, e2e ~14 min, e2e:build ~3 min) and grows with each milestone.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 

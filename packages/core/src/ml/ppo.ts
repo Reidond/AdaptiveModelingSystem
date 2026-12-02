@@ -12,6 +12,7 @@
 
 import { runP3 } from "../solvers/p3.ts";
 import { decodeF64, encodeF64 } from "./codec.ts";
+import { DEFAULT_FIT, type TeacherConfig } from "./dagger.ts";
 import {
   type AdamConfig,
   type AdamState,
@@ -46,6 +47,7 @@ import {
   thesisTaskSpec,
   type ValueNorm,
 } from "./ppo-env.ts";
+import type { ControllerReport } from "./rl-eval.ts";
 import { Rng, type RngState } from "./rng.ts";
 
 export interface PpoConfig {
@@ -73,6 +75,37 @@ export interface PpoConfig {
   reward: { alpha: number; beta: number };
   profiles: Array<"A" | "B" | "C" | "D">;
   warmStart: { enabled: boolean; tasks: number; epochs: number; cellsPerDecision: number };
+  /** Privileged-oracle teacher distilled into the policy with DAgger (M3e); runs after the BC start. */
+  teacher: TeacherConfig;
+  /**
+   * The start policy's logits are multiplied by this before PPO (greedy actions unchanged): a policy
+   * fitted with label smoothing samples ≈ 10 % random actions, which wrecks the mesh and makes PPO
+   * optimise the noise. 1 = off.
+   */
+  sharpen: number;
+  /** KL(π ‖ π_ref) penalty coefficient; π_ref is the policy PPO starts from (BC / distilled). 0 = off. */
+  klCoef: number;
+  /** Rewards are multiplied by this before GAE (per-cell rewards are ~1e-7). */
+  rewardScale: number;
+  /** Actor learning-rate schedule over the PPO iterations: constant, or cosine down to `final`× the base rate. */
+  lrSchedule: { kind: "constant" | "cosine"; final: number };
+  /** Epochs per critic-warm-up iteration (the actor is frozen; the critic fits V of the start policy). */
+  criticWarmupEpochs: number;
+  /**
+   * Checkpoint selection: the actor is scored on the first `tasks` tasks of the held-out *validation*
+   * split every `every` PPO iterations (and after the BC start / every DAgger round); the best
+   * checkpoint — the start included — is what is shipped. `0` tasks disables the evaluation.
+   */
+  validation: { tasks: number; every: number };
+  /** Residual-policy margins tried on the validation split (see `PPOPolicyController.residualMargin`). */
+  residualMargins: number[];
+  /** Size of the final held-out *test* evaluation reported with the model (≤ the split size). */
+  testTasks: number;
+  /**
+   * Size of the *confirm*-split evaluation (≤ 48): the gate for activation — `metrics.beatsHeuristic` is
+   * 1 only if the paired reward difference on these tasks has a 95 % CI above 0. 0 disables it (never activates).
+   */
+  confirmTasks: number;
 }
 
 export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig {
@@ -90,26 +123,55 @@ export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig
     epochs: 4,
     minibatch: 256,
     maxGradNorm: 0.5,
-    criticWarmupIterations: 6,
-    iterations: 100,
+    criticWarmupIterations: 4,
+    iterations: 20,
     tasksPerIteration: 12,
     episodesPerTask: 2,
     samplesPerEpisode: 1200,
     reward: { ...DEFAULT_REWARD },
     profiles: ["A", "B", "C", "D"],
     warmStart: { enabled: true, tasks: 16, epochs: 20, cellsPerDecision: 60 },
+    teacher: {
+      enabled: true,
+      oracle: { signal: "rep", refineTol: 2e-7, coarsenRatio: 256, lookahead: 1 },
+      rounds: 3,
+      tasksPerRound: 16,
+      teacherMix: [1, 0.5, 0],
+      perDecision: 20,
+      fit: { ...DEFAULT_FIT },
+    },
+    sharpen: 3,
+    klCoef: 1,
+    rewardScale: 1e5,
+    lrSchedule: { kind: "cosine", final: 0.1 },
+    criticWarmupEpochs: 8,
+    validation: { tasks: 16, every: 5 },
+    residualMargins: [0.2, 0.4, 0.6, 0.8],
+    testTasks: 48,
+    confirmTasks: 48,
   };
   if (profile === "smoke") {
     return {
       ...base,
       // A cheaper (but structurally identical) environment: fewer time steps and a smaller reference.
       env: { steps: 400, referenceNodes: 2048, coarseNodes: 256, levels: 3, remeshEvery: 8 },
-      criticWarmupIterations: 3,
-      iterations: 10,
+      criticWarmupIterations: 2,
+      iterations: 6,
       tasksPerIteration: 3,
       episodesPerTask: 2,
       samplesPerEpisode: 800,
       warmStart: { enabled: true, tasks: 8, epochs: 25, cellsPerDecision: 100 },
+      teacher: {
+        ...base.teacher,
+        rounds: 2,
+        tasksPerRound: 3,
+        teacherMix: [1, 0.5],
+        fit: { ...DEFAULT_FIT, epochs: 12 },
+      },
+      validation: { tasks: 2, every: 3 },
+      residualMargins: [0.5],
+      testTasks: 4,
+      confirmTasks: 4,
     };
   }
   return base;
@@ -132,6 +194,72 @@ export interface PpoState {
   done: boolean;
   /** Per-iteration curves. */
   curves: Record<string, number[]>;
+  /** The policy KL is measured against (set when PPO starts); null before. */
+  refActor: Float64Array | null;
+  /** DAgger rounds finished. */
+  daggerRound: number;
+  /** Heuristic rewards on the validation tasks (the paired baseline of every checkpoint); null until computed. */
+  valHeuristic: number[] | null;
+  /** Best checkpoint on the validation split (the BC start counts as checkpoint 0). */
+  best: Checkpoint | null;
+  /** Every evaluated checkpoint, in order. */
+  checkpoints: CheckpointRecord[];
+  /** Residual margin of the shipped policy (0 = plain policy), tuned on the validation split. */
+  residualMargin: number;
+  /** Final held-out report (filled by `finalizeTraining`). */
+  heldOut: HeldOutReport | null;
+}
+
+export interface Checkpoint {
+  actor: Float64Array;
+  stage: "bc" | "dagger" | "ppo";
+  iteration: number;
+  /** Mean validation reward and its paired difference to the heuristic. */
+  reward: number;
+  delta: number;
+}
+
+export type CheckpointRecord = Omit<Checkpoint, "actor"> & { margin: number };
+
+/** One held-out split scored for the shipped policy, the heuristic and the coarse mesh. */
+export interface SplitReport {
+  split: "test" | "confirm";
+  tasks: number;
+  policy: ControllerReport;
+  heuristic: ControllerReport;
+  coarse: ControllerReport;
+  /** The policy's paired reward difference to the heuristic has a 95 % CI above 0 on this split. */
+  beatsHeuristic: boolean;
+}
+
+/** The test split (top-level fields) plus the `confirm` split, which gates activation. */
+export interface HeldOutReport extends SplitReport {
+  split: "test";
+  selected: {
+    stage: string;
+    iteration: number;
+    margin: number;
+    /** What the shipped controller is (a DAgger student, …), in words. */
+    label: string;
+    validationReward: number;
+    validationDelta: number;
+  };
+  /** The same on the untouched `confirm` split — the activation gate (`false` if not evaluated). */
+  confirm: SplitReport | null;
+}
+
+/** Honest description of the shipped controller: a distilled student, not "a PPO policy". */
+export function describePolicy(stage: string, margin: number): string {
+  if (margin >= 1) return "the heuristic Δx controller (no learned override beat it on validation)";
+  const base =
+    stage === "ppo"
+      ? "DAgger student (distilled from a privileged oracle) fine-tuned with KL-regularised PPO"
+      : stage === "dagger"
+        ? "DAgger student distilled from a privileged oracle"
+        : "behaviour-cloned start (≈ the heuristic)";
+  return margin > 0
+    ? `${base}, as a residual over the heuristic (override margin ${margin})`
+    : base;
 }
 
 const CURVES = [
@@ -144,9 +272,12 @@ const CURVES = [
   "approxKl",
   "clipFraction",
   "bcAccuracy",
+  "klRef",
+  "valReward",
+  "valDelta",
 ] as const;
 
-const actorSizes = (c: PpoConfig): number[] => [POLICY_FEATURES, ...c.actorHidden, 3];
+export const actorSizes = (c: PpoConfig): number[] => [POLICY_FEATURES, ...c.actorHidden, 3];
 const criticSizes = (c: PpoConfig): number[] => [POLICY_FEATURES, ...c.criticHidden, 1];
 
 export function createPpo(config: PpoConfig): PpoState {
@@ -168,10 +299,17 @@ export function createPpo(config: PpoConfig): PpoState {
     warmStartDone: false,
     done: false,
     curves: Object.fromEntries(CURVES.map((k) => [k, [] as number[]])),
+    refActor: null,
+    daggerRound: 0,
+    valHeuristic: null,
+    best: null,
+    checkpoints: [],
+    residualMargin: 0,
+    heldOut: null,
   };
 }
 
-const nets = (s: PpoState): { actor: Mlp; critic: Mlp } => ({
+export const nets = (s: PpoState): { actor: Mlp; critic: Mlp } => ({
   actor: new Mlp({ sizes: actorSizes(s.config), activation: "tanh" }, s.actor),
   critic: new Mlp({ sizes: criticSizes(s.config), activation: "tanh" }, s.critic),
 });
@@ -277,6 +415,7 @@ export function collectRollouts(
             reward: cfg.reward,
             samplesPerEpisode: cfg.samplesPerEpisode,
             valueNorm: weights.valueNorm,
+            rewardScale: cfg.rewardScale,
           },
           rng.fork(10 + e),
         ),
@@ -296,6 +435,23 @@ export function ppoUpdate(
   const rng = new Rng(state.rng);
   const { actor, critic } = nets(state);
   const m = batch.m;
+  // Learning-rate schedule of the actor over the iterations that update it (the critic-only warm-up
+  // iterations do not count; the critic keeps its rate).
+  const actorIters = Math.max(1, cfg.iterations - cfg.criticWarmupIterations);
+  const progress =
+    actorIters > 1
+      ? Math.min(1, Math.max(0, state.iteration - cfg.criticWarmupIterations) / (actorIters - 1))
+      : 0;
+  const lrFactor =
+    cfg.lrSchedule.kind === "cosine"
+      ? cfg.lrSchedule.final + (1 - cfg.lrSchedule.final) * 0.5 * (1 + Math.cos(Math.PI * progress))
+      : 1;
+  const actorAdam: AdamConfig = { ...cfg.actorAdam, lr: cfg.actorAdam.lr * lrFactor };
+  // KL anchor: the policy PPO started from (frozen).
+  const useKl = cfg.klCoef > 0 && state.refActor !== null && !criticOnly;
+  const refNet = useKl
+    ? new Mlp({ sizes: actorSizes(cfg), activation: "tanh" }, state.refActor as Float64Array)
+    : null;
   // Advantage normalisation.
   let mean = 0;
   for (let i = 0; i < m; i++) mean += batch.adv[i] as number;
@@ -319,6 +475,8 @@ export function ppoUpdate(
   const bs = Math.min(cfg.minibatch, m);
   const wsA = actor.createWorkspace(bs);
   const wsC = critic.createWorkspace(bs);
+  const wsR = refNet ? refNet.createWorkspace(bs) : null;
+  const q = new Float64Array(3);
   const xb = new Float64Array(bs * POLICY_FEATURES);
   const dA = new Float64Array(bs * 3);
   const dC = new Float64Array(bs);
@@ -330,9 +488,11 @@ export function ppoUpdate(
   let sumEntropy = 0;
   let sumKl = 0;
   let sumClip = 0;
+  let sumKlRef = 0;
   let count = 0;
+  const epochs = criticOnly ? cfg.criticWarmupEpochs : cfg.epochs;
 
-  for (let epoch = 0; epoch < cfg.epochs; epoch++) {
+  for (let epoch = 0; epoch < epochs; epoch++) {
     const perm = rng.permutation(m);
     for (let i = 0; i + bs <= m; i += bs) {
       for (let b = 0; b < bs; b++) {
@@ -359,9 +519,11 @@ export function ppoUpdate(
 
       // Actor.
       const out = actor.forwardWs(wsA, xb, bs);
+      const outRef = refNet && wsR ? refNet.forwardWs(wsR, xb, bs) : null;
       let pLoss = 0;
       let ent = 0;
       let kl = 0;
+      let klRef = 0;
       let clipped = 0;
       for (let b = 0; b < bs; b++) {
         const r = perm[i + b] as number;
@@ -382,11 +544,29 @@ export function ppoUpdate(
         for (let k = 0; k < 3; k++)
           h -= (p[k] as number) * Math.log(Math.max(p[k] as number, 1e-12));
         ent += h;
+        // KL(π ‖ π_ref) of this state and its gradient w.r.t. the logits: p_k (log p_k − log q_k − KL).
+        let klState = 0;
+        if (outRef) {
+          softmax3(outRef, b * 3, q);
+          for (let k = 0; k < 3; k++) {
+            klState +=
+              (p[k] as number) *
+              (Math.log(Math.max(p[k] as number, 1e-12)) -
+                Math.log(Math.max(q[k] as number, 1e-12)));
+          }
+          klRef += klState;
+        }
         for (let k = 0; k < 3; k++) {
           const pk = p[k] as number;
           const dlogp = (k === a ? 1 : 0) - pk;
           let g = active ? -advN * ratio * dlogp : 0;
           g += cfg.entropyCoef * pk * (Math.log(Math.max(pk, 1e-12)) + h);
+          if (outRef) {
+            g +=
+              cfg.klCoef *
+              pk *
+              (Math.log(Math.max(pk, 1e-12)) - Math.log(Math.max(q[k] as number, 1e-12)) - klState);
+          }
           dA[b * 3 + k] = criticOnly ? 0 : g / bs;
         }
       }
@@ -394,8 +574,9 @@ export function ppoUpdate(
         gA.fill(0);
         actor.backward(wsA, dA, bs, gA);
         clipGradNorm(gA, cfg.maxGradNorm);
-        adamStep(actor.params, gA, state.adamActor, cfg.actorAdam);
+        adamStep(actor.params, gA, state.adamActor, actorAdam);
       }
+      sumKlRef += klRef / bs;
       sumPolicy += pLoss / bs;
       sumEntropy += ent / bs;
       sumKl += kl / bs;
@@ -416,6 +597,7 @@ export function ppoUpdate(
     entropy: sumEntropy / c,
     approxKl: sumKl / c,
     clipFraction: sumClip / c,
+    klRef: sumKlRef / c,
   };
 }
 
@@ -445,6 +627,7 @@ export function recordIteration(
   state.curves.valueLoss?.push(upd.valueLoss as number);
   state.curves.approxKl?.push(upd.approxKl as number);
   state.curves.clipFraction?.push(upd.clipFraction as number);
+  state.curves.klRef?.push((upd.klRef as number | undefined) ?? 0);
   state.episodes += st.length;
   state.cellDecisions += st.reduce((a, s) => a + s.cellDecisions, 0);
   state.iteration += 1;
@@ -477,6 +660,7 @@ export function evaluatePpo(
   actor: Mlp,
   cfg: PpoConfig,
   env: EnvConfig = PRODUCTION_ENV,
+  residualMargin = 0,
 ): PpoEvaluation {
   const model: MlModelFile = {
     format: MODEL_FORMAT,
@@ -484,7 +668,7 @@ export function evaluatePpo(
     kind: "rl-policy",
     name: "eval",
     networks: { actor: packNetwork(actor) },
-    preprocessing: { extra: {} },
+    preprocessing: { extra: { residualMargin } },
     training: {
       seed: 0,
       profile: "eval",
@@ -545,6 +729,9 @@ export function exportPpoModel(
         valueNorm: state.valueNorm,
         env: state.config.env,
         reward: state.config.reward,
+        residualMargin: state.residualMargin,
+        checkpoints: state.checkpoints,
+        ...(state.heldOut ? { heldOut: heldOutSummary(state.heldOut) } : {}),
       },
     },
     training: {
@@ -565,6 +752,14 @@ export function exportPpoModel(
         tasksPerIteration: state.config.tasksPerIteration,
         episodesPerTask: state.config.episodesPerTask,
         warmStart: state.config.warmStart,
+        teacher: state.config.teacher,
+        sharpen: state.config.sharpen,
+        klCoef: state.config.klCoef,
+        rewardScale: state.config.rewardScale,
+        lrSchedule: state.config.lrSchedule,
+        criticWarmupEpochs: state.config.criticWarmupEpochs,
+        validation: state.config.validation,
+        residualMargins: state.config.residualMargins,
         env: state.config.env,
       },
       metrics: {
@@ -572,13 +767,101 @@ export function exportPpoModel(
         episodes: state.episodes,
         cellDecisions: state.cellDecisions,
         bcAccuracy: (state.curves.bcAccuracy ?? [0])[0] ?? 0,
+        residualMargin: state.residualMargin,
+        ...(state.heldOut ? heldOutMetrics(state) : {}),
       },
       curves,
       notes: [
         "Evaluation: greedy policy on thesis profiles A–D (default k parameters) in the production P3 geometry (4096-cell reference, 256 base cells, 3 levels, N_t = 1000).",
         "Reward −(α·L2 + β·cost), α = 1, β = 0.1, L2 as a fraction, cost = node-steps / reference node-steps.",
+        ...(state.heldOut
+          ? [
+              `Shipped controller: ${state.heldOut.selected.label} (checkpoint ${state.heldOut.selected.stage} #${state.heldOut.selected.iteration}, chosen on the validation split, never on the test or confirm splits).`,
+              `Held-out test split (${state.heldOut.tasks} tasks, disjoint from training and validation tasks): paired reward difference to the heuristic ${fmtCi(state.heldOut.policy.vsHeuristic?.reward)}; ${state.heldOut.beatsHeuristic ? "the 95 % CI is above 0" : "the 95 % CI is not above 0"}.`,
+              state.heldOut.confirm
+                ? `Confirm split (${state.heldOut.confirm.tasks} tasks, untouched): paired reward difference ${fmtCi(state.heldOut.confirm.policy.vsHeuristic?.reward)}; the policy ${state.heldOut.confirm.beatsHeuristic ? "beats" : "does not beat"} the heuristic with a 95 % CI (the activation gate).`
+                : "The confirm split was not evaluated: the policy is not claimed to beat the heuristic.",
+            ]
+          : []),
       ],
     },
+  };
+}
+
+const fmtCi = (d: { mean: number; ci95: [number, number] } | undefined): string =>
+  d
+    ? `${d.mean.toExponential(2)} (95 % CI ${d.ci95[0].toExponential(2)} … ${d.ci95[1].toExponential(2)})`
+    : "n/a";
+
+/** Per-task rows dropped: the summary that travels with the model file. */
+function heldOutSummary(h: HeldOutReport): unknown {
+  const strip = (c: ControllerReport): Omit<ControllerReport, "perTask"> => {
+    const { perTask: _drop, ...rest } = c;
+    return rest;
+  };
+  return {
+    split: h.split,
+    tasks: h.tasks,
+    policy: strip(h.policy),
+    heuristic: strip(h.heuristic),
+    coarse: strip(h.coarse),
+    selected: h.selected,
+    beatsHeuristic: h.beatsHeuristic,
+    confirm: h.confirm
+      ? {
+          tasks: h.confirm.tasks,
+          policy: strip(h.confirm.policy),
+          heuristic: strip(h.confirm.heuristic),
+          coarse: strip(h.confirm.coarse),
+          beatsHeuristic: h.confirm.beatsHeuristic,
+        }
+      : null,
+  };
+}
+
+function confirmMetrics(h: HeldOutReport): Record<string, number> {
+  const c = h.confirm;
+  const d = c?.policy.vsHeuristic?.reward;
+  return {
+    confirmTasks: c?.tasks ?? 0,
+    confirmPolicyReward: c?.policy.reward.mean ?? 0,
+    confirmHeuristicReward: c?.heuristic.reward.mean ?? 0,
+    confirmDeltaReward: d?.mean ?? 0,
+    confirmDeltaCiLo: d?.ci95[0] ?? 0,
+    confirmDeltaCiHi: d?.ci95[1] ?? 0,
+    confirmWinRate: d?.winRate ?? 0,
+  };
+}
+
+/** Flat numeric metrics of the held-out report (the registry card and the ML/RL page read these). */
+function heldOutMetrics(state: PpoState): Record<string, number> {
+  const h = state.heldOut as HeldOutReport;
+  const d = h.policy.vsHeuristic?.reward;
+  return {
+    heldOutTasks: h.tasks,
+    heldOutPolicyReward: h.policy.reward.mean,
+    heldOutPolicyRewardCiLo: h.policy.reward.ci95[0],
+    heldOutPolicyRewardCiHi: h.policy.reward.ci95[1],
+    heldOutHeuristicReward: h.heuristic.reward.mean,
+    heldOutHeuristicRewardCiLo: h.heuristic.reward.ci95[0],
+    heldOutHeuristicRewardCiHi: h.heuristic.reward.ci95[1],
+    heldOutDeltaReward: d?.mean ?? 0,
+    heldOutDeltaCiLo: d?.ci95[0] ?? 0,
+    heldOutDeltaCiHi: d?.ci95[1] ?? 0,
+    heldOutWinRate: d?.winRate ?? 0,
+    heldOutPolicyL2Percent: h.policy.l2Percent.mean,
+    heldOutHeuristicL2Percent: h.heuristic.l2Percent.mean,
+    heldOutPolicyNodeStepRatio: h.policy.nodeStepRatio.mean,
+    heldOutHeuristicNodeStepRatio: h.heuristic.nodeStepRatio.mean,
+    heldOutPolicyMeanNodes: h.policy.meanNodes.mean,
+    heldOutHeuristicMeanNodes: h.heuristic.meanNodes.mean,
+    testBeatsHeuristic: h.beatsHeuristic ? 1 : 0,
+    // The activation gate: the 95 % CI of the paired reward difference on the untouched `confirm` split is above 0.
+    beatsHeuristic: h.confirm?.beatsHeuristic ? 1 : 0,
+    ...confirmMetrics(h),
+    selectedIteration: h.selected.iteration,
+    validationReward: h.selected.validationReward,
+    validationDelta: h.selected.validationDelta,
   };
 }
 
@@ -593,6 +876,8 @@ export function serializePpo(s: PpoState): Json {
     critic: encodeF64(s.critic),
     adamActor: { t: s.adamActor.t, m: encodeF64(s.adamActor.m), v: encodeF64(s.adamActor.v) },
     adamCritic: { t: s.adamCritic.t, m: encodeF64(s.adamCritic.m), v: encodeF64(s.adamCritic.v) },
+    refActor: s.refActor ? encodeF64(s.refActor) : null,
+    best: s.best ? { ...s.best, actor: encodeF64(s.best.actor) } : null,
   };
 }
 
@@ -605,12 +890,24 @@ export function deserializePpo(j: Json): PpoState {
     critic: decodeF64(j.critic as string),
     adamActor: { t: a.t, m: decodeF64(a.m), v: decodeF64(a.v) },
     adamCritic: { t: c.t, m: decodeF64(c.m), v: decodeF64(c.v) },
+    refActor: typeof j.refActor === "string" ? decodeF64(j.refActor) : null,
+    best: j.best
+      ? {
+          ...(j.best as unknown as Checkpoint),
+          actor: decodeF64((j.best as { actor: string }).actor),
+        }
+      : null,
+    daggerRound: (j.daggerRound as number | undefined) ?? 0,
+    valHeuristic: (j.valHeuristic as number[] | null | undefined) ?? null,
+    checkpoints: (j.checkpoints as CheckpointRecord[] | undefined) ?? [],
+    residualMargin: (j.residualMargin as number | undefined) ?? 0,
+    heldOut: (j.heldOut as HeldOutReport | null | undefined) ?? null,
   };
 }
 
 /** Convenience: finalize a trained state into a model file with the production-geometry evaluation. */
 export function finalizePpo(state: PpoState, name: string, profile: string): MlModelFile {
   const { actor } = nets(state);
-  const evaluation = evaluatePpo(actor, state.config);
+  const evaluation = evaluatePpo(actor, state.config, PRODUCTION_ENV, state.residualMargin);
   return exportPpoModel(state, name, evaluation, profile);
 }

@@ -12,16 +12,22 @@
  */
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import {
+  assembleHeldOut,
   concatDatasets,
   costMlpConfig,
   costModel,
   costPlan,
   createMlpTrainer,
   createPpo,
+  type DaggerBatch,
+  type DaggerBatchJson,
   type DataSource,
   type Dataset,
   type DatasetJson,
   type DepthRow,
+  daggerBatchFromJson,
+  daggerBatchToJson,
+  daggerSeeds,
   datasetFromJson,
   datasetToJson,
   defaultPpoConfig,
@@ -33,6 +39,9 @@ import {
   deserializePpo,
   epochsPerChunk,
   finalizePpo,
+  fitStudent,
+  type HeldOutRow,
+  heldOutCount,
   iterationSeeds,
   type KnowledgeRecord,
   KnowledgeRecordSchema,
@@ -40,21 +49,35 @@ import {
   type MlModelFile,
   type MlpTrainerState,
   mergeBatches,
+  mergeDagger,
   type PpoState,
   ppoUpdate,
   predictorMlpConfig,
   predictorModel,
   predictorPlan,
   type RolloutBatchJson,
+  recordCheckpoint,
   recordIteration,
+  residualCandidates,
   rolloutBatchFromJson,
+  selectResidual,
   serializeMlpTrainer,
   serializePpo,
+  splitSize,
+  startPpo,
+  type TaskScore,
   type TrainProfile,
+  teacherMixOf,
   trainMlpChunk,
   warmStart,
 } from "@ams/core";
-import { JOB_PATH, type JobResult, runTrainingJob, type TrainingJob } from "./jobs.ts";
+import {
+  JOB_PATH,
+  type JobResult,
+  type PpoEvalData,
+  runTrainingJob,
+  type TrainingJob,
+} from "./jobs.ts";
 import {
   cardOf,
   getJson,
@@ -72,8 +95,13 @@ export interface TrainingParams {
   profile: TrainProfile;
   seed: number;
   source: DataSource;
-  /** Make the new versions the active ones when they are registered (default true). */
+  /**
+   * Make the new versions the active ones when they are registered (default true). A learned Δx policy
+   * is activated only if it beat the heuristic on the held-out confirm split (`metrics.beatsHeuristic`).
+   */
   activate: boolean;
+  /** PPO: tasks of the confirm split scored for that gate (default per profile; 0 = never activated). */
+  confirmTasks?: number;
 }
 
 const STEP = {
@@ -354,20 +382,186 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
         models.push(ref);
       } else if (kind === "ppo") {
         const cfg = defaultPpoConfig(p.profile, p.seed);
+        if (p.confirmTasks !== undefined) cfg.confirmTasks = p.confirmTasks;
         const dir = `${base}/ppo`;
-        await step.do("ppo:init", STEP, async () => {
-          const state = createPpo(cfg);
-          if (cfg.warmStart.enabled) warmStart(state);
-          await putJson(env, `${dir}/state-0.json`, serializePpo(state));
-          return {
-            warmStart: cfg.warmStart.enabled,
-            bcAccuracy: state.curves.bcAccuracy?.[0] ?? null,
+        // The trainer state lives in R2 as `state-{n}.json`; every mutating step reads n and writes n+1.
+        // `sv` advances in workflow code only (deterministic on replay), never inside a step.
+        let sv = 0;
+        const sk = (n: number): string => `${dir}/state-${n}.json`;
+        const mutate = async <T>(name: string, fn: (s: PpoState) => T | Promise<T>): Promise<T> => {
+          const from = sv;
+          sv += 1;
+          const to = sv;
+          // The callbacks return plain JSON (numbers, strings, arrays, plain objects) by construction.
+          const run = async () => {
+            const s = deserializePpo(await getJson(env, sk(from)));
+            const out = await fn(s);
+            await putJson(env, sk(to), serializePpo(s));
+            return out;
           };
+          return (await step.do(name, STEP, run as unknown as () => Promise<never>)) as T;
+        };
+        /** Held-out scores of `count` tasks of `split`, computed by up to 4 parallel jobs. */
+        const evalFan = async (
+          name: string,
+          what: "actor" | "best" | "heuristic",
+          split: "validation" | "test" | "confirm",
+          count: number,
+          margin: number,
+        ): Promise<PpoEvalData> => {
+          const groups = Math.max(1, Math.min(4, count));
+          const per = Math.ceil(count / groups);
+          const statePath = sk(sv);
+          const parts = await Promise.all(
+            Array.from({ length: groups }, (_, g) => {
+              const indices = Array.from({ length: count }, (_, i) => i).slice(
+                g * per,
+                (g + 1) * per,
+              );
+              return step.do(`${name}:${g}`, STEP, async () => {
+                if (indices.length === 0)
+                  return { via: "inline" as const, data: [] as PpoEvalData };
+                const r = await dispatch({
+                  type: "ppo-eval",
+                  statePath,
+                  what,
+                  split,
+                  indices,
+                  margin,
+                });
+                const data = (r.data ?? []) as PpoEvalData;
+                // A missing or non-finite score must fail the step (and be retried), never count as a value.
+                if (data.length !== indices.length || !data.every(validScore)) {
+                  throw new Error(
+                    `${name}: incomplete or non-finite scores for tasks ${indices.join(",")}`,
+                  );
+                }
+                return { via: r.via, data };
+              });
+            }),
+          );
+          for (const part of parts) via[part.via]++;
+          return parts.flatMap((part) => part.data).sort((x, y) => x.index - y.index);
+        };
+        /** The validation reward of a scored task; throws if it is missing or not a finite number. */
+        const rewardOf = (r: PpoEvalData[number]): number => {
+          const v = r.validation?.reward;
+          if (typeof v !== "number" || !Number.isFinite(v)) {
+            throw new Error(`task ${r.index}: missing or non-finite validation reward`);
+          }
+          return v;
+        };
+        const mean = (v: readonly number[]): number =>
+          v.length === 0 ? 0 : v.reduce((a, b) => a + b, 0) / v.length;
+        const nVal = Math.min(cfg.validation.tasks, splitSize("validation"));
+        const validating = nVal > 0;
+        const checkpoint = async (stageName: "bc" | "dagger" | "ppo", iteration: number) => {
+          if (!validating) return;
+          const rows = await evalFan(
+            `ppo:ckpt:${stageName}:${iteration}`,
+            "actor",
+            "validation",
+            nVal,
+            0,
+          );
+          const rec = await mutate(`ppo:ckpt:${stageName}:${iteration}:record`, (s) =>
+            recordCheckpoint(s, s.actor, stageName, iteration, rows.map(rewardOf)),
+          );
+          await stage("ppo:checkpoint", {
+            stage: stageName,
+            iteration,
+            valReward: rec.reward,
+            valDelta: rec.delta,
+          });
+        };
+
+        await step.do("ppo:init", STEP, async () => {
+          await putJson(env, sk(0), serializePpo(createPpo(cfg)));
+          return { validationTasks: cfg.validation.tasks, teacher: cfg.teacher.enabled };
+        });
+        // Checkpoint 0: the behaviour-cloned start (≈ the heuristic).
+        const bc = await mutate("ppo:bc", (s) => {
+          if (cfg.warmStart.enabled) warmStart(s);
+          return { bcAccuracy: s.curves.bcAccuracy?.[0] ?? null };
+        });
+        await stage("ppo:bc", bc);
+        if (validating) {
+          const rows = await evalFan("ppo:val:heuristic", "heuristic", "validation", nVal, 0);
+          await mutate("ppo:val:heuristic:record", (s) => {
+            s.valHeuristic = rows.map(rewardOf);
+          });
+        }
+        await checkpoint("bc", 0);
+
+        // Privileged-oracle teacher → DAgger rounds (the student sees only the production features).
+        if (cfg.teacher.enabled) {
+          for (let round = 0; round < cfg.teacher.rounds; round++) {
+            const seeds = daggerSeeds(cfg, round);
+            const groups = Math.max(1, Math.min(4, seeds.length));
+            const per = Math.ceil(seeds.length / groups);
+            const statePath = sk(sv);
+            const parts = await Promise.all(
+              Array.from({ length: groups }, (_, g) =>
+                step.do(`ppo:dagger:${round}:collect:${g}`, STEP, async () => {
+                  const taskSeeds = seeds.slice(g * per, (g + 1) * per);
+                  if (taskSeeds.length === 0) return { key: "", m: 0, via: "inline" as const };
+                  const r = await dispatch({
+                    type: "dagger-collect",
+                    key: `${dir}/dagger-r${round}-g${g}.json`,
+                    statePath,
+                    round,
+                    taskSeeds,
+                    mix: teacherMixOf(cfg, round),
+                  });
+                  return { key: r.key, m: r.n, via: r.via };
+                }),
+              ),
+            );
+            for (const part of parts) via[part.via]++;
+            const aggKey = (r: number): string => `${dir}/dagger-agg-${r}.json`;
+            const merged = await step.do(`ppo:dagger:${round}:merge`, STEP, async () => {
+              const batches: DaggerBatch[] = [];
+              if (round > 0) {
+                batches.push(
+                  daggerBatchFromJson(await getJson<DaggerBatchJson>(env, aggKey(round - 1))),
+                );
+              }
+              for (const part of parts) {
+                if (part.m > 0) {
+                  batches.push(daggerBatchFromJson(await getJson<DaggerBatchJson>(env, part.key)));
+                }
+              }
+              const all = mergeDagger(batches);
+              await putJson(env, aggKey(round), daggerBatchToJson(all));
+              return { cells: all.m, classCounts: all.classCounts };
+            });
+            // One step for the whole fit, with one Adam over all epochs — the computation `ams train ppo`
+            // runs (≈ 99k rows × 15 epochs of a 1.7k-parameter MLP: seconds of CPU, far below `cpuMs`).
+            const accuracy = await mutate(`ppo:dagger:${round}:fit`, async (s) =>
+              fitStudent(
+                s,
+                daggerBatchFromJson(await getJson<DaggerBatchJson>(env, aggKey(round))),
+              ),
+            );
+            await stage("ppo:dagger", {
+              round: round + 1,
+              of: cfg.teacher.rounds,
+              cells: merged.cells,
+              accuracy,
+            });
+            await checkpoint("dagger", round + 1);
+          }
+        }
+
+        // KL-regularised PPO, starting from (and anchored to) the best checkpoint so far.
+        await mutate("ppo:start", (s) => {
+          startPpo(s);
         });
         const groups = Math.min(4, cfg.tasksPerIteration);
         for (let it = 0; it < cfg.iterations; it++) {
+          const statePath = sk(sv);
           const seedsAll = await step.do(`ppo:${it}:plan`, STEP, async () => {
-            const s = deserializePpo(await getJson(env, `${dir}/state-${it}.json`));
+            const s = deserializePpo(await getJson(env, statePath));
             return iterationSeeds(s);
           });
           const per = Math.ceil(seedsAll.length / groups);
@@ -377,9 +571,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
                 const r = await dispatch({
                   type: "ppo-rollout",
                   key: `${dir}/it-${it}-g${g}.json`,
-                  statePath: `${dir}/state-${it}.json`,
-                  profile: p.profile,
-                  seed: p.seed,
+                  statePath,
                   taskSeeds: seedsAll.slice(g * per, (g + 1) * per),
                 });
                 return { key: r.key, m: r.n, via: r.via };
@@ -387,8 +579,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
             ),
           );
           for (const part of parts) via[part.via]++;
-          const upd = await step.do(`ppo:${it}:update`, STEP, async () => {
-            const s = deserializePpo(await getJson(env, `${dir}/state-${it}.json`));
+          const upd = await mutate(`ppo:${it}:update`, async (s) => {
             const batches = [];
             for (const part of parts) {
               if (part.m > 0)
@@ -397,7 +588,6 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
             const merged = mergeBatches(batches);
             const u = ppoUpdate(s, merged, s.iteration < cfg.criticWarmupIterations);
             recordIteration(s, merged, u);
-            await putJson(env, `${dir}/state-${it + 1}.json`, serializePpo(s));
             return {
               iteration: s.iteration,
               trainReturn: s.curves.trainReturn?.at(-1) ?? null,
@@ -417,11 +607,37 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
             },
             upd.curves,
           );
+          if (upd.iteration % cfg.validation.every === 0 || upd.iteration === cfg.iterations) {
+            await checkpoint("ppo", upd.iteration);
+          }
         }
+
+        // Residual margin on the validation split, then the held-out test and confirm splits (each touched once).
+        const evaluated: Array<{ margin: number; reward: number }> = [];
+        if (validating) {
+          for (const margin of residualCandidates(cfg)) {
+            const rows = await evalFan(
+              `ppo:residual:${margin}`,
+              "best",
+              "validation",
+              nVal,
+              margin,
+            );
+            evaluated.push({ margin, reward: mean(rows.map(rewardOf)) });
+          }
+        }
+        const sel = await mutate("ppo:select", (s) => selectResidual(s, evaluated));
+        const heldRows = async (split: "test" | "confirm"): Promise<HeldOutRow[]> => {
+          const count = heldOutCount(cfg, split);
+          if (count === 0) return [];
+          const rows = await evalFan(`ppo:${split}`, "best", split, count, sel.margin);
+          return rows.flatMap((r) => (r.held ? [r.held] : []));
+        };
+        const testRows = await heldRows("test");
+        const confirmRows = await heldRows("confirm");
         const ref = await step.do("register:ppo", STEP, async () => {
-          const s = deserializePpo(
-            await getJson(env, `${dir}/state-${cfg.iterations}.json`),
-          ) as PpoState;
+          const s = deserializePpo(await getJson(env, sk(sv)));
+          assembleHeldOut(s, testRows, sel, confirmRows);
           const model: MlModelFile = finalizePpo(s, `ppo-${p.profile}`, p.profile);
           return register(
             "rl-policy",
@@ -438,6 +654,14 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
     await stage("done", { dispatch: via });
     return { models, dispatch: via };
   }
+}
+
+/** A task score from a `ppo-eval` job: the scores asked for are present and every reward is finite. */
+function validScore(e: PpoEvalData[number]): boolean {
+  const ok = (t: TaskScore | undefined): boolean =>
+    t !== undefined && Number.isFinite(t.reward) && Number.isFinite(t.rewardTimeAvg);
+  if (e.validation) return ok(e.validation);
+  return e.held !== undefined && ok(e.held.policy) && ok(e.held.heuristic) && ok(e.held.coarse);
 }
 
 /**

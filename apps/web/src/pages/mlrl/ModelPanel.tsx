@@ -55,11 +55,17 @@ const MLP_GROUPS: CurveGroup[] = [
   },
 ];
 
-const ppo = (id: string, title: DictKey, y: DictKey, log = false): CurveGroup => ({
+const ppo = (
+  id: string,
+  title: DictKey,
+  y: DictKey,
+  log = false,
+  x: DictKey = "mlrl.axis.iteration",
+): CurveGroup => ({
   id,
   title,
   y,
-  x: "mlrl.axis.iteration",
+  x,
   series: [{ key: id, label: y }],
   log,
 });
@@ -73,6 +79,10 @@ const PPO_GROUPS: CurveGroup[] = [
   ppo("policyLoss", "mlrl.curve.policyLoss", "mlrl.axis.policyLoss"),
   ppo("approxKl", "mlrl.curve.kl", "mlrl.axis.kl", true),
   ppo("clipFraction", "mlrl.curve.clip", "mlrl.axis.clip"),
+  ppo("klRef", "mlrl.curve.klRef", "mlrl.axis.klRef"),
+  // one point per checkpoint (BC start, DAgger rounds, every few PPO iterations), scored on the validation split
+  ppo("valReward", "mlrl.curve.valReward", "mlrl.axis.valReward", false, "mlrl.axis.checkpoint"),
+  ppo("valDelta", "mlrl.curve.valDelta", "mlrl.axis.valDelta", false, "mlrl.axis.checkpoint"),
 ];
 
 const DEPTH_GROUPS: CurveGroup[] = [
@@ -236,7 +246,12 @@ function MetricsCard({ model }: { model: ModelDetail }) {
         );
       },
     },
-    { key: "value", header: t("mlrl.card.value"), align: "right", cell: ([, v]) => f.value(v) },
+    {
+      key: "value",
+      header: t("mlrl.card.value"),
+      align: "right",
+      cell: ([k, v]) => f.value(v, k),
+    },
   ];
   return (
     <Card title={t("mlrl.card.metrics")} testId="model-metrics">
@@ -250,6 +265,24 @@ function MetricsCard({ model }: { model: ModelDetail }) {
       />
     </Card>
   );
+}
+
+/** The held-out verdict of a learned policy: does it beat the heuristic, with its 95 % CI (the activation gate). */
+function beatsHeuristicText(
+  m: Record<string, number>,
+  t: ReturnType<typeof useI18n>["t"],
+  fmt: ReturnType<typeof useI18n>["fmt"],
+): string {
+  const n = m.confirmTasks;
+  if (typeof m.beatsHeuristic !== "number" || typeof n !== "number" || n < 1) {
+    return t("mlrl.card.beatsNone");
+  }
+  return t(m.beatsHeuristic === 1 ? "mlrl.card.beatsYes" : "mlrl.card.beatsNo", {
+    delta: fmt.sig(m.confirmDeltaReward ?? 0, 3),
+    lo: fmt.sig(m.confirmDeltaCiLo ?? 0, 3),
+    hi: fmt.sig(m.confirmDeltaCiHi ?? 0, 3),
+    n: fmt.int(n),
+  });
 }
 
 function CardBody({ model }: { model: ModelDetail }) {
@@ -305,6 +338,18 @@ function CardBody({ model }: { model: ModelDetail }) {
           },
           { label: t("mlrl.col.status"), value: statusLabel(model.status) },
           { label: t("mlrl.col.active"), value: t(model.active ? "common.yes" : "common.no") },
+          ...(model.kind === "rl-policy"
+            ? [
+                {
+                  label: t("mlrl.card.beats"),
+                  value: (
+                    <span data-testid="model-beats">
+                      {beatsHeuristicText(model.metrics, t, fmt)}
+                    </span>
+                  ),
+                },
+              ]
+            : []),
           {
             label: t("mlrl.col.created"),
             value: model.createdAt === null ? none : fmt.date(model.createdAt),

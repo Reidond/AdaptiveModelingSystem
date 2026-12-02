@@ -130,7 +130,23 @@ export async function activeRow(env: Env, kind: string): Promise<ModelRow | null
   return r ? rowOf(r) : null;
 }
 
-/** Makes `id` the single active model of its kind. */
+/**
+ * Why a model may not be activated (without `force`), or null. A learned Δx policy runs P3 subtasks
+ * only if it beat the heuristic with a 95 % CI on the untouched `confirm` split (`metrics.beatsHeuristic`,
+ * computed by the training Workflow); a policy without that metric — e.g. one trained before M3e — does not.
+ */
+export function activationRefusal(
+  kind: string,
+  metrics: Record<string, number> | null | undefined,
+): string | null {
+  if (kind !== "rl-policy") return null;
+  if (metrics?.beatsHeuristic === 1) return null;
+  return metrics && "beatsHeuristic" in metrics
+    ? "this policy did not beat the heuristic with a 95 % CI on the held-out confirm split (metrics.beatsHeuristic = 0)"
+    : "this policy has no held-out comparison with the heuristic (metrics.beatsHeuristic is missing)";
+}
+
+/** Makes `id` the single active model of its kind (no gate: see {@link activationRefusal}). */
 export async function activateModel(env: Env, id: string): Promise<ModelRow | null> {
   const row = await getModelRow(env, id);
   if (row?.status !== "ready") return null;
@@ -185,7 +201,10 @@ export async function registerModel(env: Env, input: RegisterInput): Promise<Mod
       createdAt,
     )
     .run();
-  if (input.activate) await activateModel(env, id);
+  // A policy that did not beat the heuristic is registered (ready) but never activated automatically.
+  if (input.activate && activationRefusal(input.kind, input.metrics) === null) {
+    await activateModel(env, id);
+  }
   const row = await getModelRow(env, id);
   if (!row) throw new Error("model row missing after insert");
   return row;
