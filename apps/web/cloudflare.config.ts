@@ -59,9 +59,11 @@ export default defineConfig(({ mode }) => ({
       // Edge fan-out: the coordinator calls this entrypoint of the same Worker over RPC, one call
       // per subtask (not reachable from the public internet, so it needs no token).
       SUBTASKS: bindings.worker({ worker: "ams", exportName: "SubtaskRunner" }),
-      // Request-rate limits per client IP: cheap analysis endpoints and heavy compute starts.
+      // Request-rate limits per client IP: cheap analysis endpoints and heavy compute starts, and
+      // the polling probe of open pages (`GET /api/kb?after=`: one request per 5 s per visible tab).
       RL_COMPUTE: bindings.rateLimit({ namespace: "1001", simple: { limit: 60, period: 60 } }),
       RL_HEAVY: bindings.rateLimit({ namespace: "1002", simple: { limit: 12, period: 60 } }),
+      RL_LIVE: bindings.rateLimit({ namespace: "1003", simple: { limit: 120, period: 60 } }),
     },
   },
 }));

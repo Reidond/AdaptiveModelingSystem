@@ -86,8 +86,8 @@ E2E_BASE_URL=https://ams.sands.red pnpm e2e         # everything that is safe on
 
 Production sits behind a Cloudflare WAF Managed Challenge: the suite passes it with `AMS_WAF_BYPASS` (set in the deploy
 environment; every request then carries `x-ams-bypass`, never logged) — see [`docs/PRODUCTION.md`](docs/PRODUCTION.md).
-Production is rate limited (`RL_COMPUTE` 60/min and `RL_HEAVY` 12/min per client IP, at most 2 active runs per
-client): the smoke suite starts exactly two small runs one after the other, never starts training and never
+Production is rate limited (`RL_COMPUTE` 60/min, `RL_HEAVY` 12/min and `RL_LIVE` 120/min — the knowledge base's
+polling probe — per client IP, at most 2 active runs per client): the smoke suite starts exactly two small runs one after the other, never starts training and never
 recomputes an experiment; against a non-local URL Playwright uses 2 workers. `security` and `perf` assert what
 this repository ships, so they pass on production once the build with those changes is deployed.
 A local URL (`localhost`, `127.0.0.1`) always runs everything; for a throw-away server reached through a tunnel (for

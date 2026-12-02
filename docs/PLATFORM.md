@@ -36,6 +36,7 @@ All errors: `{ "error": { "code", "message", "issues?" } }`. Codes: `invalid_jso
 | `POST /api/runs/:id/subtasks` | browser runs: a subtask result `{ticket, ok, result, wallMs, resource}` — own bound of 4 MiB (the client posts compact results: scalars, no fields/series, and retries/surfaces non-2xx; `error: "undeliverable"` makes the coordinator compute the task on the edge at once) |
 | `GET /api/experiments`, `/:id` | `t4.1 t4.2 t4.3 t4.4 t4.6 optics scaling`; computed once, cached (D1 row + R2 payload) by id + params + code version; `?refresh=1`, `?full=1`, `?repeat=n` |
 | `GET /api/kb`, `GET /api/kb/:id`, `POST /api/kb/neighbours` | paged records (`cursor`), one record, kNN for a spec or X |
+| `GET /api/kb?after=<createdAt>:<id>` | **live probe** — only the records stored *after* that cursor (the newest record the caller knows; `0:` = all), newest first, in the usual `{records, total, nextCursor}` shape. `limit` is clamped like everywhere (1…100); `problem` filters; `total` still counts the whole (filtered) set, so a caller can check that nothing was missed; `nextCursor` continues below the page with `cursor`, still bounded by `after`. An indexed range scan on `created_at`, empty unless a run stored a record. A malformed cursor → `400 validation_error`. Public; rate limited by its own `RL_LIVE` budget (`429 rate_limited`) |
 
 ## Run state machine and events
 
@@ -129,7 +130,8 @@ labels and `> 0`, never speedups or absolute values.
   marching — when its real work would exceed it (never retried with a smaller τ). The same budget applies in the browser
   pool (`BrowserTask.maxNodeSteps`). CLI: `ams run --work-budget n`, `ams subtask --max-node-steps n`.
 * Request rate per client IP via the Workers rate-limiting binding (`RL_COMPUTE` 60/min: analyze, decide, kb neighbours;
-  `RL_HEAVY` 12/min: runs, experiment cache misses) → `429 rate_limited`.
+  `RL_HEAVY` 12/min: runs, experiment cache misses; `RL_LIVE` 120/min: the `GET /api/kb?after=` probe that open pages
+  poll — a separate budget, so open tabs never use up the compute one) → `429 rate_limited`.
 * Active runs: ≤ 8 globally and ≤ 2 per client (hashed IP), enforced atomically in D1 (`INSERT … SELECT … WHERE count <`);
   a run without heartbeat for 5 min stops counting.
 * Experiments are cached; cache misses are rate limited and de-duplicated in flight.
