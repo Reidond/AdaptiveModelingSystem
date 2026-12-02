@@ -44,8 +44,16 @@ export function DepthSweep({
   const detail = q.data;
   const values = detail?.curves.testLoss ?? [];
   const best = detail?.metrics.bestDepth ?? null;
+  // A trained sweep keeps `width` on the card, the bundled report under `hyperparameters`.
+  const hyper = detail?.card.hyperparameters;
   const width =
-    detail && typeof detail.card.width === "number" ? (detail.card.width as number) : null;
+    typeof detail?.card.width === "number"
+      ? detail.card.width
+      : typeof hyper === "object" &&
+          hyper !== null &&
+          typeof (hyper as { width?: unknown }).width === "number"
+        ? (hyper as { width: number }).width
+        : null;
 
   const option = useMemo(
     () =>

@@ -147,9 +147,44 @@ export const uk = {
   // RL dynamics (fig 4.6)
   "mlrl.rl.title": "Рис. 4.6 — динаміка зміни сітки під керуванням RL",
   "mlrl.rl.subtitle": "Локальний крок Δx під час чисельного інтегрування (задача P3)",
-  "mlrl.rl.empty.title": "Дані динаміки сітки недоступні через API",
-  "mlrl.rl.empty.body":
-    "Розв'язувач P3 записує ряди nodes(t) та dx(x) at T, але жоден endpoint їх не повертає: /api/experiments/t4.3 віддає лише таблицю. Тому графік не вигадується. Ряди можна отримати з CLI:",
+  "mlrl.unit.ms": "мс",
+  "mlrl.unit.s": "с",
+  "mlrl.dyn.provenance":
+    "Обчислено в цьому браузері (Web Worker) розв'язувачем задачі P3 з @ams/core на типових специфікаціях профілів k(x): евристичний регулятор Δx проти політики PPO «{policy}» — вбудованої smoke-моделі, а не результату повного навчання. Це не значення з тези, жоден API ці ряди не віддає.",
+  "mlrl.dyn.profile": "Профіль k(x)",
+  "mlrl.dyn.profile.A": "A — двошаровий стрибок k(x) при x = 0,5",
+  "mlrl.dyn.profile.B": "B — три шари, два інтерфейси",
+  "mlrl.dyn.profile.C": "C — гладкий профіль k = k₀(1 + 0,8·sin 6πx)",
+  "mlrl.dyn.profile.D": "D — корельований випадковий шум",
+  "mlrl.dyn.loading": "Обчислення в Web Worker…",
+  "mlrl.dyn.stats": "Підсумки адаптивних розрахунків P3",
+  "mlrl.dyn.col.nxRange": "Nx (мін … макс)",
+  "mlrl.dyn.col.remeshes": "Перебудов сітки",
+  "mlrl.dyn.nodes.title": "Кількість комірок у часі, nodes(t)",
+  "mlrl.dyn.nodes.subtitle": "Скільки комірок має сітка на кожному кроці інтегрування",
+  "mlrl.dyn.dx.title": "Крок сітки Δx(x) у момент T",
+  "mlrl.dyn.u.title": "Розв'язок u(x, T)",
+  "mlrl.dyn.u.subtitle": "Адаптивні розв'язки проти еталона з 4096 комірок",
+  "mlrl.dyn.axis.t": "Час t",
+  "mlrl.dyn.axis.x": "Координата x",
+  "mlrl.dyn.axis.nodes": "Комірок",
+  "mlrl.dyn.axis.dx": "Δx",
+  "mlrl.dyn.axis.u": "u(x, T)",
+  "mlrl.dyn.s.reference": "Еталон (4096 комірок)",
+  "mlrl.dyn.sampled":
+    "Таблиця містить {n} рівновіддалених точок; графік показує повну роздільність обчислення.",
+  "mlrl.dyn.summary":
+    "Профіль {profile}: середнє Nx — {nxH} (евристика) і {nxP} (політика PPO); L2-похибка — {l2H} % і {l2P} %.",
+  "mlrl.dyn.parity.title": "Що показують ці криві",
+  "mlrl.dyn.parity.body":
+    "Вони дозволяють порівняти сітки двох регуляторів на одному профілі. За задокументованими результатами (docs/ML.md) політика PPO на рівні евристики, а не краща за неї: вона початково клонована з евристики й лише дотренована PPO. Числа обчислені зараз, а один прогін одного профілю не доводить переваги жодного з регуляторів.",
+  "mlrl.dyn.inactive":
+    "Політику не вдалося завантажити, тому регулятором став евристичний запасний варіант: {warning}",
+  "mlrl.dyn.outOfRange":
+    "{n} рішень по комірках передано евристиці: геометрія сітки поза діапазоном навчання політики.",
+  "mlrl.dyn.fail.title": "Не вдалося обчислити динаміку сітки в браузері",
+  "mlrl.dyn.fail.body":
+    "Web Worker недоступний або розрахунок завершився помилкою. Ті самі ряди (nodes(t), dx(x) at T) повертає CLI:",
 
   // comparison
   "mlrl.cmp.title": "Евристика та RL (таблиця 4.3)",
@@ -387,9 +422,44 @@ export const en: Record<keyof typeof uk, string> = {
 
   "mlrl.rl.title": "Fig. 4.6 — mesh dynamics under RL control",
   "mlrl.rl.subtitle": "The local step Δx during numerical integration (problem P3)",
-  "mlrl.rl.empty.title": "Mesh-dynamics data is not available through the API",
-  "mlrl.rl.empty.body":
-    "The P3 solver records the series nodes(t) and dx(x) at T, but no endpoint returns them: /api/experiments/t4.3 serves the table only. So the chart is not made up. The series can be obtained from the CLI:",
+  "mlrl.unit.ms": "ms",
+  "mlrl.unit.s": "s",
+  "mlrl.dyn.provenance":
+    "Computed in this browser (Web Worker) by the P3 solver of @ams/core on the default specs of the k(x) profiles: the heuristic Δx controller against the PPO policy “{policy}” — a bundled smoke model, not the result of a full training run. These are not thesis values, and no API serves these series.",
+  "mlrl.dyn.profile": "Profile k(x)",
+  "mlrl.dyn.profile.A": "A — two-layer jump of k(x) at x = 0.5",
+  "mlrl.dyn.profile.B": "B — three layers, two interfaces",
+  "mlrl.dyn.profile.C": "C — smooth profile k = k₀(1 + 0.8·sin 6πx)",
+  "mlrl.dyn.profile.D": "D — correlated random noise",
+  "mlrl.dyn.loading": "Computing in a Web Worker…",
+  "mlrl.dyn.stats": "Summary of the adaptive P3 runs",
+  "mlrl.dyn.col.nxRange": "Nx (min … max)",
+  "mlrl.dyn.col.remeshes": "Re-meshes",
+  "mlrl.dyn.nodes.title": "Number of cells over time, nodes(t)",
+  "mlrl.dyn.nodes.subtitle": "How many cells the mesh has at every integration step",
+  "mlrl.dyn.dx.title": "Cell size Δx(x) at time T",
+  "mlrl.dyn.u.title": "Solution u(x, T)",
+  "mlrl.dyn.u.subtitle": "The adaptive solutions against the 4096-cell reference",
+  "mlrl.dyn.axis.t": "Time t",
+  "mlrl.dyn.axis.x": "Coordinate x",
+  "mlrl.dyn.axis.nodes": "Cells",
+  "mlrl.dyn.axis.dx": "Δx",
+  "mlrl.dyn.axis.u": "u(x, T)",
+  "mlrl.dyn.s.reference": "Reference (4096 cells)",
+  "mlrl.dyn.sampled":
+    "The table holds {n} equally spaced points; the chart shows the full resolution of the computation.",
+  "mlrl.dyn.summary":
+    "Profile {profile}: mean Nx — {nxH} (heuristic) and {nxP} (PPO policy); L2 error — {l2H} % and {l2P} %.",
+  "mlrl.dyn.parity.title": "What these curves show",
+  "mlrl.dyn.parity.body":
+    "They let you compare the meshes of the two controllers on one profile. According to the documented results (docs/ML.md) the PPO policy is at parity with the heuristic, not better: it was first cloned from the heuristic and only fine-tuned with PPO. The numbers are computed now, and a single run of one profile does not prove that either controller is better.",
+  "mlrl.dyn.inactive":
+    "The policy could not be loaded, so the heuristic fallback was the controller: {warning}",
+  "mlrl.dyn.outOfRange":
+    "{n} cell decisions were handed to the heuristic: the mesh geometry is outside the range the policy was trained on.",
+  "mlrl.dyn.fail.title": "The mesh dynamics could not be computed in the browser",
+  "mlrl.dyn.fail.body":
+    "Web Workers are unavailable or the computation failed. The same series (nodes(t), dx(x) at T) come from the CLI:",
 
   "mlrl.cmp.title": "Heuristic vs RL (table 4.3)",
   "mlrl.cmp.subtitle": "Step Δx controller for P3: the heuristic against the PPO policy",

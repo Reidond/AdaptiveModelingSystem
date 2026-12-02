@@ -37,7 +37,7 @@ test("the registry lists the bundled models of every kind with their provenance"
   const rows = page.getByTestId("model-row");
   await expect(rows).toHaveCount(api.models.length);
 
-  for (const kind of ["mlp-predictor", "rl-policy", "scheduler-cost"]) {
+  for (const kind of ["mlp-predictor", "rl-policy", "scheduler-cost", "depth-sweep"]) {
     await expect(page.getByTestId("registry-table")).toContainText(kind);
   }
   for (const name of ["predictor-smoke", "ppo-smoke", "cost-smoke"]) {
@@ -46,6 +46,10 @@ test("the registry lists the bundled models of every kind with their provenance"
     await expect(row).toContainText("вбудована");
     await expect(row).toContainText("готова");
   }
+  // the bundled depth-sweep report is a registry entry too (trained sweeps may add more rows)
+  const sweep = rows.filter({ hasText: "depth-sweep" });
+  expect(await sweep.count()).toBeGreaterThanOrEqual(1);
+  await expect(sweep.filter({ hasText: "вбудована" })).toHaveCount(1);
   // honesty about what "bundled" and "active" mean
   await expect(page.getByTestId("registry-card")).toContainText("не результат повного навчання");
   await expect(page.getByTestId("registry-card")).toContainText(
@@ -108,50 +112,118 @@ test("selecting a model shows its card and training curves with data tables", as
   await expect(page.getByTestId("model-panel")).toHaveAttribute("data-model", "bundled:policy");
 });
 
-test("the depth-sweep (fig 4.5) and RL-dynamics (fig 4.6) sections exist and tell the truth about their data", async ({
+test("fig 4.5: the depth sweep is charted from the registry (the bundled report on a fresh database)", async ({
   page,
   request,
 }) => {
   const sweeps = (await (
     await request.get("/api/models?kind=depth-sweep")
   ).json()) as ModelsResponse;
+  // the bundled report is always listed, so there is no empty state
+  expect(sweeps.models.length).toBeGreaterThanOrEqual(1);
+  // the page charts the active depth sweep, else the newest one
+  const first = (sweeps.models.find((m) => m.active) ??
+    sweeps.models[0]) as ModelsResponse["models"][number];
+  const detail = (await (
+    await request.get(`/api/models/${encodeURIComponent(first.id)}`)
+  ).json()) as ModelDetail;
+  expect(detail.curves.testLoss?.length ?? 0).toBeGreaterThanOrEqual(2);
+
   await page.goto("/ml-rl#depth-sweep");
   await expect(page.locator("#depth-sweep")).toBeVisible();
-  await expect(page.locator("#rl-dynamics")).toBeVisible();
   await expect(page.locator("#depth-sweep")).toBeInViewport();
+  await expect(page.getByTestId("depth-sweep-card")).toHaveCount(0); // no empty / error card
+  await expect(page.getByTestId("depth-train")).toHaveCount(0);
+  await expect(page.getByTestId("depth-sweep-chart-plot")).toHaveAttribute("data-ready", "true");
+  await expect(page.getByTestId("depth-sweep-chart")).toContainText("Рис. 4.5");
+  await page
+    .getByTestId("depth-sweep-chart")
+    .getByRole("button", { name: "Показати таблицю даних" })
+    .click();
+  await expect(page.getByTestId("depth-sweep-chart-table").locator("tbody tr")).toHaveCount(
+    detail.curves.testLoss?.length ?? -1,
+  );
+  const stats = page.getByTestId("depth-stats");
+  await expect(stats).toContainText(String(detail.metrics.bestDepth));
+  await expect(stats).not.toContainText("—"); // best depth, samples and width are all known
+  // the thesis' 5–6 layers appear only as a labelled reference
+  await expect(page.getByTestId("depth-sweep-chart")).toContainText(
+    "Наведено в тезі (лише довідка)",
+  );
+});
 
-  if (sweeps.models.length === 0) {
-    // nothing trained yet: an explicit empty state with the admin entry point, no invented chart
-    await expect(page.getByTestId("depth-sweep-card")).toContainText(
-      "Дослідження глибини ще не запускалося",
-    );
-    await page.getByTestId("depth-train").click();
-    await expect(page.getByTestId("retrain-dialog")).toBeVisible();
-    await expect(page.getByTestId("retrain-model")).toContainText("Дослідження глибини MLP");
-    await page.keyboard.press("Escape");
-  } else {
-    // the page charts the active depth sweep, else the newest one
-    const first = (sweeps.models.find((m) => m.active) ??
-      sweeps.models[0]) as ModelsResponse["models"][number];
-    const detail = (await (
-      await request.get(`/api/models/${encodeURIComponent(first.id)}`)
-    ).json()) as ModelDetail;
-    await expect(page.getByTestId("depth-sweep-chart-plot")).toHaveAttribute("data-ready", "true");
-    await page
-      .getByTestId("depth-sweep-chart")
-      .getByRole("button", { name: "Показати таблицю даних" })
-      .click();
-    await expect(page.getByTestId("depth-sweep-chart-table").locator("tbody tr")).toHaveCount(
-      detail.curves.testLoss?.length ?? -1,
-    );
-    await expect(page.getByTestId("depth-stats")).toContainText(String(detail.metrics.bestDepth));
+test("fig 4.6: the mesh dynamics of both controllers are computed in the browser and charted", async ({
+  page,
+}) => {
+  await page.goto("/ml-rl#rl-dynamics");
+  await expect(page.locator("#rl-dynamics")).toBeVisible();
+  const section = page.getByTestId("rl-dynamics-card");
+  // plain provenance: computed in this browser, bundled smoke policy, not thesis numbers
+  const provenance = page.getByTestId("dyn-provenance");
+  await expect(provenance).toContainText("Обчислено в цьому браузері");
+  await expect(provenance).toContainText("вбудованої smoke-моделі");
+  await expect(provenance).toContainText("Це не значення з тези");
+
+  const timeout = 90_000;
+  for (const id of ["dyn-nodes", "dyn-dx", "dyn-u"]) {
+    await expect(page.getByTestId(`${id}-plot`)).toHaveAttribute("data-ready", "true", { timeout });
   }
+  await expect(page.getByTestId("dyn-error")).toHaveCount(0);
+  await expect(page.getByTestId("dyn-loading")).toHaveCount(0);
 
-  // fig 4.6: the series are not exposed by any endpoint, so the section says so instead of faking a chart
-  const rl = page.getByTestId("rl-dynamics-card");
-  await expect(rl).toContainText("недоступні через API");
-  await expect(rl).toContainText("ams solve P3 --variant adaptive");
-  await expect(rl.locator("canvas, svg[role=img]")).toHaveCount(0);
+  // both controllers: one stats row each, and one series each in every data table
+  const stats = page.getByTestId("dyn-stats-row");
+  await expect(stats).toHaveCount(2);
+  await expect(stats.nth(0)).toContainText("Евристика Δx");
+  await expect(stats.nth(1)).toContainText("Політика PPO");
+  await expect(stats.nth(1)).toContainText("ppo:");
+  for (const id of ["dyn-nodes", "dyn-dx", "dyn-u"]) {
+    await page.getByTestId(id).getByRole("button", { name: "Показати таблицю даних" }).click();
+    const table = page.getByTestId(`${id}-table`);
+    await expect(table.locator("tbody tr").first()).toBeVisible();
+    expect(await table.locator("tbody tr").count()).toBeGreaterThanOrEqual(10);
+    const headers = await table.getByRole("columnheader").allTextContents();
+    expect(headers).toContain("Евристика Δx");
+    expect(headers).toContain("Політика PPO");
+    if (id === "dyn-u") expect(headers.some((h) => h.startsWith("Еталон"))).toBe(true);
+  }
+  // Δx spans dyadic levels: log scale, said on the chart
+  await expect(page.getByTestId("dyn-dx")).toContainText("логарифмічна шкала");
+
+  // the honest reading of the numbers: parity with the heuristic, nothing oversold
+  const parity = page.getByTestId("dyn-parity");
+  await expect(parity).toContainText("на рівні евристики");
+  await expect(parity).toContainText("не доводить переваги");
+  await expect(page.getByTestId("dyn-summary")).toContainText("Профіль A");
+
+  // another k(x) profile re-reads the same worker result
+  await section.getByTestId("dyn-profile").getByRole("radio", { name: "C" }).click({ force: true });
+  await expect(page.getByTestId("dyn-summary")).toContainText("Профіль C");
+  await expect(page.getByTestId("dyn-nodes-plot")).toHaveAttribute("data-ready", "true");
+  await expect(stats).toHaveCount(2);
+});
+
+test("no console errors on the page (missing translation keys, failed worker)", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  for (const lang of ["uk", "en"]) {
+    await page.addInitScript((l) => localStorage.setItem("ams.lang", l), lang);
+    await page.goto("/ml-rl");
+    await expect(page.getByTestId("dyn-nodes-plot")).toHaveAttribute("data-ready", "true", {
+      timeout: 90_000,
+    });
+    await expect(page.getByTestId("t43-table")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId("curve-loss-plot")).toHaveAttribute("data-ready", "true");
+    await page.getByTestId("retrain-open").click();
+    await expect(page.getByTestId("retrain-dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  expect(errors).toEqual([]);
 });
 
 test("heuristic vs RL: the policy evaluation and the live table 4.3 render, with the parity note", async ({
@@ -296,6 +368,9 @@ test("language and theme persist, and a phone viewport has no horizontal page sc
   await page.goto("/ml-rl");
   await expect(page.getByTestId("curve-loss-plot")).toHaveAttribute("data-ready", "true");
   await expect(page.getByTestId("t43-table")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("dyn-u-plot")).toHaveAttribute("data-ready", "true", {
+    timeout: 90_000,
+  });
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
@@ -316,6 +391,9 @@ for (const scheme of ["light", "dark"] as const) {
       await openRegistry(page);
       await expect(page.getByTestId("curve-loss-plot")).toHaveAttribute("data-ready", "true");
       await expect(page.getByTestId("t43-table")).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId("dyn-u-plot")).toHaveAttribute("data-ready", "true", {
+        timeout: 90_000,
+      });
       const results = await new AxeBuilder({ page })
         .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
         .analyze();

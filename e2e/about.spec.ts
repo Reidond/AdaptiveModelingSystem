@@ -146,6 +146,21 @@ test("language and theme persist, and a phone viewport has no horizontal page sc
   expect(svgWidth).toBeGreaterThanOrEqual(560);
 });
 
+test("no console errors on the page (missing translation keys)", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  for (const lang of ["uk", "en"]) {
+    await page.addInitScript((l) => localStorage.setItem("ams.lang", l), lang);
+    await page.goto("/about");
+    await expect(page.getByTestId("architecture")).toBeVisible();
+    await expect(page.getByTestId("mapping-row")).toHaveCount(8);
+  }
+  expect(errors).toEqual([]);
+});
+
 for (const scheme of ["light", "dark"] as const) {
   for (const lang of ["uk", "en"] as const) {
     test(`no serious accessibility violations (${scheme}, ${lang})`, async ({ page }) => {

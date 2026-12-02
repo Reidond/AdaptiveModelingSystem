@@ -304,6 +304,31 @@ test("cursor paging fetches the next server page and shows x–y of total", asyn
   await expect(page.getByTestId("kb-range")).toHaveText("1–15 з 130");
 });
 
+test("no console errors on the list and the record (missing translation keys)", async ({
+  page,
+  request,
+}) => {
+  const seed = await getSeed(request);
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  for (const lang of ["uk", "en"]) {
+    await page.addInitScript((l) => localStorage.setItem("ams.lang", l), lang);
+    await page.goto("/knowledge-base");
+    await expect(page.getByRole("link", { name: seed.recordId })).toBeVisible();
+    await page.getByTestId("draft-search").click();
+    await expect(page.getByTestId("draft-result")).toBeVisible();
+    await page.goto(`/knowledge-base/${seed.recordId}`);
+    await page.getByTestId("record-search").click();
+    await expect(page.getByTestId("record-neighbours")).toBeVisible();
+    await page.goto("/knowledge-base/kb-does-not-exist");
+    await expect(page.getByTestId("record-back")).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
 test.describe("page chrome", () => {
   test("language and theme persist, and a phone viewport has no horizontal page scroll", async ({
     page,

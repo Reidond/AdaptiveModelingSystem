@@ -204,7 +204,7 @@ function LiveTable() {
         const s = num(r.timeS);
         return s === null
           ? t("common.none")
-          : fmt.ms(s * 1000, { ms: t("kb.unit.ms"), s: t("kb.unit.s") });
+          : fmt.ms(s * 1000, { ms: t("mlrl.unit.ms"), s: t("mlrl.unit.s") });
       },
     },
     {
