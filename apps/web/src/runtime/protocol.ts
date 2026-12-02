@@ -18,4 +18,10 @@ export interface PoolRequest {
 
 export type PoolResponse =
   | { type: "done"; id: number; result: ModelResult; wallMs: number }
-  | { type: "error"; id: number; message: string };
+  | { type: "error"; id: number; message: string }
+  /** A Web Worker's request got Cloudflare's Managed Challenge: only the page can reload itself (`lib/challenge.ts`). */
+  | { type: "challenge" };
+
+/** Cloudflare marks the response of a request it challenged (WAF "Managed Challenge") with this header. */
+export const isChallengeResponse = (res: Response): boolean =>
+  res.headers.get("cf-mitigated") === "challenge";

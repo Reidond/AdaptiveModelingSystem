@@ -1,5 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { HEAVY, isLocalBase } from "./run-helpers.ts";
+
+// Heavy / dev-only: skipped unless the base URL is a local dev server (production runs the smoke suite).
+test.skip(!isLocalBase, HEAVY);
 
 /**
  * ML/RL page: model registry (bundled smoke models are always present), model cards and training

@@ -1,5 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import { HEAVY, isLocalBase } from "./run-helpers.ts";
+
+// Heavy / dev-only: skipped unless the base URL is a local dev server (production runs the smoke suite).
+test.skip(!isLocalBase, HEAVY);
 
 /**
  * Experiments pages (`/experiments`, `/experiments/:id`): black-box UI tests against the running app.

@@ -26,12 +26,12 @@ function initialTheme(): Theme {
  * reflow so the new colours commit while the override applies, and restore them after the paint.
  */
 function suppressTransitions(apply: () => void): void {
-  const style = document.createElement("style");
-  style.append(document.createTextNode("*,*::before,*::after{transition:none !important}"));
-  document.head.append(style);
+  // A class (rule in styles.css), not an injected <style> element: the CSP allows no inline styles.
+  const root = document.documentElement;
+  root.classList.add("no-transitions");
   apply();
   void document.body.offsetHeight; // forces a synchronous style flush
-  requestAnimationFrame(() => requestAnimationFrame(() => style.remove()));
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("no-transitions")));
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {

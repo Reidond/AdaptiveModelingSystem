@@ -175,6 +175,8 @@ export function NewTask() {
     return out;
   }, [issues]);
 
+  /** A parameter field holds text that is not a valid value: what the form shows differs from `draft.params`. */
+  const [formInvalid, setFormInvalid] = useState(false);
   const [startError, setStartError] = useState<unknown>(null);
   const start = useMutation({
     mutationFn: () =>
@@ -203,7 +205,7 @@ export function NewTask() {
     },
   });
 
-  const blocked = !spec || analyze.isError || !analyze.data;
+  const blocked = !spec || formInvalid || analyze.isError || !analyze.data;
   const startButton = (
     <Button
       variant="primary"
@@ -292,6 +294,7 @@ export function NewTask() {
                   value={draft.params}
                   onChange={(v) => setDraft((d) => (d ? { ...d, params: v } : d))}
                   errors={paramErrors}
+                  onInvalidChange={setFormInvalid}
                 />
               ) : (
                 <Skeleton className="h-48" />
@@ -432,7 +435,11 @@ export function NewTask() {
             <div className="flex flex-wrap items-center gap-3">
               {startButton}
               <span className="text-xs text-muted" role="status" data-testid="start-hint">
-                {blocked && analyze.isError ? t("newTask.start.blocked") : t("newTask.start.hint")}
+                {formInvalid
+                  ? t("newTask.start.invalidField")
+                  : blocked && analyze.isError
+                    ? t("newTask.start.blocked")
+                    : t("newTask.start.hint")}
               </span>
             </div>
             {startError != null && <PreviewProblems error={startError} />}

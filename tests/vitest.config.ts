@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.int.test.ts"],
     globalSetup: ["tests/global-setup.ts"],
+    // adds the WAF bypass header to requests to the target when AMS_WAF_BYPASS is set (tests/bypass.ts)
+    setupFiles: ["tests/bypass-setup.ts"],
     testTimeout: 30_000,
     hookTimeout: 180_000,
     fileParallelism: false,

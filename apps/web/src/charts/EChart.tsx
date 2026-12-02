@@ -4,6 +4,8 @@ import { useI18n } from "../i18n/index.tsx";
 import { cn } from "../ui/cn.ts";
 import type { Option } from "./options.ts";
 
+const DEFER_MARGIN = "300px 0px";
+
 const reducedMotion = (): boolean =>
   typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -11,6 +13,9 @@ const reducedMotion = (): boolean =>
  * ECharts in a fixed-height box (no layout shift). The ECharts runtime is a lazy chunk; until it loads
  * a skeleton is shown. `role="img"` + `aria-label` name the chart; every chart is paired with a data
  * table (see `ChartCard`) for screen-reader and keyboard users.
+ *
+ * `defer`: the chunk (≈ 220 kB gzipped, half of the dashboard's first load) is only requested once the chart
+ * is within `DEFER_MARGIN` of the viewport — for charts that sit below the fold on the page that opens first.
  */
 export function EChart({
   option,
@@ -19,6 +24,7 @@ export function EChart({
   label,
   testId,
   className,
+  defer = false,
 }: {
   option: Option;
   height?: number;
@@ -27,6 +33,7 @@ export function EChart({
   label: string;
   testId?: string;
   className?: string;
+  defer?: boolean;
 }) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
@@ -34,9 +41,29 @@ export function EChart({
   const latest = useRef(option);
   latest.current = option;
   const [ready, setReady] = useState(false);
+  const [wanted, setWanted] = useState(!defer);
+
+  // A deferred chart waits until it is (nearly) on screen.
+  useEffect(() => {
+    const el = host.current;
+    if (wanted || !el) return;
+    if (typeof IntersectionObserver !== "function") {
+      setWanted(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setWanted(true);
+      },
+      { rootMargin: DEFER_MARGIN },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [wanted]);
 
   // The instance is created once per renderer; options flow through the effect below.
   useEffect(() => {
+    if (!wanted) return;
     let disposed = false;
     let observer: ResizeObserver | undefined;
     void import("./echarts-setup.ts").then(({ echarts }) => {
@@ -56,7 +83,7 @@ export function EChart({
       chart.current = null;
       setReady(false);
     };
-  }, [renderer]);
+  }, [renderer, wanted]);
 
   useEffect(() => {
     chart.current?.setOption(

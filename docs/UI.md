@@ -9,7 +9,7 @@ from the thesis except inside labelled "reported in thesis" reference columns.
 |---|---|
 | Interactive primitives | **UI SDK** (`@ui-sdk/react` + `@ui-sdk/core`, `0.1.0-beta.23`, Apache-2.0, headless): Tabs (with sliding indicator), Select, Number Input, Slider, Segmented Control, Switch, Field, Dialog, Toast, Tooltip, Pagination, Collapsible, Meter, Progress. Every part is styled by us (`src/ui/*`) through its `data-*` state attributes; the SDK's behaviour CSS lives in the `ui-sdk` cascade layer declared first in `styles.css`. |
 | Styling | Tailwind v4 + CSS design tokens (`styles.css`: surfaces, ink, series palette, tier colours, shadows; light/dark) |
-| Charts | **ECharts**, tree-shaken (`charts/echarts-setup.ts`: line/bar/scatter/heatmap, grid/tooltip/legend/markLine/visualMap, SVG + canvas renderers) and **lazy**: it is a separate chunk loaded when the first chart mounts. Options are built from CSS tokens (`charts/theme.ts`), so charts follow light/dark; reduced motion turns chart animation off. |
+| Charts | **ECharts**, tree-shaken (`charts/echarts-setup.ts`: line/bar/scatter/heatmap, grid/tooltip/legend/markLine/visualMap, SVG + canvas renderers) and **lazy**: it is a separate chunk (≈ 220 kB gzipped) loaded when the first chart mounts — and, for the below-the-fold chart of the dashboard, only when it nears the viewport (`EChart` `defer`). Options are built from CSS tokens (`charts/theme.ts`), so charts follow light/dark; reduced motion turns chart animation off. |
 | Data | TanStack Query + the typed `api` client (`lib/api.ts`, wire types in `shared/api.ts`); live runs over the run's WebSocket (`runtime/run-client.ts`) |
 | i18n | typed dictionary split per feature (`i18n/dicts/*.ts`, merged by `i18n/dict.ts`); Ukrainian default; numbers/dates through `useI18n().fmt` (uk-UA / en-US) |
 
@@ -81,4 +81,45 @@ render does not animate. Tabs have a sliding underline (the SDK's `--active-tab-
 Black-box only. `e2e/runs.spec.ts` (journeys: dashboard, demo run, new-task preview and candidates, start in edge and in
 browser mode, live iterations, charts and their data tables, result visualisations, cancel, language/theme, 375 px,
 axe) plus the specs of the other pages; `e2e/screens.spec.ts` writes the page screenshots used in the PR (never
-committed).
+committed). M5 adds the specs that are safe on a deployed URL: `smoke` (health, every page in both languages, one real
+P1 run and one demo run, experiments list, ML/RL registry), `a11y` (axe on the main pages and every run tab; keyboard
+journeys through the navigation, the New-task form and the run tabs), `security` (headers; no CSP violations) and `perf`
+(bundle budgets). Against a non-local `E2E_BASE_URL` every other spec skips itself (`e2e/run-helpers.ts`).
+
+## Security headers and bundle budgets (M5)
+
+**Headers.** The Worker runs first for every request (`runWorkerFirst: true`) and `worker/lib/security-headers.ts` sets, on
+the API and on the SPA (assets come through the `ASSETS` binding): `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera, microphone, geolocation, payment, usb,
+sensors off) and a CSP — on documents and SVG, and a locked-down `default-src 'none'; frame-ancestors 'none'` on `/api/*`.
+The page CSP has no inline script and no `eval`: `default-src 'self'; script-src 'self'; style-src 'self';
+style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none';
+base-uri 'self'; form-action 'self'; frame-ancestors 'none'`. What this required of the app:
+
+* the theme/language bootstrap is `/theme-init.js` (a same-origin script), not an inline `<script>`;
+* `index.html` carries `<meta property="csp-nonce" nonce="">`, which makes the UI SDK adopt constructed stylesheets
+  instead of injecting `<style>` elements; the theme flip toggles a `no-transitions` class instead of injecting CSS;
+* ECharts' SVG text and tooltips use `style="…"` *attributes*, hence `style-src-attr 'unsafe-inline'` (attributes only;
+  `<style>` elements stay forbidden);
+* Zod's JIT probe (`new Function`) is switched off for the main-thread schemas (`runtime/zod-jitless.ts`);
+* the Web Worker pool and the chart/profile workers are same-origin module scripts (`worker-src 'self'`); the run
+  WebSocket is same-origin (`connect-src 'self'`).
+
+Under `cf dev` (Vite) the policy additionally allows the dev server's inline preamble and its HMR socket; the strict
+production policy is exercised by `e2e/security.spec.ts` against a production build (`vite preview`) and against any
+deployed URL.
+
+**Bundle.** Every page is a lazy chunk (with its dictionary modules), the chart library is its own lazy chunk, and the
+workers are separate files. First-load JS + CSS with a cold cache, gzipped (measured in a real browser, `e2e/perf.spec.ts`
+asserts the budgets):
+
+| Route | Before M5 | After M5 |
+|---|---|---|
+| `/` desktop 1280 × 800 (chart in view) | 430.6 kB (with ECharts) | 431.3 kB (with ECharts) |
+| `/` phone 375 × 667 (chart below the fold) | 430.6 kB (with ECharts) | 215.6 kB (no ECharts) |
+| `/new` · `/experiments` · `/knowledge-base` · `/about` | 246.0 · 202.4 · 224.2 · 166.4 kB | 246.9 · 203.1 · 224.8 · 167.0 kB (no ECharts) |
+| run page · `/ml-rl` | 462.6 · 550.5 kB | 463.3 · 551.2 kB |
+
+**Expired WAF challenge (M5).** `lib/challenge.ts` wraps every client `fetch`: on `cf-mitigated: challenge` the page reloads
+(at most once a minute, `sessionStorage`), otherwise a localized error asks for a manual reload; a lost run WebSocket probes
+`/api/health` the same way. See [`PRODUCTION.md`](PRODUCTION.md); `e2e/challenge.spec.ts` simulates the challenge with `page.route`.

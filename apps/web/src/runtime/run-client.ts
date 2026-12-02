@@ -3,6 +3,7 @@
  * events over WebSocket, and — for `execution: "browser"` — executes the coordinator's subtasks in
  * the Web Worker pool and posts the results back.
  */
+import "./zod-jitless.ts"; // before @ams/core: its Zod schemas are built at load time
 import type { ModelResult, ProblemSpecInput } from "@ams/core";
 import { ProblemSpecSchema } from "@ams/core";
 import type {
@@ -12,6 +13,7 @@ import type {
   RunEvent,
   RunOptions,
 } from "../../shared/api.ts";
+import { guardedFetch, probeForChallenge } from "../lib/challenge.ts";
 import { defaultPoolSize, SubtaskPool } from "./pool.ts";
 
 export class RunApiError extends Error {
@@ -83,7 +85,7 @@ export class RunClient {
         ? { browserWorkers: opts.browserWorkers ?? defaultPoolSize() }
         : {}),
     };
-    const res = await fetch(`${this.base}/api/runs`, {
+    const res = await guardedFetch(`${this.base}/api/runs`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ spec, options, ...(opts.title ? { title: opts.title } : {}) }),
@@ -92,11 +94,13 @@ export class RunClient {
   }
 
   async get<T = unknown>(path: string): Promise<T> {
-    return json<T>(await fetch(`${this.base}${path}`, { headers: { accept: "application/json" } }));
+    return json<T>(
+      await guardedFetch(`${this.base}${path}`, { headers: { accept: "application/json" } }),
+    );
   }
 
   async cancel(id: string): Promise<void> {
-    await fetch(`${this.base}/api/runs/${id}/cancel`, { method: "POST" });
+    await guardedFetch(`${this.base}/api/runs/${id}/cancel`, { method: "POST" });
   }
 
   /**
@@ -145,8 +149,10 @@ export class RunClient {
             resolve(ev);
           }
         };
-        ws.onclose = () => {
+        ws.onclose = (ev) => {
           if (this.closed) return;
+          // A refused handshake (e.g. an expired Cloudflare challenge) looks like any other lost socket: ask the API.
+          if (ev.code !== 1000) probeForChallenge(this.base);
           if (++retries > 8) reject(new Error("event stream lost"));
           else setTimeout(open, Math.min(2000, 200 * retries));
         };
@@ -202,7 +208,7 @@ export class RunClient {
     const url = `${this.base}/api/runs/${runId}/subtasks`;
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        const r = await fetch(url, {
+        const r = await guardedFetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(res),

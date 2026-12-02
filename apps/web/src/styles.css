@@ -304,3 +304,12 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Set on <html> for one frame while the theme flips, so colours snap instead of smearing (theme.tsx). */
+html.no-transitions,
+html.no-transitions *,
+html.no-transitions *::before,
+html.no-transitions *::after {
+  /* biome-ignore lint/complexity/noImportantStyles: must beat every component transition */
+  transition: none !important;
+}

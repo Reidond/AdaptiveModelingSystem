@@ -46,7 +46,12 @@ interface Props {
 }
 
 /** Error per iteration + the tolerance line — the chart of the thesis dashboard (Д1). */
-export function DynamicsChart({ rows, epsilon, height = 300 }: Props & { height?: number }) {
+export function DynamicsChart({
+  rows,
+  epsilon,
+  height = 300,
+  deferLoad = false,
+}: Props & { height?: number; deferLoad?: boolean }) {
   const { t, fmt } = useI18n();
   const theme = useChartTheme();
   const L = useLabels();
@@ -75,6 +80,7 @@ export function DynamicsChart({ rows, epsilon, height = 300 }: Props & { height?
       option={option}
       height={height}
       testId="chart-dynamics"
+      deferLoad={deferLoad}
       table={{ columns: cols, rows, getKey: (r) => r.iteration }}
       empty={t("run.chart.waiting")}
     />

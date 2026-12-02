@@ -1,5 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import { HEAVY, isLocalBase } from "./run-helpers.ts";
+
+// Heavy / dev-only: skipped unless the base URL is a local dev server (production runs the smoke suite).
+test.skip(!isLocalBase, HEAVY);
 
 /**
  * Knowledge base pages. A record is seeded through the public API (a real P1 run on the edge, real

@@ -95,3 +95,71 @@ operations. Each Workflow step stays well below 30 s of CPU (the config raises `
 ≤ 10 s. Fan-out jobs (data batches, PPO rollouts) run in their own Worker invocations (the Workflow calls
 the Worker's own entrypoint), so they use separate CPU budgets and may run on different isolates.
 The `smoke` profile (what the tests run) needs ≈ 40 s of CPU in total.
+
+## Production training results (`full` profile, <https://ams.sands.red>)
+
+Read from `GET https://ams.sands.red/api/models` and `GET /api/models/:id` on 2026-12-02 — the registry's own numbers,
+computed by the training Workflow run `train-0e91e322-c2ff-49da-9201-3d66bca6c01c` (`model: "all"`, profile `full`,
+seed 1, source `synthetic`; finished 2026-12-02 03:48 UTC, 530 fan-out invocations of the Worker). Nothing below is
+copied from the thesis; each model's card and curves are on the ML/RL page.
+
+**Registry state** (`GET /api/models/active`): the *full* **predictor**, **scheduler cost model** and **depth sweep** are
+active and serve every new run; the **PPO policy is deliberately not active** (see below), so the P3 adaptive Δx
+controller stays the heuristic. (A `smoke` training run from the same day, and the bundled smoke models, stay in the
+registry as inactive versions.)
+
+### ML Predictor — `predictor-full` (active)
+
+MLP 13 → 5 × 64 (tanh) → 3, 17 731 weights (17 408 MACs per forecast), Huber loss, Adam (lr 2·10⁻³, batch 64), 29 764
+samples of real P1–P4 solver runs, 96 epochs (early stop, best epoch 66), validation loss 0.0377. Test set: 4 464
+samples, normalised loss 0.0358. Targets are log₁₀ of the work-based time, the relative L2 error and the node count;
+RMSE is in log₁₀ units, the relative error is in the original units.
+
+| Target | RMSE (log₁₀) | R² | Mean relative error |
+|---|---|---|---|
+| time (`timeMs`, work-based model) | 0.253 | 0.923 | 42.8 % |
+| error (relative L2) | 0.367 | 0.890 | 96.2 % |
+| nodes | 0.173 | 0.953 | 19.7 % |
+
+Reading: node counts are forecast well (R² 0.95); time is forecast to within ≈ 40 % and the error only to about a factor
+of two on average — enough for the Decision Engine to rank candidates, not for quoting numbers. Methods outside FDM /
+AdaptiveFDM / FDTD still use the heuristic predictor.
+
+### Scheduler cost model — `cost-full` (active)
+
+MLP 12 → 3 × 32 (tanh) → 1, 2 561 weights, 6 000 sub-domain samples, 161 epochs (best epoch 126), validation loss
+0.00067. Test set: 900 samples, R² 0.9986, RMSE 0.0295 and mean relative error 3.7 % of the work-over-estimate ratio.
+
+### Depth sweep — `depth-sweep-full` (active; fig. 4.5)
+
+Width 32, depths 1–10, one training per depth on the same 29 764-sample dataset, split and seed. Test loss (normalised):
+
+| Depth | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Test loss | 0.03649 | 0.03623 | 0.03586 | 0.03547 | 0.03557 | 0.03570 | **0.03541** | 0.03564 | 0.03576 | 0.03563 |
+
+The best depth is **7**, but the whole curve spans 3 % (0.0354–0.0365) with a single run per depth and no repetition over
+seeds: the differences between neighbouring depths are within noise, and the honest reading is "depth beyond ≈ 3–4 does
+not help this dataset" (the `smoke` sweep on 1 121 samples picked 6).
+
+### PPO policy — `ppo-full` (trained, **not activated**)
+
+Actor 16 → 2 × 32 → 3 (1 699 weights), critic 16 → 2 × 32 → 1 (1 633); behaviour-cloning warm start (accuracy 0.9925),
+then PPO (γ 0.97, λ 0.95, clip 0.2, 4 epochs): 100 iterations × 12 tasks × 2 episodes = 2 400 episodes, 131 544 888
+cell decisions in the production P3 solver (4 096-cell reference, 256 base cells, 3 levels, N_t = 1 000). Reward is
+−(α·L² + β·cost) with α = 1, β = 0.1. Greedy evaluation on the thesis profiles A–D:
+
+| Controller | Mean reward | L2 error | Node-step ratio (reference ÷ method) | Final nodes |
+|---|---|---|---|---|
+| **Heuristic Δx** | **−0.01216** | **0.086 %** | 8.87× | 461.9 |
+| PPO policy (`ppo-full`) | −0.01394 | 0.257 % | 8.80× | 465.1 |
+| Coarse uniform mesh | −0.03448 | 2.820 % | 15.94× | 256 |
+
+The learned policy's mean reward is **below** the heuristic's (−0.01394 < −0.01216) and its error is three times
+larger at the same cost, so it was not activated: the registry keeps it as a `ready` version (inspect it on the ML/RL
+page, activate it with `POST /api/models/:id/activate` only to experiment), and runs keep the heuristic — the system
+claims no RL advantage it does not have. The smoke policy trained earlier reached parity with the heuristic
+(−0.01212 vs −0.01216, within noise), i.e. no measurable gain over the heuristic either.
+
+To refresh these numbers after a new training run: `curl -s https://ams.sands.red/api/models | jq '.models[] | select(.active)'`
+and the model's own endpoint (`/api/models/:id`) for the card and the curves.

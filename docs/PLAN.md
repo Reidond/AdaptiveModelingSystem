@@ -9,7 +9,7 @@
 | Lint/format | Biome | single fast tool |
 | Tests | **black-box integration only** (no unit tests): Vitest driving the CLI/HTTP API of running processes, Playwright for UI | user requirement |
 | Web | React 19 + Vite 8 + Tailwind v4 + TanStack Query + React Router; ECharts for charts (M4) | heatmaps, line/bar, field maps |
-| Server | Cloudflare Worker (Hono + Zod), built with `@cloudflare/vite-plugin` 2.0 RC (one Worker serves SPA assets + `/api/*`; the Worker runs first only for `/api/*`) | |
+| Server | Cloudflare Worker (Hono + Zod), built with `@cloudflare/vite-plugin` 2.0 RC (one Worker serves SPA assets + `/api/*`; since M5 the Worker runs first for every request — it handles `/api/*` and passes the rest to the `ASSETS` binding — so both get the security headers) | |
 | Storage | D1 (Drizzle ORM + SQL migrations), R2 | thesis used SQLite |
 | Run coordination | Durable Object per run (state machine + WebSocket progress); edge fan-out for parallel subtasks | |
 | Browser compute | Web Worker pool (Comlink or plain messages) | real CPU threads on the client |
@@ -17,7 +17,7 @@
 | ML inference | hand-written TS MLP forward pass from JSON weights | sub-ms, no Workers AI needed |
 | CI | GitHub Actions (`ubuntu-latest`): install, biome, typecheck, build, integration tests, e2e | |
 | Cloudflare tooling | new `cf` CLI (`1.0.0-rc.7`, pinned) + typed `apps/web/cloudflare.config.ts` + `@cloudflare/vite-plugin` (`2.0.0-rc.8`, pinned); single environment (production only); no wrangler files | user preference |
-| Deploy | `cf deploy` by the coordinator to the one Worker `ams`, served only on the custom domain `https://ams.sands.red` (workers.dev and preview URLs off) (D1 `ams-production`, R2 `ams-production`) | only production is needed |
+| Deploy | `cf deploy` by the coordinator to the one Worker `ams`, served only on the custom domain `https://ams.sands.red` (workers.dev and preview URLs off) (D1 `ams-production`, R2 `ams-production`) | only production is needed; the zone adds a WAF Managed Challenge with a header bypass for automation ([`PRODUCTION.md`](PRODUCTION.md)) |
 
 ## Repository layout (as built in M1)
 

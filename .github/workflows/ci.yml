@@ -48,6 +48,11 @@ jobs:
       - name: E2E tests (Playwright)
         run: pnpm e2e
 
+      # The production build as users get it (strict CSP, real chunks): security headers, bundle budgets,
+      # accessibility and the smoke suite against `vite preview` (the build above is what it serves).
+      - name: E2E against the production build
+        run: pnpm e2e:build
+
       # Builds the Worker + assets and validates the Build Output; sends no API requests and
       # needs no credentials. Real deploys are done by the coordinator, never by CI.
       - name: Deploy dry run (cf)

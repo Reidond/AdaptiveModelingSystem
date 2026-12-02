@@ -27,7 +27,8 @@ function LangToggle() {
           type="button"
           lang={o.id}
           aria-pressed={lang === o.id}
-          aria-label={o.name}
+          // WCAG 2.5.3 (label in name): the accessible name starts with the visible text ("UA", "EN").
+          aria-label={`${o.label} — ${o.name}`}
           title={o.name}
           onClick={() => setLang(o.id)}
           className={`min-h-8 min-w-10 cursor-pointer rounded-[7px] px-2.5 py-1.5 text-xs font-semibold tracking-wide transition-[background-color,color,scale] duration-150 active:scale-[0.96] ${
@@ -93,15 +94,8 @@ export function Header() {
   return (
     <header className="border-b border-line bg-surface">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
-        <NavLink
-          to="/"
-          className="group flex min-w-0 items-center gap-3 no-underline"
-          aria-label={`${t("app.short")} — ${t("app.name")}`}
-        >
-          <span
-            aria-hidden="true"
-            className="grid h-9 min-w-9 shrink-0 place-items-center rounded-lg bg-accent px-1.5 text-sm font-bold tracking-tight text-accent-fg"
-          >
+        <NavLink to="/" className="group flex min-w-0 items-center gap-3 no-underline">
+          <span className="grid h-9 min-w-9 shrink-0 place-items-center rounded-lg bg-accent px-1.5 text-sm font-bold tracking-tight text-accent-fg">
             {t("app.short")}
           </span>
           <span className="min-w-0 text-[15px] font-semibold leading-snug text-fg sm:text-base">

@@ -50,6 +50,11 @@ function initialLang(): Lang {
   }
 }
 
+/** A translation outside React (error paths of plain modules): the language the toggle stored. */
+export function translateNow(key: DictKey): string {
+  return DICTS[initialLang()][key] ?? key;
+}
+
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(initialLang);
 
