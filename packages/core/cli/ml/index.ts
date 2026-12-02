@@ -1,13 +1,15 @@
 /** ML commands of the `ams` CLI (M3b): `train`, `predict`. */
 import { CliError, print } from "../intelligence/shared.ts";
 import { predict } from "./predict.ts";
+import { rlEval } from "./rl-eval.ts";
 import { train } from "./train.ts";
 
-const COMMANDS: Record<string, (args: string[]) => Promise<number>> = { train, predict };
+const COMMANDS: Record<string, (args: string[]) => Promise<number>> = { train, predict, "rl-eval": rlEval };
 
 export const ML_USAGE = [
-  "ams train <predictor|ppo|cost|depth-sweep> --profile smoke|full [--seed n] [--out dir] [--source synthetic|kb|both --kb-file file.json] [--no-warm-start] [--dump-dataset file]",
+  "ams train <predictor|ppo|cost|depth-sweep> --profile smoke|full [--seed n] [--config json|@file] [--out dir] [--source synthetic|kb|both --kb-file file.json] [--no-warm-start] [--dump-dataset file]",
   "ams predict <spec|--fixture name> [--strategy json|@file] [--model file]",
+  "ams rl-eval [--split validation|test] [--tasks n] [--model a.json,b.json] [--margins m1,m2] [--oracle json|list] [--tuned-heuristic split:merge,…] [--per-task] [--out file]",
   "ams experiment t4.3 --controller heuristic|rl [--model file]   ·   ams experiment depth-sweep [--model report.json]",
   "ams scaling <scenario> --mode dynamic-ml [--cost-model ml|heuristic|file]",
 ];

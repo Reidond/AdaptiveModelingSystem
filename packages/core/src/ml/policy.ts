@@ -132,6 +132,12 @@ export class PPOPolicyController implements DxController, RLController {
   private readonly fallbackDx = new HeuristicDxController(["gradient", "jump", "flux"]);
   private readonly fallbackRl = new ThresholdRLController();
   private readonly rng: Rng | null;
+  /**
+   * Residual mode (M3e): the heuristic acts, and the policy overrides it on a cell only when it is
+   * confident — its top action differs from the heuristic's and beats the heuristic's action by at
+   * least this probability margin. `0`/`undefined` = the plain policy.
+   */
+  readonly residualMargin: number;
   private buf: Float64Array = new Float64Array(0);
   private logits: Float64Array = new Float64Array(0);
   private ws: MlpWorkspace | null = null;
@@ -142,7 +148,13 @@ export class PPOPolicyController implements DxController, RLController {
 
   constructor(
     model: MlModelFile | null,
-    opts: { stochastic?: boolean; seed?: number; warning?: string } = {},
+    opts: {
+      stochastic?: boolean;
+      seed?: number;
+      warning?: string;
+      /** Overrides `preprocessing.extra.residualMargin` of the model file. */
+      residualMargin?: number;
+    } = {},
   ) {
     let actor: Mlp | null = null;
     let warning = opts.warning;
@@ -169,12 +181,15 @@ export class PPOPolicyController implements DxController, RLController {
     this.warning = warning;
     this.id = actor && model ? `ppo:${model.name}` : "heuristic(fallback)";
     this.rng = opts.stochastic ? new Rng(opts.seed ?? 1) : null;
+    const fromFile = model?.preprocessing.extra.residualMargin;
+    const margin = opts.residualMargin ?? (typeof fromFile === "number" ? fromFile : 0);
+    this.residualMargin = Number.isFinite(margin) && margin > 0 ? margin : 0;
   }
 
   /** Loads from untrusted JSON; never throws. */
   static fromJson(
     input: unknown,
-    opts: { stochastic?: boolean; seed?: number } = {},
+    opts: { stochastic?: boolean; seed?: number; residualMargin?: number } = {},
   ): PPOPolicyController {
     const parsed = parseModelFile(input, "rl-policy");
     if (!parsed.ok) {
@@ -205,6 +220,20 @@ export class PPOPolicyController implements DxController, RLController {
     const out = actor.forwardWs(this.ws, this.buf, n);
     const actions: CellAction[] = new Array(n);
     const p = new Float64Array(3);
+    if (this.residualMargin > 0 && !this.rng) {
+      const base = this.fallbackDx.decide(state);
+      for (let i = 0; i < n; i++) {
+        softmax3(out, i * 3, p);
+        let top = 0;
+        for (let k = 1; k < 3; k++) if ((p[k] as number) > (p[top] as number)) top = k;
+        const h = POLICY_ACTIONS.indexOf(base[i] as CellAction);
+        actions[i] =
+          top !== h && (p[top] as number) - (p[h] as number) >= this.residualMargin
+            ? (POLICY_ACTIONS[top] as CellAction)
+            : (base[i] as CellAction);
+      }
+      return actions;
+    }
     for (let i = 0; i < n; i++) {
       let k = 0;
       if (this.rng) {

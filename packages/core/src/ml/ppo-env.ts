@@ -152,7 +152,7 @@ export function computeReference(spec: ProblemSpecOf<"P3">, env: EnvConfig): Ref
 }
 
 /** Index of the snapshot belonging to time `t` (decisions happen at multiples of `every·dt`). */
-function snapshotIndex(ref: Reference, t: number, every: number): number {
+export function snapshotIndex(ref: Reference, t: number, every: number): number {
   const k = Math.round(t / (every * ref.dt)) - 1;
   return Math.max(0, Math.min(ref.times.length - 1, k));
 }
@@ -213,6 +213,8 @@ export interface RolloutOptions {
   /** Cells kept per episode for the update (uniform sub-sample). */
   samplesPerEpisode: number;
   valueNorm: ValueNorm;
+  /** Multiplies the per-cell rewards before GAE (they are ~1e-7; the reported returns stay unscaled). */
+  rewardScale?: number;
 }
 
 /** The recording controller: a policy acting in the production P3 solver. */
@@ -391,7 +393,8 @@ export class RolloutController implements DxController {
         const hasNext = next !== undefined && nextAdv !== undefined && si >= 0 && si < next.n;
         const vNext = hasNext ? ((next as StepRecord).values[si] as number) : 0;
         const aNext = hasNext ? ((nextAdv as Float64Array)[si] as number) : 0;
-        const delta = (s.reward[i] as number) + opt.gamma * vNext - (s.values[i] as number);
+        const delta =
+          (s.reward[i] as number) * (opt.rewardScale ?? 1) + opt.gamma * vNext - (s.values[i] as number);
         a[i] = delta + opt.gamma * opt.lambda * aNext;
       }
     }
