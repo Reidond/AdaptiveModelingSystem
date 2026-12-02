@@ -193,7 +193,7 @@ export function RunCards({ run, rows }: { run: RunDetail; rows: readonly Iterati
             testId="util-memory"
           />
         </div>
-        {run.simulated && (
+        {(run.simulated || run.solver === "demo") && (
           <p className="mb-0 mt-3 text-xs text-muted">{t("dashboard.simulatedNote")}</p>
         )}
       </Card>

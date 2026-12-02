@@ -106,7 +106,7 @@ export function RunPage() {
             <Badge tone="accent">{data.problem}</Badge>
             <Badge>{t(`exec.${data.execution}`)}</Badge>
             <Badge>{t(`solver.${data.solver}`)}</Badge>
-            {data.simulated && <SimulatedBadge />}
+            {(data.simulated || data.solver === "demo") && <SimulatedBadge />}
             {live && (
               <Badge tone={connected ? "ok" : "warn"} dot testId="live-badge">
                 {connected ? t("run.live") : t("run.polling")}

@@ -17,9 +17,18 @@ let p5 = "";
 let demo = "";
 
 test.beforeAll(async ({ request }) => {
-  p1 = await seedRun(request, { spec: { problem: "P1", tolerance: 0.02 }, options: { maxIterations: 5 } });
-  p5 = await seedRun(request, { spec: { problem: "P5", tolerance: 0.01 }, options: { maxIterations: 3 } });
-  const fixtures = (await (await request.get("/api/meta/fixtures")).json()) as Record<string, Record<string, unknown>>;
+  p1 = await seedRun(request, {
+    spec: { problem: "P1", tolerance: 0.02 },
+    options: { maxIterations: 5 },
+  });
+  p5 = await seedRun(request, {
+    spec: { problem: "P5", tolerance: 0.01 },
+    options: { maxIterations: 3 },
+  });
+  const fixtures = (await (await request.get("/api/meta/fixtures")).json()) as Record<
+    string,
+    Record<string, unknown>
+  >;
   demo = await seedRun(request, {
     spec: fixtures["thesis-dashboard-example"] as Record<string, unknown>,
     options: { solver: "demo", maxIterations: 6 },

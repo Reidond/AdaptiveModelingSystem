@@ -15,7 +15,8 @@ const VARIANT: Record<ButtonVariant, string> = {
   secondary:
     "bg-raised text-fg shadow-card hover:bg-sunken hover:shadow-card-hover data-disabled:hover:bg-raised",
   ghost: "text-muted hover:bg-sunken hover:text-fg",
-  danger: "bg-bad-soft text-bad shadow-[0_0_0_1px_color-mix(in_srgb,var(--bad)_40%,transparent)] hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--bad)_70%,transparent)]",
+  danger:
+    "bg-bad-soft text-bad shadow-[0_0_0_1px_color-mix(in_srgb,var(--bad)_40%,transparent)] hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--bad)_70%,transparent)]",
 };
 
 const SIZE: Record<ButtonSize, string> = {
