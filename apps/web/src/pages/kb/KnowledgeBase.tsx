@@ -177,6 +177,11 @@ export function KnowledgeBasePage() {
 
   const filters = problem !== "all" || searching;
   const empty = !list.isPending && !list.isError && total === 0 && !filters;
+  // The table can leave the page under a resting pointer (no `pointerleave` then): do not stay "engaged".
+  const tableShown = !list.isPending && !list.isError && !empty;
+  useEffect(() => {
+    if (!tableShown) setEngaged(false);
+  }, [tableShown]);
 
   return (
     <>
