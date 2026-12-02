@@ -71,7 +71,7 @@ for (const lang of ["uk", "en"] as const) {
       await expect(page.locator("html"), p.path).toHaveAttribute("lang", lang);
       await expect(page.getByRole("heading", { level: 1 }), p.path).toHaveText(p[lang]);
       await expect(page.getByRole("banner"), p.path).toBeVisible();
-      await expect(page.getByTestId("binding-db"), p.path).toHaveAttribute("data-status", "ok");
+      await expect(page.getByTestId("status-trigger"), p.path).toHaveAttribute("data-status", "ok");
     }
     expect(problems).toEqual([]);
   });
