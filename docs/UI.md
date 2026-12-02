@@ -119,3 +119,7 @@ asserts the budgets):
 | `/` phone 375 × 667 (chart below the fold) | 430.6 kB (with ECharts) | 215.6 kB (no ECharts) |
 | `/new` · `/experiments` · `/knowledge-base` · `/about` | 246.0 · 202.4 · 224.2 · 166.4 kB | 246.9 · 203.1 · 224.8 · 167.0 kB (no ECharts) |
 | run page · `/ml-rl` | 462.6 · 550.5 kB | 463.3 · 551.2 kB |
+
+**Expired WAF challenge (M5).** `lib/challenge.ts` wraps every client `fetch`: on `cf-mitigated: challenge` the page reloads
+(at most once a minute, `sessionStorage`), otherwise a localized error asks for a manual reload; a lost run WebSocket probes
+`/api/health` the same way. See [`PRODUCTION.md`](PRODUCTION.md); `e2e/challenge.spec.ts` simulates the challenge with `page.route`.

@@ -17,7 +17,7 @@
 | ML inference | hand-written TS MLP forward pass from JSON weights | sub-ms, no Workers AI needed |
 | CI | GitHub Actions (`ubuntu-latest`): install, biome, typecheck, build, integration tests, e2e | |
 | Cloudflare tooling | new `cf` CLI (`1.0.0-rc.7`, pinned) + typed `apps/web/cloudflare.config.ts` + `@cloudflare/vite-plugin` (`2.0.0-rc.8`, pinned); single environment (production only); no wrangler files | user preference |
-| Deploy | `cf deploy` by the coordinator to the one Worker `ams`, served only on the custom domain `https://ams.sands.red` (workers.dev and preview URLs off) (D1 `ams-production`, R2 `ams-production`) | only production is needed |
+| Deploy | `cf deploy` by the coordinator to the one Worker `ams`, served only on the custom domain `https://ams.sands.red` (workers.dev and preview URLs off) (D1 `ams-production`, R2 `ams-production`) | only production is needed; the zone adds a WAF Managed Challenge with a header bypass for automation ([`PRODUCTION.md`](PRODUCTION.md)) |
 
 ## Repository layout (as built in M1)
 

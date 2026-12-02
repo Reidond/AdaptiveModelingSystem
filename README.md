@@ -32,7 +32,7 @@ base and the ML/RL registry. Numbers on screen are computed by the system; thesi
 
 - What it does, in detail: [`docs/SPEC.md`](docs/SPEC.md) · how it is built and the milestones: [`docs/PLAN.md`](docs/PLAN.md)
 - User guide: [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)
-- Runs API, coordinator, execution, limits: [`docs/PLATFORM.md`](docs/PLATFORM.md)
+- Runs API, coordinator, execution, limits: [`docs/PLATFORM.md`](docs/PLATFORM.md) · production, WAF challenge, secret rotation: [`docs/PRODUCTION.md`](docs/PRODUCTION.md)
 - Intelligence modules: [`docs/INTELLIGENCE.md`](docs/INTELLIGENCE.md) · ML/RL and the production training results: [`docs/ML.md`](docs/ML.md)
 - User interface, security headers, bundle budgets: [`docs/UI.md`](docs/UI.md)
 - Deviations from the thesis: [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md) · thesis text: [`docs/thesis/thesis.md`](docs/thesis/thesis.md)
@@ -84,6 +84,8 @@ E2E_BASE_URL=https://ams.sands.red pnpm e2e         # everything that is safe on
 | `perf` | runs (read-only): first-load bundle budgets (cold cache; the chart library is lazy) |
 | every other spec (functional journeys, experiments, knowledge base, ML/RL retrain dialog, debug page, regressions) | **skips itself**: they seed data, start many runs, compute experiments or use development hooks |
 
+Production sits behind a Cloudflare WAF Managed Challenge: the suite passes it with `AMS_WAF_BYPASS` (set in the deploy
+environment; every request then carries `x-ams-bypass`, never logged) — see [`docs/PRODUCTION.md`](docs/PRODUCTION.md).
 Production is rate limited (`RL_COMPUTE` 60/min and `RL_HEAVY` 12/min per client IP, at most 2 active runs per
 client): the smoke suite starts exactly two small runs one after the other, never starts training and never
 recomputes an experiment; against a non-local URL Playwright uses 2 workers. `security` and `perf` assert what
