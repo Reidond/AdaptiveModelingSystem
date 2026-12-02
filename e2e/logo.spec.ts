@@ -162,6 +162,53 @@ test.describe("favicon and touch icon", () => {
     }
   });
 
+  // The SVG styles itself with an inline <style>. The production page CSP forbids that (style-src 'self'), so the
+  // server gives static SVGs their own policy; under `pnpm e2e:build` (production build) these tests see it.
+  test("the SVG icon has its own minimal CSP that allows inline styles and nothing else", async ({
+    request,
+  }) => {
+    const csp = (await request.get("/favicon.svg")).headers()["content-security-policy"] ?? "";
+    const directives = Object.fromEntries(
+      csp.split(";").map((d) => {
+        const [name, ...values] = d.trim().split(/\s+/);
+        return [name ?? "", values] as const;
+      }),
+    );
+    expect(directives["default-src"]).toEqual(["'none'"]);
+    expect(directives["style-src"]).toEqual(["'unsafe-inline'"]);
+    expect(directives["frame-ancestors"]).toEqual(["'none'"]);
+    expect(directives["script-src"], "scripts fall back to default-src 'none'").toBeUndefined();
+  });
+
+  for (const scheme of SCHEMES) {
+    test(`the SVG icon keeps its colours as an image and when opened directly (${scheme})`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto("/about");
+      // As an image, the way a browser uses it as the tab icon: a pixel on the frame's left edge, drawn at 64 px.
+      const pixel = await page.evaluate(async () => {
+        const img = new Image();
+        img.src = "/favicon.svg";
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 64;
+        const ctx = canvas.getContext("2d");
+        ctx?.drawImage(img, 0, 0, 64, 64);
+        return Array.from(ctx?.getImageData(6, 16, 1, 1).data ?? []);
+      });
+      const [r, g, b] = MARK[scheme].frame.match(/\d+/g)?.map(Number) ?? [];
+      expect(pixel).toEqual([r, g, b, 255]);
+
+      // Opened directly it is its own document: the inline <style> must not be blocked by its CSP.
+      await page.goto("/favicon.svg");
+      const stroke = await page
+        .locator("rect")
+        .evaluate((el) => getComputedStyle(el).getPropertyValue("stroke"));
+      expect(stroke).toBe(MARK[scheme].frame);
+    });
+  }
+
   test("the SVG icon switches colours with prefers-color-scheme; the PNGs have their sizes", async ({
     request,
   }) => {
