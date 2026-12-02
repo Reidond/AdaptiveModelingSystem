@@ -55,7 +55,7 @@ export function resolveStrategy(
   req: StrategyRequest = {},
 ): ResolvedStrategy {
   const method = req.method ?? "FDM";
-  const adaptive = method === "AdaptiveFDM";
+  const adaptive = method === "AdaptiveFDM" || method === "AdaptiveFEM";
   const h =
     req.h ?? (adaptive && req.hMax !== undefined ? req.hMax : hReference(model) * (req.hMult ?? 4));
   const tau = req.tau ?? model.tau(h);

@@ -24,18 +24,32 @@
  * tensor mesh and the loop stops when the Richardson-type estimate (difference of two successive
  * solutions on the coarse nodes, divided by 2^p − 1 = 3) is ≤ ε. Every trial mesh is counted in the cost.
  */
+import { workFactorOf } from "../../intelligence/methods.ts";
 import type { SolveContext } from "../../modules.ts";
 import { adaptDyadicMesh, type DyadicSpec } from "../diffusion.ts";
 import { linspace } from "../math.ts";
 import { analyticAmplitudeP4, type P4Params, RESOLVE_POINTS } from "../p4.ts";
 import { assertWork, checkpoint, SolverInputError } from "../runtime.ts";
 
-/** Estimated work of one implicit step in units of an explicit one (CG matrix applications). */
-const IMPLICIT_WORK_FACTOR = 12;
+/**
+ * Work accounting in budget units (one unit ≈ one explicit stencil node-update, `workFactorOf`): a
+ * Newmark step costs `STEP_WORK` (right-hand side: three operator applications) plus `CG_ITERATION_WORK`
+ * per CG iteration (one operator application and the vector updates). The planner charges the profile's
+ * `workFactorOf("FEM", 2)` = 12 per node-step (≈ 3 + 1.5 × 6 iterations); the march counts the actual
+ * iterations, so a stiffer system is stopped at the budget instead of overrunning the plan.
+ */
+const STEP_WORK = 3;
+const CG_ITERATION_WORK = 1.5;
 /** Strips with η_strip/η_max above this are bisected. */
 export const MARK_FRACTION = 0.2;
-/** Upper bound of the nodes of any trial mesh. */
-const MAX_TRIAL_NODES = 1_000_000;
+/**
+ * Memory of one Q1 solve per node: ~20 Float64Arrays (state, predictors, CG vectors, operator
+ * scratch, shape, preconditioners) + masks ≈ 170 bytes. A trial mesh may not exceed 48 MB (≈ 2.8·10⁵
+ * nodes), far below the 128 MB of an isolate that also holds the reference, the field copies and the
+ * JSON result.
+ */
+const Q1_BYTES_PER_NODE = 170;
+const MAX_TRIAL_BYTES = 48_000_000;
 const CG_TOLERANCE = 1e-12;
 const CG_MAX_ITERATIONS = 500;
 
@@ -231,11 +245,32 @@ export interface NewmarkOptions {
   ctx: SolveContext;
 }
 
+/** Δt = the largest step ≤ min(courant·Δt_CFL, Θ.τ) that divides the last report time into whole steps. */
+function timeStepOf(
+  p: P4Params,
+  xs: Float64Array,
+  ys: Float64Array,
+  dtMax: number,
+  last: number,
+): { dt: number; totalSteps: number; hxMin: number; hyMin: number } {
+  let hxMin = Number.POSITIVE_INFINITY;
+  let hyMin = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < xs.length - 1; i++)
+    hxMin = Math.min(hxMin, (xs[i + 1] as number) - (xs[i] as number));
+  for (let j = 0; j < ys.length - 1; j++)
+    hyMin = Math.min(hyMin, (ys[j + 1] as number) - (ys[j] as number));
+  const dtCfl = 1 / (p.c * Math.sqrt(1 / (hxMin * hxMin) + 1 / (hyMin * hyMin)));
+  const dt = last / Math.max(1, Math.ceil(last / Math.min(p.courant * dtCfl, dtMax) - 1e-9));
+  return { dt, totalSteps: Math.max(1, Math.round(last / dt)), hxMin, hyMin };
+}
+
 export interface NewmarkRun {
   field: Float64Array;
   steps: number;
   dt: number;
   nodeSteps: number;
+  /** Work actually done, in budget units (steps × `STEP_WORK` + CG iterations × `CG_ITERATION_WORK`). */
+  work: number;
   /** Total CG iterations of all implicit solves (0 for the explicit central difference). */
   cgIterations: number;
   courantNumber: number;
@@ -262,21 +297,14 @@ export function newmarkBox(
   }
   const beta = explicit ? 0 : 0.25;
   const gammaN = 0.5;
-  let hxMin = Number.POSITIVE_INFINITY;
-  let hyMin = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < nx1 - 1; i++)
-    hxMin = Math.min(hxMin, (xs[i + 1] as number) - (xs[i] as number));
-  for (let j = 0; j < ny1 - 1; j++)
-    hyMin = Math.min(hyMin, (ys[j + 1] as number) - (ys[j] as number));
-  const dtCfl = 1 / (p.c * Math.sqrt(1 / (hxMin * hxMin) + 1 / (hyMin * hyMin)));
-  const last = o.lastTime;
-  const dt = last / Math.max(1, Math.ceil(last / Math.min(p.courant * dtCfl, o.dtMax) - 1e-9));
-  const totalSteps = Math.max(1, Math.round(last / dt));
+  const { dt, totalSteps, hxMin, hyMin } = timeStepOf(p, xs, ys, o.dtMax, o.lastTime);
+  // Up front: the planner's charge (the profile's 2D work factor; the explicit step needs no CG).
   assertWork(
     o.ctx,
-    size * totalSteps * (explicit ? 1 : IMPLICIT_WORK_FACTOR),
+    size * totalSteps * (explicit ? STEP_WORK : workFactorOf("FEM", 2)),
     "the Newmark march of the Q1 finite-element model",
   );
+  let work = 0;
 
   const op = new Q1Operators(xs, ys, o.lumped);
   const gd = p.gamma;
@@ -419,7 +447,10 @@ export function newmarkBox(
     for (let k = 0; k < size; k++) rhs[k] = (rhs[k] as number) - (tmp[k] as number);
     zeroBoundary(rhs);
     for (let k = 0; k < size; k++) aI[k] = isBoundary[k] ? 0 : (a[k] as number);
-    cgIterations += solve(rhs, aI, aM, bK);
+    const iterations = solve(rhs, aI, aM, bK);
+    cgIterations += iterations;
+    work += size * (STEP_WORK + CG_ITERATION_WORK * iterations);
+    assertWork(o.ctx, work, "the Newmark march of the Q1 finite-element model");
     for (let k = 0; k < size; k++) {
       const ak = (aI[k] as number) + (aB[k] as number);
       a[k] = ak;
@@ -439,6 +470,7 @@ export function newmarkBox(
     steps: totalSteps,
     dt,
     nodeSteps: size * totalSteps,
+    work,
     cgIterations,
     courantNumber: p.c * dt * Math.sqrt(1 / (hxMin * hxMin) + 1 / (hyMin * hyMin)),
   };
@@ -675,6 +707,7 @@ export function solveQ1Box(
     });
   let run = march();
   let totalNodeSteps = run.nodeSteps;
+  let totalWork = run.work;
   let totalCg = run.cgIterations;
   const trials: Q1BoxResult["trials"] = [];
   let converged: boolean | null = null;
@@ -698,7 +731,16 @@ export function solveQ1Box(
       const rx = refineStrips(xs, levX, ind.etaX, specX);
       const ry = refineStrips(ys, levY, ind.etaY, specY);
       if (rx.refined === 0 && ry.refined === 0) break;
-      if (rx.nodes.length * ry.nodes.length > MAX_TRIAL_NODES) break;
+      if (rx.nodes.length * ry.nodes.length * Q1_BYTES_PER_NODE > MAX_TRIAL_BYTES) break;
+      // The refinement is bounded by the work budget as well: a trial mesh whose planned work would
+      // take the whole run past the limit is not started (the run ends on the finest mesh it could
+      // afford, `converged: false`), instead of throwing half way through the refined march.
+      if (o.ctx.maxNodeSteps !== undefined) {
+        const next = timeStepOf(p, rx.nodes, ry.nodes, o.dtMax, o.lastTime);
+        const perStep = o.scheme === "central-difference" ? STEP_WORK : workFactorOf("FEM", 2);
+        const planned = rx.nodes.length * ry.nodes.length * next.totalSteps * perStep;
+        if (totalWork + planned > o.ctx.maxNodeSteps) break;
+      }
       const coarse = { xs, ys, field: run.field };
       xs = rx.nodes;
       ys = ry.nodes;
@@ -706,6 +748,7 @@ export function solveQ1Box(
       levY = ry.levels;
       const fine = march();
       totalNodeSteps += fine.nodeSteps;
+      totalWork += fine.work;
       totalCg += fine.cgIterations;
       // Richardson-type estimate: fine − coarse on the coarse nodes (the old nodes are a subset of
       // the new ones), area-weighted RMS, divided by 2² − 1 = 3 (second-order scheme).

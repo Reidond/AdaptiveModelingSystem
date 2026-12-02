@@ -274,4 +274,6 @@ Ukrainian by default, English toggle. Pages:
 - Never hardcode thesis result numbers as outputs. Compute; show thesis values only as labelled
   reference.
 - Simulated resources (virtual cluster) are labelled as simulated; unavailable GPU shows "n/a".
+- Forecast provenance is labelled: `ml` (the trained model), `heuristic` (the deterministic fallback) and
+  `anchored` (the fallback of FEM / AdaptiveFEM rescaled to the trained model's level through the FDM twin).
 - Document every deviation from the thesis in `docs/DEVIATIONS.md`.

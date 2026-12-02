@@ -59,6 +59,12 @@ const P2: Json = { problem: "P2" };
 const P3A: Json = { problem: "P3", params: { profile: "A" } };
 const P3C: Json = { problem: "P3", params: { profile: "C" } };
 const P4: Json = { problem: "P4" };
+/** P2 whose baseline underperforms its forecast, so the loop moves FDM → FEM (see the loop tests). */
+const LOOPS_P2: Json = {
+  problem: "P2",
+  tolerance: 0.002,
+  params: { hMin: 0.02, uniformSteps: [0.02, 0.05] },
+};
 
 describe("method catalog (M2c)", () => {
   it("FEM and AdaptiveFEM are executable for P1–P4; FVM, BEM and RCWA stay catalog references", () => {
@@ -184,6 +190,18 @@ describe("AdaptiveFEM (h-refinement by an element residual / flux-jump indicator
     const finest = Math.min(...cells);
     const at = cells.indexOf(finest);
     expect(Math.abs(((x[at] as number) + (x[at + 1] as number)) / 2 - 0.5)).toBeLessThan(0.3);
+  });
+
+  it("`etaMax` and `remeshes` describe the run, not the initial adaptation", () => {
+    const frozen = solve(
+      { problem: "P3", params: { profile: "A", adaptive: { remeshEvery: 100000 } } },
+      "AdaptiveFEM",
+      { h: 1 / 32 },
+    );
+    expect(frozen.scalars.remeshes).toBe(0);
+    expect(frozen.scalars.etaMax).toBe(0);
+    const live = solve(P3A, "AdaptiveFEM", { h: 1 / 32 });
+    expect(live.scalars.etaMax).toBeGreaterThan(0);
   });
 
   it("P1: refines around the spike against the analytic solution", () => {
@@ -336,12 +354,19 @@ describe("FEM input validation", () => {
     for (const [spec, params, pattern] of [
       [P4, { h: 1 / 16, scheme: "explicit" }, /scheme 'explicit' is not defined for FEM on P4/],
       [P4, { h: 1 / 16, scheme: "leapfrog", mass: "consistent" }, /needs the lumped mass/],
-      [P2, { h: 0.05, scheme: "leapfrog" }, /leapfrog.*not defined/],
+      [P3A, { h: 1 / 64, scheme: "leapfrog" }, /leapfrog.*not defined/],
     ] as const) {
       const r = ams(["subtask", request(spec, "FEM", params)]);
       expect(r.code, r.stderr).toBe(1);
       expect(JSON.parse(r.stderr || r.stdout).error.message).toMatch(pattern);
     }
+  });
+
+  it("P2: a wave scheme falls back to the problem's own scheme, as AdaptiveFDM does", () => {
+    const wave = solve(P2, "FEM", { h: 0.05, tau: 0.01, scheme: "leapfrog" });
+    const own = solve(P2, "FEM", { h: 0.05, tau: 0.01 });
+    expect(wave.meta.scheme).toBe("crank-nicolson");
+    expect(wave.scalars.error).toBe(own.scalars.error);
   });
 
   it("has no solver for P5 (a stationary spectral problem): exit code 2", () => {
@@ -358,6 +383,64 @@ describe("FEM input validation", () => {
     expect(r.scalars.error).toBeLessThan(0.05);
     expect(r.scalars.dtMax).toBeLessThan(0.01);
     expect(r.meta.scheme).toBe("explicit");
+  });
+});
+
+describe("FEM work is charged in budget units (planner = solver)", () => {
+  const request = (spec: Json, method: string, params: Json) =>
+    tmpJson({ spec, method, params, subtask: { id: "S-0", method, params, cost: 1 } });
+  const P4_BIG = { h: 1 / 128 };
+
+  it("a P4 FEM subtask that exceeds the budget in work units is refused by the solver", () => {
+    // 129² nodes × 65 steps ≈ 1.1·10⁶ node-steps: well within 10⁷ as plain node-steps for FDTD …
+    const fd = ams(["subtask", request(P4, "FDTD", P4_BIG), "--max-node-steps", "1e7"]);
+    expect(fd.code, fd.stderr).toBe(0);
+    // … but 12 budget units per FEM node-step make it 1.3·10⁷: FEM is stopped (work_budget, exit 1)
+    const fem = ams(["subtask", request(P4, "FEM", P4_BIG), "--max-node-steps", "1e7"]);
+    expect(fem.code).toBe(1);
+    expect(JSON.parse(fem.stderr || fem.stdout).error.code).toBe("work_budget");
+    // with room for 12 units per node-step it runs, and reports plain node-steps
+    const ok = amsJson(["subtask", request(P4, "FEM", P4_BIG), "--max-node-steps", "5e8"]);
+    expect(ok.scalars.nodeSteps).toBeGreaterThan(1e6);
+    expect(ok.scalars.cgIterations).toBeGreaterThan(0);
+  });
+
+  it("AdaptiveFEM refines only as far as the budget allows instead of throwing mid-march", () => {
+    const spec = { ...P4, tolerance: 1e-6 };
+    const params = { h: 1 / 8, epsilon: 1e-6 };
+    const free = amsJson(["subtask", request(spec, "AdaptiveFEM", params)]);
+    const nominal = amsJson(["subtask", request(spec, "FEM", { h: 1 / 8 })]);
+    expect(free.meta.meshRefinement.trials.length).toBeGreaterThan(1);
+    // room for the start mesh and a little more: the refinement stops, the run still returns
+    const budget = String(Math.ceil((nominal.scalars.nodeSteps * 12) / 1000) * 1000 * 3);
+    const capped = amsJson(["subtask", request(spec, "AdaptiveFEM", params), "--max-node-steps", budget]);
+    expect(capped.meta.meshRefinement.converged).toBe(false);
+    expect(capped.scalars.nodeSteps).toBeLessThan(free.scalars.nodeSteps);
+    expect(capped.meta.meshRefinement.trials.length).toBeLessThan(free.meta.meshRefinement.trials.length);
+    expect(capped.scalars.error).toBeGreaterThan(0);
+  });
+
+  it("a loop under a work budget never loses an iteration to a WorkBudgetError inside the solver", () => {
+    // P4 rough task: the engine picks AdaptiveFEM at iteration 1 (12 budget units per node-step)
+    const spec = {
+      problem: "P4",
+      tolerance: 1e-3,
+      params: { grid: 24 },
+      featureOverrides: { nu: 0.7, H: 0.7, G: 0.7 },
+    };
+    for (const budget of ["3e7", "3e6"]) {
+      const out = amsJson(["run", tmpJson(spec), "--work-budget", budget, "--max-iterations", "6"]);
+      const thrown = out.events.filter(
+        (e: Json) => e.kind === "solver-error" && /work budget exceeded/.test(e.message ?? ""),
+      );
+      expect(thrown, budget).toEqual([]);
+      expect(out.trace.some((row: Json) => row.status === "ok"), budget).toBe(true);
+      // what the planner refuses is refused before dispatch, with the planned units in the message
+      const planned = out.events.filter((x: Json) => x.kind === "work-budget");
+      for (const e of planned) expect(e.message).toMatch(/work budget exceeded: .* plans /);
+      // … and a refused strategy is not proposed again over another resource set
+      expect(planned.length, budget).toBeLessThanOrEqual(1);
+    }
   });
 });
 
@@ -381,6 +464,30 @@ describe("Decision Engine: FEM and AdaptiveFEM among the executable methods", ()
       expect(c.admissible).toBe(false);
       expect(c.rejections.map((r: Json) => r.code)).toContain("not-executable");
     }
+  });
+
+  it("the default specs of P1–P5 and the thesis fixture choose what they chose before FEM existed", () => {
+    // M2c must not change the choice of a task where FEM is not competitive: FEM only moves the
+    // floor of the method-fit scale (a constant for every method), never the scale itself.
+    const expected: Record<string, [string, string]> = {
+      P1: ["FDM", "L3"],
+      P2: ["FDM", "L3"],
+      P3: ["FDM", "L3"],
+      P4: ["FDTD", "L3"],
+      P5: ["TMM", "L4"],
+    };
+    for (const [problem, [method, level]] of Object.entries(expected)) {
+      for (const extra of [[], ["--solver", "real"]]) {
+        const out = amsJson(["decide", tmpJson({ problem }), ...extra]);
+        expect([out.selected.method, out.selected.level], `${problem} ${extra}`).toEqual([
+          method,
+          level,
+        ]);
+      }
+    }
+    const thesis = amsJson(["decide", "--fixture", "thesis-dashboard-example"]);
+    expect(thesis.selected.method).toBe("AdaptiveFDM");
+    expect(thesis.selected.level).toBe("L5");
   });
 
   it("table 2.1: FEM is admissible in every tier, AdaptiveFEM from the adaptive tier on", () => {
@@ -419,6 +526,31 @@ describe("Decision Engine: FEM and AdaptiveFEM among the executable methods", ()
     const fem = out.candidates.find((c: Json) => c.method === "FEM");
     expect(fem.admissible).toBe(false);
     expect(out.selected.method).toBe("TMM");
+  });
+
+  it("`ams predict` takes hMax as the nominal step of AdaptiveFEM, like AdaptiveFDM", () => {
+    for (const method of ["AdaptiveFDM", "AdaptiveFEM"]) {
+      const r = amsJson([
+        "predict",
+        "--fixture",
+        "layered-heat",
+        "--strategy",
+        JSON.stringify({ method, hMin: 0.0005, hMax: 0.004 }),
+      ]);
+      expect(r.strategy.params.h, method).toBe(0.004);
+    }
+  });
+
+  it("a forecast rescaled to the trained model's level is labelled `anchored`, never `ml`", () => {
+    const out = amsJson(["run", tmpJson(LOOPS_P2), "--predictor", "bundled"]);
+    const sources = new Set(out.trace.map((row: Json) => row.forecast.source));
+    expect(sources.has("ml")).toBe(true); // FDM rows: the trained model
+    const fe = out.trace.filter((row: Json) => /FEM$/.test(row.method));
+    expect(fe.length).toBeGreaterThan(0);
+    for (const row of fe) expect(row.forecast.source).toBe("anchored");
+    // without a trained model nothing is rescaled: plain heuristic, as before
+    const plain = amsJson(["run", tmpJson(LOOPS_P2)]);
+    for (const row of plain.trace) expect(row.forecast.source).toBe("heuristic");
   });
 
   it("the ML Predictor is trained on FDM/AdaptiveFDM only: FEM falls back to the heuristic", () => {

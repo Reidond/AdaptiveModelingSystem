@@ -47,6 +47,7 @@ import { ComplexityEstimatorImpl } from "./complexity.ts";
 import { defaultResources } from "./config.ts";
 import { type Decomposition, decompose, plannedSplit } from "./decomposition.ts";
 import {
+  isFiniteElementMethod,
   METHOD_PROFILES,
   type MethodScore,
   methodWeightsFromObjectives,
@@ -813,13 +814,22 @@ export class DecisionEngineImpl implements DecisionEngine {
       },
       this.estimator,
     );
-    const eligibleF = methodScores.filter((s) => s.eligible).map((s) => s.F);
-    const fMin = Math.min(...eligibleF);
-    const fMax = Math.max(...eligibleF);
+    // methodFit = (F(m) − F_floor) / (F_range of the non-FEM methods). The scale is that of the
+    // FDM / AdaptiveFDM / FDTD / TMM methods alone, so the finite-element methods (M2c) never
+    // compress or stretch the differences between them: the floor only moves down when FEM is the
+    // worst by F (a constant added to every method's fit, which cannot reorder the other methods'
+    // Q) and FEM may score above 1 when it is the best. Without FEM nothing changes.
+    const eligibleScores = methodScores.filter((s) => s.eligible);
+    const legacyScores = eligibleScores.filter((s) => !isFiniteElementMethod(s.method));
+    const legacyF = (legacyScores.length > 0 ? legacyScores : eligibleScores).map((s) => s.F);
+    const legacyRange = Math.max(...legacyF) - Math.min(...legacyF);
+    const fFloor = Math.min(...eligibleScores.map((s) => s.F));
+    const fRange =
+      legacyRange > 0 ? legacyRange : Math.max(...eligibleScores.map((s) => s.F)) - fFloor;
     const methodFit = (m: MethodId): number => {
       const s = methodScores.find((x) => x.method === m);
       if (!s?.eligible) return 0;
-      return fMax > fMin ? (s.F - fMin) / (fMax - fMin) : 1;
+      return fRange > 0 ? (s.F - fFloor) / fRange : 1;
     };
 
     const inventoryUnits = this.resources

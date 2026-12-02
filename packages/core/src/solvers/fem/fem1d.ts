@@ -17,6 +17,7 @@
  * graded hierarchy as AdaptiveFDM (`adaptDyadicMesh`), driven by the element residual /
  * flux-jump estimator of {@link FemEngine1D.indicators}.
  */
+import { workFactorOf } from "../../intelligence/methods.ts";
 import type { SolveContext } from "../../modules.ts";
 import type { CellAction } from "../controller.ts";
 import {
@@ -382,7 +383,9 @@ export function marchFem(engine: FemEngine1D, opt: FemMarchOptions): FemStats {
       if (!remesh()) break;
       engine.project(a.initial, a.scale, opt.t0);
     }
+    // The initial adaptation is set-up, not part of the run: its statistics start afresh.
     stats.remeshes = 0;
+    stats.etaMax = 0;
     stats.nodesMin = engine.nodes;
     stats.nodesMax = engine.nodes;
   }
@@ -395,13 +398,15 @@ export function marchFem(engine: FemEngine1D, opt: FemMarchOptions): FemStats {
 
   const stepEstimate =
     (opt.T - opt.t0) / (opt.scheme === "explicit" ? Math.min(opt.dt, engine.stableDt()) : opt.dt);
-  assertWork(ctx, engine.nodes * stepEstimate, "the finite-element time march");
+  // Work in budget units (the planner's charge): node-steps × the profile's 1D work factor.
+  const workFactor = workFactorOf("FEM", 1);
+  assertWork(ctx, engine.nodes * stepEstimate * workFactor, "the finite-element time march");
   const progressEvery = Math.max(1, Math.floor((opt.T - opt.t0) / opt.dt / 40));
   let t = opt.t0;
   while (t < opt.T - eps) {
     throwIfAborted(ctx);
     if (ctx.maxNodeSteps !== undefined) {
-      assertWork(ctx, stats.nodeSteps, "the finite-element time march");
+      assertWork(ctx, stats.nodeSteps * workFactor, "the finite-element time march");
     }
     const target = snaps[snapIdx] as number;
     let dt = Math.min(opt.dt, target - t);

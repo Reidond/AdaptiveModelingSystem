@@ -71,8 +71,9 @@ const COVERED_TWIN: Partial<Record<Strategy["method"], Strategy["method"]>> = {
  * heuristic forecast of the covered twin method (FDM / AdaptiveFDM) for the same task and strategy:
  * the heuristic's relation FEM-vs-FDM is kept, its level — optimistic by orders of magnitude on the
  * heterogeneous problems, which the feedback loop would only correct after the first run — is that
- * of the trained model. Without a trained model (the twin's forecast is itself heuristic) it is the
- * identity, so heuristic-only runs are unchanged.
+ * of the trained model. Such a forecast is labelled `source: "anchored"` (neither the model's nor the
+ * plain heuristic's number, SPEC §9). Without a trained model (the twin's forecast is itself
+ * heuristic) it is the identity and stays `heuristic`, so heuristic-only runs are unchanged.
  */
 export class ScaleAnchoredPredictor implements MLPredictor {
   private readonly heuristic = new HeuristicMLPredictor();
@@ -92,6 +93,7 @@ export class ScaleAnchoredPredictor implements MLPredictor {
       ...base,
       error: (base.error * learned.error) / heuristic.error,
       timeMs: (base.timeMs * learned.timeMs) / heuristic.timeMs,
+      source: "anchored",
     };
   }
 }

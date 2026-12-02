@@ -56,10 +56,19 @@ function massOf(req: SubtaskRequest, fallback: FemMass): FemMass {
   return req.params.mass ?? req.subtask.params.mass ?? fallback;
 }
 
-function timeSchemeOf(req: SubtaskRequest, fallback: FemTimeScheme): FemTimeScheme {
+/**
+ * The θ-scheme of a diffusion subtask. `leapfrog` (a wave scheme) falls back to the problem's own
+ * scheme where AdaptiveFDM does the same (P2) and is rejected where it rejects it (P3).
+ */
+function timeSchemeOf(
+  req: SubtaskRequest,
+  fallback: FemTimeScheme,
+  leapfrog: "fallback" | "reject" = "reject",
+): FemTimeScheme {
   const s = req.params.scheme ?? req.subtask.params.scheme;
   if (s === undefined) return fallback;
   if (s === "leapfrog") {
+    if (leapfrog === "fallback") return fallback;
     throw new SolverInputError("scheme 'leapfrog' is not defined for the diffusion problems P1–P3");
   }
   return s;
@@ -282,7 +291,7 @@ function solveP2Fem(spec: ProblemSpecOf<"P2">, req: SubtaskRequest): ModelResult
     stepOf(req, p.uniformSteps[0] ?? 0.01),
     adaptive ? hMaxParam : Number.POSITIVE_INFINITY,
   );
-  const scheme = timeSchemeOf(req, p.scheme);
+  const scheme = timeSchemeOf(req, p.scheme, "fallback");
   const mass = massOf(req, "consistent");
   const dt0 = tauOf(req, p.dt);
   const dt = scheme === "explicit" ? dt0 : equalSteps(p.T, dt0);

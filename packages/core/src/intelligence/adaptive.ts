@@ -14,7 +14,12 @@
  * The trace is shaped for the thesis screens (Д1–Д5): iteration, method, h, level L, subtasks,
  * resources, error, time, utilization, criteria met.
  */
-import type { EfficiencyVector, KnowledgeRecord, ModelResult } from "../control.ts";
+import type {
+  EfficiencyVector,
+  ExecutionForecast,
+  KnowledgeRecord,
+  ModelResult,
+} from "../control.ts";
 import type { MethodId, MethodParams, TaskFeatures } from "../domain.ts";
 import type { Neighbour } from "../kb/memory.ts";
 import type { AbortSignalLike, MLPredictor, ResultAggregator, RLController } from "../modules.ts";
@@ -30,6 +35,7 @@ import { axisNodesFor, buildProblemModel, hReference, nodesFor } from "./analyze
 import { defaultResources } from "./config.ts";
 import { DecisionEngineImpl, type DecisionReport, strategyKey } from "./decision.ts";
 import type { Decomposition } from "./decomposition.ts";
+import { workFactorOf } from "./methods.ts";
 import { SystemMonitorImpl } from "./monitor.ts";
 import { at, round, sum } from "./prng.ts";
 import type { SolverRegistry, SubtaskSolveContext } from "./solver-registry.ts";
@@ -238,7 +244,8 @@ export interface IterationRow {
   correction: "initial" | "S'" | "U'";
   /** What changed relative to the previous iteration's strategy. */
   changes: string[];
-  forecast: { error: number; timeMs: number };
+  /** Y of the chosen strategy; `source` says who produced it (`ml`, `heuristic` or `anchored`, SPEC §9). */
+  forecast: { error: number; timeMs: number; source?: ExecutionForecast["source"] };
   /** observed / forecast (what the FeedbackProcessor calibrates). */
   ratio: { error: number; time: number };
   /** Admissible / total candidates of the decision. */
@@ -411,8 +418,27 @@ function unusableScalar(result: ModelResult): string | undefined {
 }
 
 /**
- * Work planned by a decomposition (Σ nodes × steps per subtask, from the strategy's own h and τ)
- * against the budget; returns the reason when it is over, else `undefined`.
+ * The learned models behind one iteration row. The Δx controller (the PPO policy of P3) steers
+ * AdaptiveFDM subtasks only; a row whose adaptive subtasks all ran AdaptiveFEM (its own residual
+ * indicator) did not use it, so its controller is recorded as `heuristic`, never `rl-policy@…`.
+ */
+function modelsOfRow(
+  models: Record<string, string>,
+  mix: Readonly<Record<string, number>>,
+): Record<string, string> {
+  const controller = models.controller;
+  if (controller === undefined || controller === "heuristic") return models;
+  if ((mix.AdaptiveFEM ?? 0) > 0 && !((mix.AdaptiveFDM ?? 0) > 0)) {
+    return { ...models, controller: "heuristic" };
+  }
+  return models;
+}
+
+/**
+ * Work planned by a decomposition (Σ nodes × steps × the method's work factor per subtask, from the
+ * strategy's own h and τ — `workFactorOf`: 1 for finite differences, more for FEM, whose node-step
+ * is an implicit solve) against the budget; returns the reason when it is over, else `undefined`.
+ * The solvers charge the same factors to `maxNodeSteps`, so the plan and the run agree.
  */
 export function plannedWorkViolation(
   decomposition: Decomposition,
@@ -422,7 +448,8 @@ export function plannedWorkViolation(
   let total = 0;
   let max = 0;
   for (const s of decomposition.subdomains) {
-    const work = s.nodes * s.steps * decomposition.windows;
+    const work =
+      s.nodes * s.steps * decomposition.windows * workFactorOf(s.method, s.bounds.length);
     total += work;
     max = Math.max(max, work);
   }
@@ -835,7 +862,17 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         deps.onIteration?.(row);
         meshStep = meshOfStrategy;
         prevStrategy = strategy;
-        if (chosen) failed.add(chosen.id);
+        if (chosen) {
+          failed.add(chosen.id);
+          if (exec.workBudget) {
+            // The work of a strategy (method, mesh, level) does not depend on which resources run
+            // it: its siblings over other resource sets would be refused or stopped the same way.
+            const stem = chosen.id.slice(0, chosen.id.lastIndexOf("/") + 1);
+            if (stem.length > 0) {
+              for (const c of report.candidates) if (c.id.startsWith(stem)) failed.add(c.id);
+            }
+          }
+        }
         await deps.onCheckpoint?.(snapshot(t + 1));
         continue;
       }
@@ -915,7 +952,7 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         tier: report.tier,
         method: strategy.method,
         source: strategy.source,
-        ...(deps.models ? { models: deps.models } : {}),
+        ...(deps.models ? { models: modelsOfRow(deps.models, mix) } : {}),
         methodMix: mix,
         h: meshOfStrategy,
         ...(strategy.params.tau === undefined ? {} : { tau: strategy.params.tau }),
@@ -936,7 +973,11 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         criteriaMet: efficiency.admissible,
         correction,
         changes: [],
-        forecast: { error: forecast.error, timeMs: forecast.timeMs },
+        forecast: {
+          error: forecast.error,
+          timeMs: forecast.timeMs,
+          ...("source" in forecast ? { source: forecast.source } : {}),
+        },
         ratio: { error: fb.errorRatio, time: fb.timeRatio },
         candidates: { admissible: report.counts.admissible, total: report.counts.total },
         ...(report.relaxed ? { message: "no candidate met every goal (relaxed choice)" } : {}),
@@ -993,7 +1034,12 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
       strategy: finalStrategy,
       result: {
         scalars: finalResult.scalars,
-        ...(deps.models ? { models: deps.models } : {}),
+        ...(deps.models
+          ? {
+              models:
+                [...trace].reverse().find((r) => r.status === "ok")?.models ?? deps.models,
+            }
+          : {}),
         // Self-describing: demo / virtual-resource records are modelled numbers, not measurements.
         simulated:
           finalResult.simulated || finalStrategy.resources.some((r) => r.available && r.simulated),

@@ -29,6 +29,15 @@ export interface MethodProfile {
   nodeStepMs: number;
   /** Cost per node-step in 2D/3D when it differs from `nodeStepMs` (FEM: an implicit solve per step). */
   nodeStepMs2d?: number;
+  /**
+   * Work of one node-step in budget units (default 1): the work budget (`apps/web/shared/budget.ts`,
+   * ≈ 25 ns per unit: 4·10⁸ ≈ 10 s) counts nodes × steps, and a method whose node-step costs more
+   * (FEM: a tridiagonal solve with element assembly in 1D, a Jacobi-CG solve per Newmark step in 2D)
+   * is charged accordingly — by the planner (`plannedWorkViolation`) and by the solver (`assertWork`).
+   */
+  workFactor?: number;
+  /** The same in 2D/3D when it differs. */
+  workFactor2d?: number;
   /** Bytes of state per node. */
   bytesPerNode: number;
   /** Time-step count exponent: steps ≈ n^stepExponent, n = nodes per axis. */
@@ -111,6 +120,8 @@ export const METHOD_PROFILES: Record<MethodId, MethodProfile> = {
     adaptivity: 0,
     nodeStepMs: 6e-5,
     nodeStepMs2d: 3.6e-4,
+    workFactor: 1.5,
+    workFactor2d: 12,
     bytesPerNode: 320,
     stepExponent: 1,
     accuracy: 0.8,
@@ -126,6 +137,8 @@ export const METHOD_PROFILES: Record<MethodId, MethodProfile> = {
     adaptivity: 0.35,
     nodeStepMs: 7.8e-5,
     nodeStepMs2d: 4.3e-4,
+    workFactor: 1.5,
+    workFactor2d: 12,
     bytesPerNode: 420,
     stepExponent: 1,
     accuracy: 0.9,
@@ -175,6 +188,21 @@ export const METHOD_PROFILES: Record<MethodId, MethodProfile> = {
     stability: 1,
   },
 };
+
+/** FEM and AdaptiveFEM (M2c), the methods whose forecast comes from the heuristic next to a learned model. */
+export function isFiniteElementMethod(method: MethodId): boolean {
+  return method === "FEM" || method === "AdaptiveFEM";
+}
+
+/**
+ * Work-budget units of one node-step of `method` on a problem with `dimension` space axes (1 for the
+ * finite-difference methods). FEM / AdaptiveFEM: 1.5 in 1D and 12 in 2D — measured 94–270 ns per
+ * node-step of the Newmark/Jacobi-CG march (≈ 4–11 budget units of ≈ 25 ns), rounded up.
+ */
+export function workFactorOf(method: MethodId, dimension: number): number {
+  const p = METHOD_PROFILES[method];
+  return dimension >= 2 ? (p.workFactor2d ?? p.workFactor ?? 1) : (p.workFactor ?? 1);
+}
 
 /** Cost of one node-step of a method on a problem with `dimension` space axes (ms, one edge-cpu unit). */
 export function nodeStepCost(profile: MethodProfile, dimension: number): number {

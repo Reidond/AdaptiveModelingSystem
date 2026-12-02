@@ -124,7 +124,9 @@ RMSE is in log₁₀ units, the relative error is in the original units.
 Reading: node counts are forecast well (R² 0.95); time is forecast to within ≈ 40 % and the error only to about a factor
 of two on average — enough for the Decision Engine to rank candidates, not for quoting numbers. Methods outside FDM /
 AdaptiveFDM / FDTD — FEM and AdaptiveFEM (M2c) and TMM — still use the heuristic predictor, labelled
-`forecast.source: "heuristic"`.
+`forecast.source: "heuristic"` (`ams predict`, `/api/models/predict`); inside the Decision Engine the FEM /
+AdaptiveFEM heuristic is rescaled to the model's level through its FDM twin and labelled `"anchored"`
+(`docs/DEVIATIONS.md`, M2c).
 
 ### Scheduler cost model — `cost-full` (active)
 
