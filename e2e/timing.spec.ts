@@ -185,6 +185,25 @@ test.describe("experiments: modelled times are labelled", () => {
 });
 
 test.describe("data without a timing label stays honest", () => {
+  test("one unlabelled iteration keeps the whole time series untimed", async ({ page }) => {
+    // A legacy run whose first iteration carries no `timing` while the others do: the frozen-clock reading must
+    // not be plotted (nor labelled) next to measured ones — the chart falls back to the work.
+    await page.route(`**/api/runs/${edgeRun}/iterations*`, async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as {
+        iterations: { execution?: { timing?: string } }[];
+      };
+      const first = body.iterations[0]?.execution;
+      if (first) delete first.timing;
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.goto(`/runs/${edgeRun}`);
+    await expect(page.getByTestId("run-page")).toHaveAttribute("data-run-status", "succeeded");
+    const chart = page.getByTestId("chart-error-time");
+    await expect(chart).toContainText("обсяг роботи");
+    await expect(chart.getByTestId("chart-timing-badge")).toHaveCount(0);
+  });
+
   test("a run stored before M3c still reads “not measurable” and shows the work", async ({
     page,
   }) => {

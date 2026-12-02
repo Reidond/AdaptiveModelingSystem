@@ -61,7 +61,11 @@ export function rowClock(row: Pick<IterationRow, "execution">, run: RunKind): Cl
   return on.length > 0 && on.every((k) => k === "browser") ? "browser" : "untimed";
 }
 
-/** The clock of a set of iterations: their common clock, `mixed` when they differ (failed iterations have no times). */
+/**
+ * The clock of a set of iterations: their common clock, `mixed` when labelled sources differ. A successful iteration
+ * without a trustworthy time (`untimed`) makes the whole series `untimed`: its frozen-clock reading must not be
+ * plotted next to measured ones. Failed iterations have no times and are skipped.
+ */
 export function rowsClock(
   rows: readonly Pick<IterationRow, "execution" | "status">[],
   run: RunKind,
@@ -70,6 +74,7 @@ export function rowsClock(
   for (const r of rows) {
     if (r.status !== "ok") continue;
     const c = rowClock(r, run);
+    if (c === "untimed") return "untimed";
     if (out === undefined) out = c;
     else if (out !== c) return "mixed";
   }
