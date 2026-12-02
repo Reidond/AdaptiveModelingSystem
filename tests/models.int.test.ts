@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, inject, it } from "vitest";
-import { amsJson } from "./ams-cli.ts";
+import { amsJsonAsync } from "./ams-cli.ts";
 import type { Json } from "./helpers.ts";
 import { api, createRun, SMALL, waitForRun as waitForPlatformRun } from "./platform-helpers.ts";
 
@@ -247,10 +247,9 @@ describe.skipIf(!adminToken)("TrainingWorkflow (smoke)", () => {
     expect(json.forecast.source).toBe("ml");
     expect(json.model.source).toBe("r2");
     expect(json.model.version).toBe(pred?.version);
-    // Last, because the CLI run blocks this process for a while (idle keep-alive sockets would be closed).
     // The Workflow and `ams train ppo` are the same computation: same seed and profile → same model.
     const dir = mkdtempSync(path.join(tmpdir(), "ams-parity-"));
-    amsJson(["train", "ppo", "--profile", "smoke", "--seed", "3", "--out", dir]);
+    await amsJsonAsync(["train", "ppo", "--profile", "smoke", "--seed", "3", "--out", dir]);
     const cli = JSON.parse(readFileSync(path.join(dir, "policy.json"), "utf8"));
     for (const k of [
       "bcAccuracy",

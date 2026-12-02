@@ -2,10 +2,11 @@
  * Black-box access to the `ams` CLI for the intelligence tests: spawn the bundled binary as a
  * process and parse its JSON output. Nothing here imports product code.
  */
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { Json } from "./helpers.ts";
 
 const bin = path.resolve(import.meta.dirname, "../packages/core/bin/ams.mjs");
@@ -75,4 +76,19 @@ export function isAcyclic(ids: string[], edges: { from: string; to: string }[]):
     }
   }
   return seen === ids.length;
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Like {@link amsJson} but does not block the event loop: tests that talk HTTP to the Worker and run a
+ * long CLI command in between must not freeze this process (idle keep-alive sockets would be closed
+ * by the server meanwhile and the next request would fail).
+ */
+export async function amsJsonAsync(args: string[]): Promise<Json> {
+  const { stdout } = await execFileAsync(process.execPath, [bin, ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return JSON.parse(stdout);
 }
