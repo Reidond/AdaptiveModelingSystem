@@ -12,7 +12,7 @@ export type ChartBase = Record<string, unknown> & { tooltip: Record<string, unkn
 function legendRows(entries: number): number {
   const w = typeof window === "undefined" ? 1280 : window.innerWidth;
   const chartWidth = w >= 1024 ? (Math.min(w, 1280) - 140) / 2 : w - 100;
-  const perRow = Math.max(1, Math.floor(chartWidth / 190));
+  const perRow = Math.max(1, Math.floor(chartWidth / 215));
   return Math.ceil(entries / perRow);
 }
 
