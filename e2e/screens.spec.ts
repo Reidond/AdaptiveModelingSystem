@@ -8,7 +8,7 @@ import { seedRun } from "./run-helpers.ts";
  */
 test.skip(!process.env.SCREENS, "set SCREENS=1 to capture screenshots");
 test.describe.configure({ mode: "default" });
-test.setTimeout(240_000);
+test.setTimeout(480_000);
 
 const OUT = process.env.SCREENS_DIR ?? path.join(import.meta.dirname, "..", "screenshots");
 
@@ -39,7 +39,7 @@ test.beforeAll(async ({ request }) => {
 /** Waits until the page has stopped loading data and every chart has rendered. */
 async function settle(page: Page) {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  await page.waitForLoadState("load");
   await expect(page.locator('[data-ready="false"]')).toHaveCount(0, { timeout: 60_000 });
   await expect(page.locator(".ams-skeleton")).toHaveCount(0, { timeout: 60_000 });
 }
@@ -49,13 +49,17 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: true });
 }
 
-test("desktop, light, Ukrainian", async ({ page }) => {
+async function desktopLightUk(page: Page) {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.addInitScript(() => {
     localStorage.setItem("ams.lang", "uk");
     localStorage.setItem("ams.theme", "light");
   });
+}
+
+test("desktop, light, Ukrainian: dashboard, new task, run", async ({ page }) => {
+  await desktopLightUk(page);
 
   await page.goto(`/?run=${demo}`);
   await shot(page, "01-dashboard");
@@ -84,13 +88,20 @@ test("desktop, light, Ukrainian", async ({ page }) => {
   await page.getByTestId("tab-result").click();
   await expect(page.getByTestId("viz-note")).toBeVisible({ timeout: 60_000 });
   await shot(page, "09-run-result-p5");
+});
 
+test("desktop, light, Ukrainian: experiments", async ({ page }) => {
+  await desktopLightUk(page);
   await page.goto("/experiments");
   await shot(page, "10-experiments");
   for (const id of ["t4.1", "t4.3", "t4.4", "t4.6", "optics", "scaling"]) {
     await page.goto(`/experiments/${id}`);
     await shot(page, `11-experiment-${id}`);
   }
+});
+
+test("desktop, light, Ukrainian: knowledge base, ML/RL, about", async ({ page }) => {
+  await desktopLightUk(page);
   await page.goto("/knowledge-base");
   await shot(page, "12-knowledge-base");
   await page.getByRole("link", { name: /kb-/ }).first().click();
@@ -103,7 +114,7 @@ test("desktop, light, Ukrainian", async ({ page }) => {
 
 test("dark, English", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.emulateMedia({ colorScheme: "dark" });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await page.addInitScript(() => {
     localStorage.setItem("ams.lang", "en");
     localStorage.setItem("ams.theme", "dark");
@@ -120,7 +131,7 @@ test("dark, English", async ({ page }) => {
 
 test("phone, 375 px", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await page.addInitScript(() => localStorage.setItem("ams.lang", "uk"));
   await page.goto(`/?run=${p1}`);
   await shot(page, "30-dashboard-375");
