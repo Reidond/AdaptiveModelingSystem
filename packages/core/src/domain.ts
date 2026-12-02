@@ -86,13 +86,15 @@ export const MethodParamsSchema = z.object({
   epsilon: z.number().positive().default(1e-3),
   /** r — resource need (relative units, e.g. cores). */
   r: z.number().positive().default(1),
-  /** Adaptive mesh bounds (AdaptiveFDM / AdaptiveFEM). */
+  /** Adaptive mesh bounds (AdaptiveFDM / AdaptiveFEM; for AdaptiveFEM they bound the dyadic h-refinement). */
   hMin: z.number().positive().optional(),
   hMax: z.number().positive().optional(),
   /** Number of Fourier harmonics (RCWA/TMM compatibility parameter). */
   harmonics: z.number().int().positive().optional(),
   /** Time-integration scheme where the method offers a choice. */
   scheme: z.enum(["explicit", "backward-euler", "crank-nicolson", "leapfrog"]).optional(),
+  /** Mass matrix of FEM / AdaptiveFEM: consistent (Galerkin, default) or row-sum lumped. */
+  mass: z.enum(["consistent", "lumped"]).optional(),
 });
 export type MethodParams = z.infer<typeof MethodParamsSchema>;
 

@@ -160,7 +160,7 @@ export function relativeErrorP3(
 }
 
 /** Dirichlet datum at coarse node `column`: the reference trace, linear in time. */
-function traceBoundary(ref: P3Reference, column: number): (t: number) => number {
+export function traceBoundary(ref: P3Reference, column: number): (t: number) => number {
   const { times, values, rows, columns } = ref;
   const at = (r: number): number => values[r * columns + column] as number;
   let k = 0;

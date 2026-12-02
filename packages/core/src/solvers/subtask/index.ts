@@ -6,6 +6,7 @@ import type { ModelResult } from "../../control.ts";
 import type { ProblemSpec } from "../../problems.ts";
 import { SolverInputError } from "../runtime.ts";
 import type { SubtaskRequest } from "./common.ts";
+import { solveFemSubtask } from "./fem.ts";
 import { solveP1Subtask } from "./p1.ts";
 import { solveP2Subtask } from "./p2.ts";
 import { solveP3Subtask } from "./p3.ts";
@@ -16,6 +17,10 @@ export type { ReferenceKind, SubtaskRequest } from "./common.ts";
 
 /** Solves the subdomain `request.subtask` of `spec` with `request.method` (synchronous, deterministic). */
 export function solveSubtask(spec: ProblemSpec, request: SubtaskRequest): ModelResult {
+  // FEM / AdaptiveFEM (M2c): finite elements behind the same contract and error definitions.
+  if (request.method === "FEM" || request.method === "AdaptiveFEM") {
+    return solveFemSubtask(spec, request);
+  }
   switch (spec.problem) {
     case "P1":
       return solveP1Subtask(spec, request);

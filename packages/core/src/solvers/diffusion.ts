@@ -356,87 +356,109 @@ export class DiffusionEngine {
     actions: readonly CellAction[],
     spec: DyadicSpec,
   ): { refined: number; merged: number } {
-    const { x, lev, u, n } = this;
-    const newLev = new Int16Array(n);
+    const r = adaptDyadicMesh({ x: this.x, lev: this.lev }, this.u, actions, spec);
+    this.setMesh(r.mesh, r.u);
+    return { refined: r.refined, merged: r.merged };
+  }
+}
+
+/**
+ * Dyadic mesh surgery shared by the finite-difference and the finite-element solvers: applies one
+ * action per cell under the mesh constraints (max level, 2:1 grading, sibling alignment) and
+ * returns the new mesh with the node values carried over (a refined cell gets its midpoint from the
+ * linear interpolant — the piecewise-linear function is unchanged; coarsening drops the shared node).
+ */
+export function adaptDyadicMesh(
+  mesh: MeshArrays,
+  values: Float64Array,
+  actions: readonly CellAction[],
+  spec: DyadicSpec,
+): { mesh: MeshArrays; u: Float64Array; refined: number; merged: number } {
+  const { x, lev } = mesh;
+  const u = values;
+  const n = lev.length;
+  const newLev = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = lev[i] as number;
+    newLev[i] = actions[i] === "refine" && l < spec.maxLevel ? l + 1 : l;
+  }
+  // 2:1 grading cascade for refinement.
+  for (let changed = true; changed; ) {
+    changed = false;
     for (let i = 0; i < n; i++) {
-      const l = lev[i] as number;
-      newLev[i] = actions[i] === "refine" && l < spec.maxLevel ? l + 1 : l;
-    }
-    // 2:1 grading cascade for refinement.
-    for (let changed = true; changed; ) {
-      changed = false;
-      for (let i = 0; i < n; i++) {
-        const need = Math.max(
-          i > 0 ? (newLev[i - 1] as number) - 1 : 0,
-          i < n - 1 ? (newLev[i + 1] as number) - 1 : 0,
-        );
-        if ((newLev[i] as number) < need) {
-          newLev[i] = need;
-          changed = true;
-        }
+      const need = Math.max(
+        i > 0 ? (newLev[i - 1] as number) - 1 : 0,
+        i < n - 1 ? (newLev[i + 1] as number) - 1 : 0,
+      );
+      if ((newLev[i] as number) < need) {
+        newLev[i] = need;
+        changed = true;
       }
     }
-    // Pair merges (left-to-right, checking grading against current neighbour levels).
-    const mergeWithNext = new Uint8Array(n);
-    let merged = 0;
-    for (let i = 0; i < n - 1; i++) {
-      const l = lev[i] as number;
-      if (
-        actions[i] !== "coarsen" ||
-        actions[i + 1] !== "coarsen" ||
-        l === 0 ||
-        newLev[i] !== l ||
-        newLev[i + 1] !== l ||
-        lev[i + 1] !== l
-      ) {
-        continue;
-      }
-      const dx = (x[i + 1] as number) - (x[i] as number);
-      const pos = Math.round(((x[i] as number) - spec.a) / dx);
-      if (pos % 2 !== 0) continue; // not the left sibling
-      const target = l - 1;
-      const leftOk = i === 0 || Math.abs(target - (newLev[i - 1] as number)) <= 1;
-      const rightOk = i + 2 >= n || Math.abs(target - (newLev[i + 2] as number)) <= 1;
-      if (!leftOk || !rightOk) continue;
-      mergeWithNext[i] = 1;
-      newLev[i] = target;
-      newLev[i + 1] = target;
-      merged++;
-      i++; // the right sibling is consumed
+  }
+  // Pair merges (left-to-right, checking grading against current neighbour levels).
+  const mergeWithNext = new Uint8Array(n);
+  let merged = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const l = lev[i] as number;
+    if (
+      actions[i] !== "coarsen" ||
+      actions[i + 1] !== "coarsen" ||
+      l === 0 ||
+      newLev[i] !== l ||
+      newLev[i + 1] !== l ||
+      lev[i + 1] !== l
+    ) {
+      continue;
     }
-    // Build the new mesh.
-    const nx: number[] = [];
-    const nl: number[] = [];
-    const nu: number[] = [];
-    let refined = 0;
-    for (let i = 0; i < n; i++) {
-      const x0 = x[i] as number;
-      const x1 = x[i + 1] as number;
-      const l = lev[i] as number;
-      if (mergeWithNext[i]) {
-        nx.push(x0);
-        nu.push(u[i] as number);
-        nl.push(l - 1);
-        i++; // skip the sibling; its right node is emitted by the next iteration / final push
-        continue;
-      }
+    const dx = (x[i + 1] as number) - (x[i] as number);
+    const pos = Math.round(((x[i] as number) - spec.a) / dx);
+    if (pos % 2 !== 0) continue; // not the left sibling
+    const target = l - 1;
+    const leftOk = i === 0 || Math.abs(target - (newLev[i - 1] as number)) <= 1;
+    const rightOk = i + 2 >= n || Math.abs(target - (newLev[i + 2] as number)) <= 1;
+    if (!leftOk || !rightOk) continue;
+    mergeWithNext[i] = 1;
+    newLev[i] = target;
+    newLev[i + 1] = target;
+    merged++;
+    i++; // the right sibling is consumed
+  }
+  // Build the new mesh.
+  const nx: number[] = [];
+  const nl: number[] = [];
+  const nu: number[] = [];
+  let refined = 0;
+  for (let i = 0; i < n; i++) {
+    const x0 = x[i] as number;
+    const x1 = x[i + 1] as number;
+    const l = lev[i] as number;
+    if (mergeWithNext[i]) {
       nx.push(x0);
       nu.push(u[i] as number);
-      if ((newLev[i] as number) > l) {
-        refined++;
-        nl.push(l + 1, l + 1);
-        nx.push(0.5 * (x0 + x1));
-        nu.push(0.5 * ((u[i] as number) + (u[i + 1] as number)));
-      } else {
-        nl.push(l);
-      }
+      nl.push(l - 1);
+      i++; // skip the sibling; its right node is emitted by the next iteration / final push
+      continue;
     }
-    nx.push(x[n] as number);
-    nu.push(u[n] as number);
-    const mesh: MeshArrays = { x: Float64Array.from(nx), lev: Int16Array.from(nl) };
-    this.setMesh(mesh, Float64Array.from(nu));
-    return { refined, merged };
+    nx.push(x0);
+    nu.push(u[i] as number);
+    if ((newLev[i] as number) > l) {
+      refined++;
+      nl.push(l + 1, l + 1);
+      nx.push(0.5 * (x0 + x1));
+      nu.push(0.5 * ((u[i] as number) + (u[i + 1] as number)));
+    } else {
+      nl.push(l);
+    }
   }
+  nx.push(x[n] as number);
+  nu.push(u[n] as number);
+  return {
+    mesh: { x: Float64Array.from(nx), lev: Int16Array.from(nl) },
+    u: Float64Array.from(nu),
+    refined,
+    merged,
+  };
 }
 
 // ───────────────────────────── time marching ─────────────────────────────
