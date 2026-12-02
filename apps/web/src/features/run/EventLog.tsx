@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n/index.tsx";
 import { Segmented } from "../../ui/Inputs.tsx";
 import { Card } from "../../ui/Page.tsx";
 import { EmptyState } from "../../ui/States.tsx";
+import { clockOfTiming } from "./clock.ts";
 import { resourceName } from "./names.ts";
 
 type Tone = "info" | "ok" | "bad" | "warn" | "muted";
@@ -52,29 +53,33 @@ export function eventText(
         }),
         tone: "muted",
       };
-    case "subtask.end":
-      return {
-        text: e.ok
-          ? e.executedOn === "browser" && e.wallMs !== undefined
-            ? t("run.event.subtaskEnd", {
-                k: e.iteration + 1,
-                id: e.subtaskId,
-                on: e.executedOn,
-                ms: fmt.sig(e.wallMs, 3),
-              })
-            : // Only the browser pool has a real clock; a Worker's reading (≈ 0) is not a duration.
-              t("run.event.subtaskEndUntimed", {
-                k: e.iteration + 1,
-                id: e.subtaskId,
-                on: e.executedOn,
-              })
-          : t("run.event.subtaskFail", {
-              k: e.iteration + 1,
-              id: e.subtaskId,
-              err: e.error ?? "",
-            }),
-        tone: e.ok ? "muted" : "bad",
-      };
+    case "subtask.end": {
+      if (!e.ok) {
+        return {
+          text: t("run.event.subtaskFail", {
+            k: e.iteration + 1,
+            id: e.subtaskId,
+            err: e.error ?? "",
+          }),
+          tone: "bad",
+        };
+      }
+      const args = { k: e.iteration + 1, id: e.subtaskId, on: e.executedOn };
+      // The event's own `timing` label decides what a duration may be called. Events stored before M3c carry none:
+      // only the browser pool had a real clock then — a Worker's reading (≈ 0) is not a duration.
+      const source = clockOfTiming(e.timing) ?? (e.executedOn === "browser" ? "browser" : null);
+      if (e.wallMs === undefined || source === null || source === "work-model") {
+        return { text: t("run.event.subtaskEndUntimed", args), tone: "muted" };
+      }
+      const ms = fmt.sig(e.wallMs, 3);
+      const key =
+        source === "edge-roundtrip"
+          ? "run.event.subtaskEndRoundtrip"
+          : source === "simulated"
+            ? "run.event.subtaskEndSimulated"
+            : "run.event.subtaskEnd";
+      return { text: t(key, { ...args, ms }), tone: "muted" };
+    }
     case "iteration.end": {
       const row = e.row as { error: number | null; criteriaMet: boolean };
       return {

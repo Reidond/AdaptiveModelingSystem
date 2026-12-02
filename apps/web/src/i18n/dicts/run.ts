@@ -65,13 +65,17 @@ export const uk = {
   "run.chart.waiting": "Дані з'являться після першої виконаної ітерації.",
   "run.timeNote":
     "«Час (план)» — makespan за часами підзадач, які виміряв performance.now() у вкладці браузера; «Фактичний час» — вимірювання навколо запитів до пулу Web Worker.",
-  "run.timeNote.edge":
-    "Час Edge-запуску не вимірюється: годинник Cloudflare Worker не рухається під час обчислень (у production показання ≈ 0), тому замість часу показано обсяг роботи — вузли сітки за ітерацію. Час вимірюється лише у браузерному режимі (performance.now()).",
+  "run.timeNote.edgeRoundtrip":
+    "Час Edge-запуску — показання годинника координатора навколо очікуваного виклику service binding кожної підзадачі: час розв'язувача плюс накладні витрати виклику (запуск isolate, серіалізація), тобто верхня межа часу розв'язання, а не чисте обчислення. «Час (план)» — makespan цих тривалостей; «Фактичний час» — від першого запуску до останнього результату.",
+  "run.timeNote.mixed":
+    "Частину підзадач виміряв браузер (performance.now()), частину — Edge через round-trip (резервне виконання на сервері; разом з накладними витратами виклику): часи різних джерел об'єднано в один makespan.",
+  "run.timeNote.untimed":
+    "Цей запуск збережено до вимірювання часу на Edge: годинник Cloudflare Worker не рухається під час обчислень (показання ≈ 0), тому замість часу показано обсяг роботи — вузли сітки за ітерацію.",
   "run.timeNote.simulated":
     "Запуск використовує демо-розв'язувач: час симульований і не є вимірюванням.",
   "run.chart.errorWork": "Похибка та обсяг роботи за ітераціями",
   "run.chart.errorWork.sub":
-    "Похибка — логарифмічна шкала (ліворуч); обсяг роботи, вузлів сітки — стовпці (праворуч); час Edge-запуску не вимірюється",
+    "Похибка — логарифмічна шкала (ліворуч); обсяг роботи, вузлів сітки — стовпці (праворуч); час цього запуску не вимірювався",
   "run.series.work": "Робота (вузлів сітки)",
   "run.chart.decomposition": "Декомпозиція області",
 
@@ -106,6 +110,10 @@ export const uk = {
   "run.event.iterationStart": "Ітерація {k}: {method}, h = {h}, рівень {level}, підзадач — {n}",
   "run.event.subtaskStart": "Ітерація {k}: підзадача {id} → {res}",
   "run.event.subtaskEnd": "Ітерація {k}: підзадача {id} виконана ({on}, {ms} мс)",
+  "run.event.subtaskEndRoundtrip":
+    "Ітерація {k}: підзадача {id} виконана ({on}, {ms} мс — round-trip з накладними витратами виклику)",
+  "run.event.subtaskEndSimulated":
+    "Ітерація {k}: підзадача {id} виконана ({on}, {ms} мс — симульовано)",
   "run.event.subtaskEndUntimed":
     "Ітерація {k}: підзадача {id} виконана ({on}, час не вимірюється у Worker)",
   "run.event.subtaskFail": "Ітерація {k}: підзадача {id} — помилка {err}",
@@ -231,13 +239,17 @@ export const en: Record<keyof typeof uk, string> = {
   "run.chart.waiting": "Data appears after the first completed iteration.",
   "run.timeNote":
     "“Time (planned)” is the makespan computed from subtask times measured by performance.now() in the browser tab; “Wall time” is the measurement around the Web Worker pool requests.",
-  "run.timeNote.edge":
-    "The time of an edge run is not measured: a Cloudflare Worker's clock does not advance during computation (readings in production are ≈ 0), so the work done is shown instead — mesh nodes per iteration. Time is measured only in browser mode (performance.now()).",
+  "run.timeNote.edgeRoundtrip":
+    "The time of an edge run is the coordinator's clock around each subtask's awaited service-binding call: solver CPU plus dispatch overhead (isolate start, serialization), i.e. an upper bound of the solve time, not pure compute. “Time (planned)” is the makespan of those durations; “Wall time” runs from the first dispatch to the last result.",
+  "run.timeNote.mixed":
+    "Some subtasks were timed by the browser (performance.now()), others by the edge round trip (server-side fallback, dispatch overhead included): times of different sources are folded into one makespan.",
+  "run.timeNote.untimed":
+    "This run was stored before edge timings were measured: a Cloudflare Worker's clock does not advance during computation (readings ≈ 0), so the work done is shown instead — mesh nodes per iteration.",
   "run.timeNote.simulated":
     "This run uses the demo solver: the time is simulated, not a measurement.",
   "run.chart.errorWork": "Error and work per iteration",
   "run.chart.errorWork.sub":
-    "Error — log scale (left); work, mesh nodes — bars (right); the time of an edge run is not measured",
+    "Error — log scale (left); work, mesh nodes — bars (right); the time of this run was not measured",
   "run.series.work": "Work (mesh nodes)",
   "run.chart.decomposition": "Domain decomposition",
 
@@ -272,6 +284,9 @@ export const en: Record<keyof typeof uk, string> = {
   "run.event.iterationStart": "Iteration {k}: {method}, h = {h}, level {level}, {n} subtasks",
   "run.event.subtaskStart": "Iteration {k}: subtask {id} → {res}",
   "run.event.subtaskEnd": "Iteration {k}: subtask {id} done ({on}, {ms} ms)",
+  "run.event.subtaskEndRoundtrip":
+    "Iteration {k}: subtask {id} done ({on}, {ms} ms — round trip incl. dispatch overhead)",
+  "run.event.subtaskEndSimulated": "Iteration {k}: subtask {id} done ({on}, {ms} ms — simulated)",
   "run.event.subtaskEndUntimed":
     "Iteration {k}: subtask {id} done ({on}, time not measurable in a Worker)",
   "run.event.subtaskFail": "Iteration {k}: subtask {id} failed {err}",

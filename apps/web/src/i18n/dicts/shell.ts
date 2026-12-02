@@ -37,6 +37,23 @@ export const uk = {
   "common.yes": "так",
   "common.no": "ні",
   "common.simulated": "симульовано",
+  // Source of a time (the `timing` label of the API): short badge text + tooltip (SPEC §9).
+  "timing.edge-roundtrip": "edge · round-trip",
+  "timing.edge-roundtrip.hint":
+    "Виміряно годинником координатора навколо очікуваного виклику service binding: час розв'язувача плюс накладні витрати на виклик (запуск isolate, серіалізація). Верхня межа часу розв'язання, а не чисте обчислення.",
+  "timing.browser": "годинник браузера",
+  "timing.browser.hint": "Виміряно performance.now() у Web Worker вкладки браузера.",
+  "timing.node": "годинник процесу",
+  "timing.node.hint": "Виміряно годинником процесу Node (CLI).",
+  "timing.mixed": "змішані джерела",
+  "timing.mixed.hint":
+    "Частину підзадач виміряв браузер (performance.now()), частину — Edge через round-trip (резервне виконання на сервері).",
+  "timing.simulated": "симульовано",
+  "timing.simulated.hint":
+    "Демо-розв'язувач або віртуальний кластер: тривалості змодельовано, це не вимірювання.",
+  "timing.work-model": "модель роботи",
+  "timing.work-model.hint":
+    "Не показання годинника: вузло-кроки, виміряні в запуску, × калібрувальна стала ядра. Відношення таких часів (прискорення, ефективність) — відношення змодельованої роботи, а не секунд.",
   "common.computed": "обчислено",
   "common.reported": "Наведено в тезі (лише довідка)",
   "common.notFound": "Не знайдено",
@@ -187,6 +204,23 @@ export const en: Record<keyof typeof uk, string> = {
   "common.yes": "yes",
   "common.no": "no",
   "common.simulated": "simulated",
+  // Source of a time (the `timing` label of the API): short badge text + tooltip (SPEC §9).
+  "timing.edge-roundtrip": "edge · round-trip",
+  "timing.edge-roundtrip.hint":
+    "Measured by the coordinator's clock around the awaited service-binding call: solver CPU plus dispatch overhead (isolate start, serialization). An upper bound of the solve time, not pure compute.",
+  "timing.browser": "browser clock",
+  "timing.browser.hint": "Measured by performance.now() in the browser tab's Web Worker.",
+  "timing.node": "process clock",
+  "timing.node.hint": "Measured by the Node process clock (CLI).",
+  "timing.mixed": "mixed sources",
+  "timing.mixed.hint":
+    "Some subtasks were timed by the browser (performance.now()), others by the edge round trip (server-side fallback).",
+  "timing.simulated": "simulated",
+  "timing.simulated.hint":
+    "Demo solver or virtual cluster: the durations are modelled, not measured.",
+  "timing.work-model": "work model",
+  "timing.work-model.hint":
+    "Not a clock reading: node-steps measured in the run × a calibrated per-kernel constant. Ratios of such times (speedups, efficiency) are ratios of modelled work, not of seconds.",
   "common.computed": "computed",
   "common.reported": "Reported in thesis (reference only)",
   "common.notFound": "Not found",

@@ -2,10 +2,12 @@ import type { IterationRow } from "@ams/core";
 import { useMemo } from "react";
 import { ChartCard } from "../../charts/ChartCard.tsx";
 import { useChartTheme } from "../../charts/theme.ts";
+import type { DictKey } from "../../i18n/dict.ts";
 import { useI18n } from "../../i18n/index.tsx";
 import { Badge } from "../../ui/Badge.tsx";
 import type { Column } from "../../ui/DataTable.tsx";
 import { SelectField } from "../../ui/Select.tsx";
+import { TimingBadge } from "../../ui/TimingBadge.tsx";
 import {
   type ChartLabels,
   cellOf,
@@ -87,15 +89,27 @@ export function DynamicsChart({
   );
 }
 
+/** The note under the Д3 chart: where the plotted times come from. */
+const TIME_NOTE = {
+  "edge-roundtrip": "run.timeNote.edgeRoundtrip",
+  browser: "run.timeNote",
+  node: "run.timeNote",
+  mixed: "run.timeNote.mixed",
+  simulated: "run.timeNote.simulated",
+  "work-model": "timing.work-model.hint",
+  untimed: "run.timeNote.untimed",
+} as const satisfies Record<ClockSource, DictKey>;
+
 /**
- * Error and time (thesis Д3). Time is only plotted when its clock is real (browser pool) or labelled simulated; an
- * edge run's time is not measurable in a Worker, so the right axis shows the work (mesh nodes) instead.
+ * Error and time (thesis Д3). Time is plotted with its source labelled (`edge-roundtrip` includes dispatch overhead,
+ * `simulated` is modelled); only a run stored without any timing label (`untimed`: a frozen Worker clock) shows the
+ * work (mesh nodes) on the right axis instead.
  */
 export function ErrorTimeChart({ rows, clock }: Pick<Props, "rows"> & { clock: ClockSource }) {
   const { t, fmt } = useI18n();
   const theme = useChartTheme();
   const L = useLabels();
-  const work = clock === "edge";
+  const work = clock === "untimed";
   const option = useMemo(
     () => (rows.length ? errorTimeOption(theme, rows, L, fmt, work ? "work" : "time") : null),
     [theme, rows, L, fmt, work],
@@ -134,13 +148,8 @@ export function ErrorTimeChart({ rows, clock }: Pick<Props, "rows"> & { clock: C
       option={option}
       testId="chart-error-time"
       table={{ columns: cols, rows, getKey: (r) => r.iteration }}
-      footer={
-        clock === "edge"
-          ? t("run.timeNote.edge")
-          : clock === "simulated"
-            ? t("run.timeNote.simulated")
-            : t("run.timeNote")
-      }
+      actions={<TimingBadge source={clock} testId="chart-timing-badge" />}
+      footer={t(TIME_NOTE[clock])}
       empty={t("run.chart.waiting")}
     />
   );
