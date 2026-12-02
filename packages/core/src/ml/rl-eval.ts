@@ -167,39 +167,47 @@ export interface TaskScore {
 /** Cost is normalised by the *production* reference, as in training (`RolloutController`). */
 const costNorm = (env: EnvConfig): number => (PRODUCTION_ENV.referenceNodes + 1) * env.steps;
 
-/** Runs one adaptive P3 solve with `controller` (undefined = the built-in heuristic) and scores it. */
-export function scoreController(
-  pt: PreparedTask,
-  controller: DxController | undefined,
-  reward: RewardWeights = DEFAULT_REWARD,
-): TaskScore {
-  const { ref, spec, env } = pt;
+/** Collects the time-averaged relative L2 error of a P3 run against the reference snapshots. */
+function snapshotIntegrator(pt: PreparedTask): {
+  hooks: {
+    snapshots: number[];
+    onSnapshot: (t: number, x: Float64Array, u: Float64Array) => void;
+  };
+  timeAvg: () => number;
+} {
+  const { ref, spec } = pt;
   const T = spec.params.T;
   let j = 0;
-  let timeAvg = 0;
+  let acc = 0;
   let prevT = 0;
-  const result = runP3(
-    spec,
-    "adaptive",
-    {},
-    {
-      ...(controller ? { controller } : {}),
+  return {
+    hooks: {
       snapshots: ref.times.slice(0, -1),
       onSnapshot: (t, x, u) => {
         const uRef = ref.u[j];
         if (uRef) {
           const onRef = interpOnto(x, u, ref.x);
           let s = 0;
-          for (let i = 0; i < onRef.length; i++)
+          for (let i = 0; i < onRef.length; i++) {
             s += ((onRef[i] as number) - (uRef[i] as number)) ** 2;
-          const rel = Math.sqrt(s / Math.max(ref.norm2[j] as number, 1e-300));
-          timeAvg += ((t - prevT) / T) * rel;
+          }
+          acc += ((t - prevT) / T) * Math.sqrt(s / Math.max(ref.norm2[j] as number, 1e-300));
         }
         prevT = t;
         j++;
       },
     },
-  );
+    timeAvg: () => acc,
+  };
+}
+
+function scoreResult(
+  pt: PreparedTask,
+  result: ReturnType<typeof runP3>,
+  timeAvg: number,
+  reward: RewardWeights,
+): TaskScore {
+  const { ref, env } = pt;
   const series = result.series.find((s) => s.name === P3_FINAL_SERIES);
   if (!series) throw new Error("P3 result without final profile");
   const refFinal = ref.u[ref.u.length - 1] as Float64Array;
@@ -218,27 +226,27 @@ export function scoreController(
   };
 }
 
+/** Runs one adaptive P3 solve with `controller` (undefined = the built-in heuristic) and scores it. */
+export function scoreController(
+  pt: PreparedTask,
+  controller: DxController | undefined,
+  reward: RewardWeights = DEFAULT_REWARD,
+): TaskScore {
+  const integ = snapshotIntegrator(pt);
+  const result = runP3(
+    pt.spec,
+    "adaptive",
+    {},
+    { ...(controller ? { controller } : {}), ...integ.hooks },
+  );
+  return scoreResult(pt, result, integ.timeAvg(), reward);
+}
+
 /** Score of the uniform coarse mesh (a floor for every report). */
 export function scoreCoarse(pt: PreparedTask, reward: RewardWeights = DEFAULT_REWARD): TaskScore {
-  const { ref, spec, env } = pt;
-  const result = runP3(spec, "coarse", {});
-  const series = result.series.find((s) => s.name === P3_FINAL_SERIES);
-  if (!series) throw new Error("P3 result without final profile");
-  const refFinal = ref.u[ref.u.length - 1] as Float64Array;
-  const e = fieldErrors(interpOnto(series.x, series.y, ref.x), refFinal);
-  const nodeSteps = result.scalars.nodeSteps as number;
-  const cost = nodeSteps / costNorm(env);
-  const l2 = e.relativeL2;
-  const r = -(reward.alpha * l2 + reward.beta * cost);
-  return {
-    reward: r,
-    rewardTimeAvg: r,
-    l2Percent: l2 * 100,
-    l2TimeAvgPercent: l2 * 100,
-    cost,
-    nodeStepRatio: cost > 0 ? 1 / cost : 0,
-    meanNodes: nodeSteps / Math.max(1, result.scalars.Nt as number),
-  };
+  const integ = snapshotIntegrator(pt);
+  const result = runP3(pt.spec, "coarse", {}, integ.hooks);
+  return scoreResult(pt, result, integ.timeAvg(), reward);
 }
 
 // ───────────────────────────── reports ─────────────────────────────

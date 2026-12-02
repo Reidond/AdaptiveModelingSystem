@@ -58,7 +58,8 @@ export function actorController(
     kind: "rl-policy",
     name: "checkpoint",
     networks: { actor: packNetwork(mlp) },
-    preprocessing: { extra: { residualMargin: margin } },
+    // `env` makes the guard of `PPOPolicyController` (trained geometry) apply exactly as it does to the shipped model.
+    preprocessing: { extra: { residualMargin: margin, env: cfg.env } },
     training: {
       seed: 0,
       profile: "checkpoint",

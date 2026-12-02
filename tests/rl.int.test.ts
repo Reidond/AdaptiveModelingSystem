@@ -76,6 +76,19 @@ describe("ams rl-eval — held-out evaluation harness", () => {
     }
   });
 
+  it("integrates the error over time for every controller, the coarse mesh included", () => {
+    for (const c of [...validation.controllers, validation.coarse]) {
+      // reward is scored at t = T, rewardTimeAvg with the time-averaged error (different quantities)
+      const differs = c.perTask.some(
+        (row: Json) => Math.abs(row.l2TimeAvgPercent - row.l2Percent) > 1e-9,
+      );
+      expect(differs, c.id).toBe(true);
+      for (const row of c.perTask) {
+        expect(row.rewardTimeAvg).toBeCloseTo(-(row.l2TimeAvgPercent / 100 + 0.1 * row.cost), 9);
+      }
+    }
+  });
+
   it("pairs every controller with the heuristic baseline", () => {
     const [heuristic, oracle] = validation.controllers;
     expect(heuristic.vsHeuristic).toBeUndefined();
@@ -268,6 +281,28 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
     const sel = plain.preprocessing.extra.heldOut.selected;
     expect(sel.validationReward).toBeGreaterThanOrEqual(cps[0].reward - 1e-12);
     expect(plain.training.metrics.heldOutTasks).toBe(2);
+  });
+
+  it("scores checkpoints with the training geometry guard: a policy trained on another mesh depth is the heuristic", () => {
+    const dir = path.join(out, "levels2");
+    const r = amsJson([
+      "train",
+      "ppo",
+      "--profile",
+      "smoke",
+      "--seed",
+      "5",
+      "--out",
+      dir,
+      "--config",
+      '{"env":{"levels":2},"teacher":{"rounds":1,"tasksPerRound":2},"iterations":1,"criticWarmupIterations":1,"warmStart":{"tasks":3,"epochs":4},"validation":{"tasks":2,"every":1},"testTasks":2,"residualMargins":[]}',
+    ]);
+    // The policy never acts on a mesh of another depth, so every checkpoint (and the held-out
+    // report) is exactly the heuristic: the evaluation describes the controller that is shipped.
+    for (const c of r.checkpoints) expect(Math.abs(c.delta)).toBeLessThan(1e-12);
+    expect(Math.abs(r.heldOut.reward.delta.mean)).toBeLessThan(1e-12);
+    const m = JSON.parse(readFileSync(path.join(dir, "policy.json"), "utf8"));
+    expect(m.preprocessing.extra.env.levels).toBe(2);
   });
 
   it("falls back to the heuristic for a corrupted policy in `ams rl-eval`", () => {

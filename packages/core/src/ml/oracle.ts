@@ -24,7 +24,7 @@ import {
   HeuristicDxController,
   type MeshState,
 } from "../solvers/controller.ts";
-import { type EnvConfig, type Reference, snapshotIndex } from "./ppo-env.ts";
+import type { EnvConfig, Reference } from "./ppo-env.ts";
 
 export interface OracleConfig {
   signal: "rep" | "err" | "both";
@@ -84,9 +84,12 @@ export class OracleDxController implements DxController {
     const out: CellAction[] = new Array(n).fill("keep");
     const nodeU = state.nodeU;
     if (n === 0 || !nodeU) return out;
+    // Snapshot k holds the reference at the (k+1)-th re-mesh time; index −1 is the initial condition,
+    // which the initial adaptation at t = 0 needs. The look-ahead is applied before clamping.
     const nSnap = ref.u.length;
-    const now = Math.max(0, Math.min(nSnap - 1, snapshotIndex(ref, state.t, this.env.remeshEvery)));
-    const next = Math.max(0, Math.min(nSnap - 1, now + cfg.lookahead));
+    const at = Math.round(state.t / (this.env.remeshEvery * ref.dt)) - 1;
+    const now = Math.max(-1, Math.min(nSnap - 1, at));
+    const next = Math.max(-1, Math.min(nSnap - 1, at + cfg.lookahead));
     const h = (ref.x[1] as number) - (ref.x[0] as number);
     const x0 = ref.x[0] as number;
     const idx = (x: number): number => Math.round((x - x0) / h);
@@ -99,10 +102,10 @@ export class OracleDxController implements DxController {
     }
     const rep = this.rep;
     const err = this.err;
-    const uNext = ref.u[next] as Float64Array;
-    const uNow = ref.u[now] as Float64Array;
-    const normNext = Math.max(ref.norm2[next] as number, 1e-300);
-    const normNow = Math.max(ref.norm2[now] as number, 1e-300);
+    const uNext = (next < 0 ? ref.u0 : ref.u[next]) as Float64Array;
+    const uNow = (now < 0 ? ref.u0 : ref.u[now]) as Float64Array;
+    const normNext = Math.max(next < 0 ? ref.norm2_0 : (ref.norm2[next] as number), 1e-300);
+    const normNow = Math.max(now < 0 ? ref.norm2_0 : (ref.norm2[now] as number), 1e-300);
     for (let i = 0; i < n; i++) {
       const c = cells[i] as CellState;
       const a = idx(c.x0);

@@ -18,7 +18,7 @@ import { fieldErrors } from "../metrics/index.ts";
 import { type ProblemSpecOf, ProblemSpecSchema } from "../problems.ts";
 import type { CellAction, DxController, MeshState } from "../solvers/controller.ts";
 import { HeuristicDxController } from "../solvers/controller.ts";
-import { compareP3, P3_FINAL_SERIES, runP3 } from "../solvers/p3.ts";
+import { compareP3, P3_FINAL_SERIES, p3Pulse, runP3 } from "../solvers/p3.ts";
 import { decodeF32, encodeF32 } from "./codec.ts";
 import type { Mlp } from "./mlp.ts";
 import { POLICY_ACTIONS, POLICY_FEATURES, policyFeatures, softmax3 } from "./policy.ts";
@@ -119,6 +119,9 @@ export interface Reference {
   u: Float64Array[];
   /** Σ u² at each snapshot (for the relative L2 norm). */
   norm2: number[];
+  /** The initial condition on the reference nodes (the state at t = 0, which has no snapshot) and its Σ u². */
+  u0: Float64Array;
+  norm2_0: number;
   /** Total node-steps of the reference run. */
   nodeSteps: number;
   dt: number;
@@ -148,7 +151,14 @@ export function computeReference(spec: ProblemSpecOf<"P3">, env: EnvConfig): Ref
       },
     },
   );
-  return { x, times, u, norm2, nodeSteps: result.scalars.nodeSteps as number, dt };
+  // t = 0: the analytic pulse with homogeneous Dirichlet ends (as the solver initialises it).
+  const u0 = new Float64Array(x.length);
+  let norm2_0 = 0;
+  for (let i = 1; i < x.length - 1; i++) {
+    u0[i] = p3Pulse(p, x[i] as number);
+    norm2_0 += (u0[i] as number) ** 2;
+  }
+  return { x, times, u, norm2, u0, norm2_0, nodeSteps: result.scalars.nodeSteps as number, dt };
 }
 
 /** Index of the snapshot belonging to time `t` (decisions happen at multiples of `every·dt`). */
