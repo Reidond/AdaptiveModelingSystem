@@ -104,10 +104,12 @@ and your priorities; the system analyses it (features **X**, integral complexity
 Workers and — when the error or the time leaves the admissible region — corrects the strategy (E → S′) or a single
 sub-domain (E → U′). Every run is stored in the knowledge base.
 
-At the top: the product name, the **UA / EN** language switch and the light/dark theme switch; below it the
-navigation: **Dashboard · New task · Experiments · Knowledge base · ML/RL · About**. Language and theme are
-remembered in the browser. The footer shows the version and the live state of the Worker, D1, R2 and the Durable
-Object (`/api/health`).
+At the top: the product name, the **UA / EN** language switch, the **system status** button and the light/dark
+theme switch; below it the navigation: **Dashboard · New task · Experiments · Knowledge base · ML/RL · About**.
+Language and theme are remembered in the browser. The status button carries one dot (green: everything works,
+red: a service or the API fails, pulsing grey: checking); it opens a card with the version, build and mode and the
+live state of D1, R2 and the Durable Object with their latency (`/api/health`, refreshed when the card opens and
+every 30 s). Esc closes the card.
 
 ### Quick start (2 minutes)
 

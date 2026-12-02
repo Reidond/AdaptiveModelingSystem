@@ -101,7 +101,7 @@ test.describe("axe: no serious or critical violations", () => {
         for (const route of routes) {
           await page.goto(route);
           await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-          await expect(page.getByTestId("binding-db")).not.toHaveAttribute(
+          await expect(page.getByTestId("status-trigger")).not.toHaveAttribute(
             "data-status",
             "loading",
           );
@@ -114,6 +114,35 @@ test.describe("axe: no serious or critical violations", () => {
         }
       });
     }
+  }
+
+  for (const scheme of ["light", "dark"] as const) {
+    for (const lang of ["uk", "en"] as const) {
+      test(`system status card open (${scheme}, ${lang})`, async ({ page }) => {
+        await prefer(page, lang, scheme);
+        await page.goto("/about");
+        const trigger = page.getByTestId("status-trigger");
+        await expect(trigger).not.toHaveAttribute("data-status", "loading");
+        await trigger.click();
+        await expect(page.getByTestId("status-popover")).toBeVisible();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await expectNoSeriousViolations(page, `status card (${scheme}, ${lang})`);
+      });
+    }
+
+    test(`system status card open with a failing API (${scheme}, uk)`, async ({ page }) => {
+      await prefer(page, "uk", scheme);
+      // The error state has its own colours (red dots, error text): audit them too. Read-only, nothing is changed.
+      await page.route("**/api/health", (route) =>
+        route.fulfill({ status: 500, json: { error: { code: "x", message: "down" } } }),
+      );
+      await page.goto("/about");
+      const trigger = page.getByTestId("status-trigger");
+      await expect(trigger).toHaveAttribute("data-status", "error");
+      await trigger.click();
+      await expect(page.getByTestId("status-summary")).toContainText("API недоступне");
+      await expectNoSeriousViolations(page, `status card, API down (${scheme})`);
+    });
   }
 
   test("every tab of the run page (uk)", async ({ page, request }) => {
@@ -139,6 +168,35 @@ test.describe("keyboard", () => {
     await expect(skip).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.locator("main#main")).toBeFocused();
+  });
+
+  test("status card: Tab reaches the trigger (with a focus ring), Enter opens it, Esc closes it and focus returns", async ({
+    page,
+  }) => {
+    await page.goto("/about");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const trigger = page.getByTestId("status-trigger");
+    await expect(trigger).not.toHaveAttribute("data-status", "loading");
+
+    let reached = false;
+    for (let i = 0; i < 8 && !reached; i++) {
+      await page.keyboard.press("Tab");
+      reached = await trigger.evaluate((n) => n === document.activeElement);
+    }
+    expect(reached, "the status trigger is reachable by Tab").toBe(true);
+    expect(await hasFocusIndicator(trigger), "focus ring on the status trigger").toBe(true);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await page.keyboard.press("Enter");
+    const card = page.getByTestId("status-popover");
+    await expect(card).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("dialog")).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(card).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
   test("navigation: Tab walks the links in reading order, each with a focus ring; Enter follows a link", async ({

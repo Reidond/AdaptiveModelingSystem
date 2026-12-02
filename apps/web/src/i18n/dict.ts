@@ -4,7 +4,7 @@
  * component: add a key to the dictionary module of the feature.
  *
  * The dictionary is split per feature (`dicts/*.ts`, each exporting `uk` and `en`; keys prefixed by the
- * module). Only `shell` (navigation, shared words, chart/status labels, footer) ships in the initial
+ * module). Only `shell` (navigation, shared words, chart/status labels, system status) ships in the initial
  * bundle; every other module is its own chunk, loaded together with the pages that use it
  * (`App.tsx` → `page(…, dicts)`), which keeps the initial route small. Because the keys are typed
  * across all modules, a page that uses a key from a module it did not register still compiles — a

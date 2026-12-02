@@ -177,7 +177,7 @@ test.describe("the CSP does not break the pages", () => {
       for (const path of paths) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 }), path).toBeVisible();
-        await expect(page.getByTestId("binding-db"), path).not.toHaveAttribute(
+        await expect(page.getByTestId("status-trigger"), path).not.toHaveAttribute(
           "data-status",
           "loading",
         );
