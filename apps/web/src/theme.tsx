@@ -20,6 +20,20 @@ function initialTheme(): Theme {
   return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+/**
+ * A theme flip changes colour, background, border and shadow on nearly every element at once; with
+ * their transitions running it smears instead of snapping. Turn transitions off for the swap, force a
+ * reflow so the new colours commit while the override applies, and restore them after the paint.
+ */
+function suppressTransitions(apply: () => void): void {
+  const style = document.createElement("style");
+  style.append(document.createTextNode("*,*::before,*::after{transition:none !important}"));
+  document.head.append(style);
+  apply();
+  void document.body.offsetHeight; // forces a synchronous style flush
+  requestAnimationFrame(() => requestAnimationFrame(() => style.remove()));
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(initialTheme);
 
@@ -30,6 +44,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const toggle = useCallback(() => {
     setTheme((prev) => {
       const next: Theme = prev === "dark" ? "light" : "dark";
+      // Apply the class right away: charts read the CSS variables while re-rendering (child effects
+      // run before this provider's effect).
+      suppressTransitions(() => {
+        document.documentElement.classList.toggle("dark", next === "dark");
+      });
       try {
         localStorage.setItem(STORAGE_KEY, next);
       } catch {

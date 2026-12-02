@@ -2,6 +2,20 @@
  * Wire types shared by the Worker (producer) and the SPA (consumer).
  * Type-only: no runtime code, no platform globals.
  */
+import type {
+  ComplexityMatrix,
+  EfficiencyVector,
+  ExperimentResult,
+  IterationRow,
+  KnowledgeRecord,
+  Localized,
+  MethodId,
+  ProblemId,
+  ProblemSpec,
+  Strategy,
+  StrategyTier,
+  TaskFeatures,
+} from "@ams/core";
 
 /** Stable error body for every non-2xx JSON response. */
 export interface ApiErrorBody {
@@ -195,4 +209,259 @@ export interface BrowserTaskResult {
   /** `browser-cpu#<worker index>`. */
   resource?: string;
   error?: string;
+}
+
+// ───────────────────────────── M4: response shapes consumed by the UI ─────────────────────────────
+
+/** `GET /api/runs`. */
+export interface RunListResponse {
+  runs: RunListItem[];
+  next: number | null;
+}
+
+/** Strategy card of a run (`summary.strategy`, also present while the run is live). */
+export interface RunStrategySummary {
+  method: MethodId;
+  h: number;
+  tau: number | null;
+  epsilon?: number;
+  level: string;
+  tier?: StrategyTier;
+  subtasks: number;
+  resources: { id: string; units: number }[];
+  threads: number;
+  schedulerMode?: string;
+}
+
+/** `GET /api/runs/:id`. */
+export interface RunDetail {
+  id: string;
+  taskId: string;
+  problem: ProblemId;
+  title: string | null;
+  status: RunState;
+  outcome: string | null;
+  execution: ExecutionMode;
+  solver: SolverMode;
+  simulated: boolean;
+  options: RunOptions | null;
+  currentIteration: number;
+  maxIterations: number | null;
+  error: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  task: {
+    spec: ProblemSpec | null;
+    features: TaskFeatures | null;
+    complexity: number | null;
+    tier: StrategyTier | null;
+  };
+  strategy: RunStrategySummary | null;
+  efficiency: EfficiencyVector | null;
+  summary: {
+    live?: boolean;
+    task?: {
+      problem: ProblemId;
+      dimension: number;
+      meshNodes: number;
+      nonlinearity: number;
+      coupling: number;
+      heterogeneity: number;
+      complexity: number;
+      tier: StrategyTier;
+    };
+    strategy?: RunStrategySummary | null;
+    results?: {
+      error: number | null;
+      timeMs: number | null;
+      converged?: boolean;
+      cpuPercent?: number | null;
+      gpuPercent?: number | null;
+      memoryPercent?: number | null;
+      status?: string;
+    } | null;
+    strategySwitches?: number;
+    kb?: { neighbours: number; stored: string | null };
+    blobs?: Record<string, number>;
+  } | null;
+  links: Record<"self" | "iterations" | "events" | "result" | "cancel" | "ws", string>;
+}
+
+/** `GET /api/runs/:id/iterations`. */
+export interface IterationsResponse {
+  runId: string;
+  status: RunState;
+  iterations: IterationRow[];
+}
+
+/** `GET /api/runs/:id/result`. */
+export interface RunResultResponse {
+  id: string;
+  problem: ProblemId;
+  status: RunState;
+  outcome: string | null;
+  error: string | null;
+  simulated: boolean;
+  solver: SolverMode;
+  result: { scalars: Record<string, number>; wallTimeMs: number } | null;
+  efficiency: EfficiencyVector | null;
+  blobs: { name: string; bytes: number; key: string; url: string }[];
+}
+
+/** `POST /api/runs` → 202. */
+export interface RunCreated {
+  id: string;
+  status: RunState;
+  problem: ProblemId;
+  complexity: number;
+  tier: StrategyTier;
+  options: RunOptions;
+  links: RunDetail["links"];
+}
+
+/** Resource inventory entry of `/api/analyze`. */
+export interface ResourceView {
+  id: string;
+  kind: string;
+  capacity: number;
+  available: boolean;
+  simulated: boolean;
+  note?: string;
+}
+
+/** A candidate strategy with its score and rejection reasons (`/api/decide`). */
+export interface CandidateView {
+  id: string;
+  selected: boolean;
+  admissible: boolean;
+  source: string;
+  method: MethodId;
+  h: number | null;
+  tau: number | null;
+  level: string;
+  resources: { id: string; units: number; available: boolean }[];
+  forecast: { error: number; timeMs: number; memoryMB: number; nodes: number; source: string };
+  requiredUnits: number;
+  effectiveUnits: number;
+  subtasks: number;
+  criteria: { accuracy: number; time: number; resources: number; method: number; prior: number };
+  Q: number;
+  rejections: string[];
+}
+
+/** `POST /api/analyze`. */
+export interface AnalyzeResponse {
+  problem: ProblemId;
+  title: string | null;
+  tolerance: number;
+  timeBudgetMs: number;
+  features: TaskFeatures;
+  complexity: {
+    value: number;
+    raw: number;
+    normalized: Record<string, number>;
+    contributions: Record<string, number>;
+    formula: string;
+  };
+  tier: StrategyTier;
+  strategy: string;
+  thresholds: { C1: number; C2: number };
+  resources: ResourceView[];
+  executable: boolean;
+  reason?: string;
+  selected: { method: MethodId; level: string; h: number | null; source: string } | null;
+  complexityMatrix: ComplexityMatrix | null;
+  decomposition: {
+    level: string;
+    split: number[];
+    subtasks: number;
+    meshNodes: number;
+    subdomains: {
+      id: string;
+      bounds: [number, number][];
+      local: number;
+      h: number;
+      tau: number | null;
+      method: MethodId;
+      nodes: number;
+      cost: number;
+      color: 0 | 1;
+    }[];
+  } | null;
+  neighbours: {
+    id: string;
+    distance: number;
+    problem: ProblemId;
+    complexity: number;
+    method: MethodId;
+    level: string;
+    error: number;
+    timeMs: number;
+    admissible: boolean;
+  }[];
+}
+
+/** `POST /api/decide`. */
+export interface DecideResponse {
+  problem: ProblemId;
+  tier: StrategyTier;
+  complexity: number;
+  objectives: { alpha: number; beta: number; gamma: number };
+  criteriaWeights: Record<string, number>;
+  counts: { total: number; admissible: number };
+  relaxed: boolean;
+  rl: unknown;
+  methodScores: { method: MethodId; A: number; T: number; R: number; S: number; F: number }[];
+  selected: CandidateView | null;
+  strategy: Strategy | null;
+  decision: { score: number | null; rationale: string[]; plan: unknown } | null;
+  decomposition: { level: string; split: number[]; subtasks: number; meshNodes: number } | null;
+  candidates: CandidateView[];
+  candidatesTotal: number;
+}
+
+/** `GET /api/kb`. */
+export interface KbListResponse {
+  records: KnowledgeRecord[];
+  total: number;
+  nextCursor: string | null;
+}
+
+/** `GET /api/kb/:id`. */
+export interface KbRecordResponse {
+  record: KnowledgeRecord;
+  runId: string | null;
+  vector: number[];
+}
+
+/** `POST /api/kb/neighbours`. */
+export interface KbNeighboursResponse {
+  query: { problem: ProblemId | null; features: TaskFeatures };
+  count: number;
+  neighbours: { distance: number; record: KnowledgeRecord }[];
+  metric: string;
+}
+
+/** `GET /api/experiments`. */
+export interface ExperimentIndexResponse {
+  codeVersion: string;
+  experiments: {
+    id: string;
+    title: Localized;
+    url: string;
+    cached: boolean;
+    cachedAt: number | null;
+    computeMs: number | null;
+  }[];
+}
+
+/** `GET /api/experiments/:id` (an `ExperimentResult` plus cache info). */
+export type ExperimentResponse = ExperimentResult & {
+  cache: { hit: boolean; key: string; cachedAt?: number; computeMs?: number; refreshed?: boolean };
+};
+
+/** `GET /api/models`. */
+export interface ModelsListResponse {
+  models: ModelSummary[];
 }

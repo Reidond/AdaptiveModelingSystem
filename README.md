@@ -7,6 +7,7 @@ strategy selection, parallel execution and a knowledge base — on Cloudflare.
 - What it does: [`docs/SPEC.md`](docs/SPEC.md)
 - How it is built and milestones: [`docs/PLAN.md`](docs/PLAN.md)
 - Runs API, coordinator, execution, limits (M3a): [`docs/PLATFORM.md`](docs/PLATFORM.md)
+- User interface, screens, live runs, polish (M4): [`docs/UI.md`](docs/UI.md)
 - Deviations from the thesis: [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md)
 - Thesis text: [`docs/thesis/thesis.md`](docs/thesis/thesis.md)
 

@@ -15,6 +15,10 @@ export default defineConfig({
   testMatch: "**/*.spec.ts",
   outputDir: path.join(root, "test-results"),
   fullyParallel: true,
+  // The dev server (one workerd) shares its CPU with runs, experiments and page loads of parallel
+  // specs: waits are generous (conditions, never timing assertions).
+  timeout: 90_000,
+  expect: { timeout: 20_000 },
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI

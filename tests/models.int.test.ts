@@ -68,6 +68,7 @@ describe("model registry (public)", () => {
     expect(res.status).toBe(200);
     const bundled = json.models.filter((m: Json) => m.source === "bundled");
     expect(bundled.map((m: Json) => m.kind).sort()).toEqual([
+      "depth-sweep",
       "mlp-predictor",
       "rl-policy",
       "scheduler-cost",
@@ -83,6 +84,15 @@ describe("model registry (public)", () => {
     expect(json.metrics.cellDecisions).toBeGreaterThan(0);
     expect((await call("GET", "/api/models/nope")).res.status).toBe(404);
     expect((await call("GET", "/api/training/does-not-exist")).res.status).toBe(404);
+  });
+
+  it("serves the bundled depth sweep (fig 4.5) like a trained one: bestDepth metric and a testLoss curve", async () => {
+    const { res, json } = await call("GET", "/api/models/bundled:depth-sweep");
+    expect(res.status).toBe(200);
+    expect(json.kind).toBe("depth-sweep");
+    expect(json.metrics.bestDepth).toBeGreaterThanOrEqual(1);
+    expect(json.curves.testLoss.length).toBeGreaterThanOrEqual(2);
+    expect(json.curves.testLoss.every((x: number) => Number.isFinite(x) && x > 0)).toBe(true);
   });
 
   it("runs ML Predictor inference inside the Worker (/api/models/predict)", async () => {
