@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<title>AMS adaptive mesh solution mark</title>
+<style>.frame{stroke:#6ea3f5}.curve{stroke:#e6eaf0}.node{fill:#6ea3f5}</style>
+<rect class="frame" x="6" y="6" width="52" height="52" fill="none" stroke-width="4.3"/>
+<path class="frame" d="M6 34H58 M32 6V27" fill="none" stroke-width="2.8"/>
+<path class="curve" d="M 6 42 C 20 42 27 25 39 25 C 48 25 50 39 58 42" fill="none" stroke-width="3.2"/>
+<circle class="node" cx="24" cy="34.05" r="3"/>
+<circle class="node" cx="39" cy="25" r="3"/>
+<circle class="node" cx="49.8" cy="34.1" r="3"/>
+</svg>

@@ -1,5 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <title>AMS</title>
-  <rect width="32" height="32" rx="7" fill="#1f5fbf"/>
-  <path d="M5 22c4 0 4-12 8-12s4 12 8 12 3-8 6-8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<title>AMS adaptive mesh solution mark</title>
+<style>.frame{stroke:#1f5fbf}.curve{stroke:#6ea3f5}.node{fill:#1f5fbf}@media (prefers-color-scheme: dark){.frame{stroke:#6ea3f5}.curve{stroke:#e6eaf0}.node{fill:#6ea3f5}}</style>
+<rect class="frame" x="6" y="6" width="52" height="52" fill="none" stroke-width="4.3"/>
+
+<path class="curve" d="M 6 42 C 20 42 27 25 39 25 C 48 25 50 39 58 42" fill="none" stroke-width="4.5"/>
+<circle class="node" cx="24" cy="34.05" r="3"/>
+<circle class="node" cx="39" cy="25" r="3"/>
+
 </svg>
