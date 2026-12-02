@@ -2,6 +2,7 @@ import { NavLink } from "react-router";
 import type { DictKey } from "../i18n/dict.ts";
 import { useI18n } from "../i18n/index.tsx";
 import { useTheme } from "../theme.tsx";
+import { Logo } from "./Logo.tsx";
 
 const NAV: { to: string; key: DictKey; end?: boolean }[] = [
   { to: "/", key: "nav.dashboard", end: true },
@@ -94,10 +95,9 @@ export function Header() {
   return (
     <header className="border-b border-line bg-surface">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
-        <NavLink to="/" className="group flex min-w-0 items-center gap-3 no-underline">
-          <span className="grid h-9 min-w-9 shrink-0 place-items-center rounded-lg bg-accent px-1.5 text-sm font-bold tracking-tight text-accent-fg">
-            {t("app.short")}
-          </span>
+        <NavLink to="/" className="group flex min-w-0 items-center gap-2.5 no-underline">
+          {/* The mark's frame sits 2px inside its box: -ml-0.5 puts the frame's edge on the page's left edge. */}
+          <Logo className="-ml-0.5 size-9 shrink-0" />
           <span className="min-w-0 text-[15px] font-semibold leading-snug text-fg sm:text-base">
             {t("app.name")}
           </span>
