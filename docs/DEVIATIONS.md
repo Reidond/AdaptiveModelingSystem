@@ -32,6 +32,15 @@ One bullet per deviation: what differs, why.
 - **Timing.** Wall times are medians of repeated runs of JavaScript in Node, in milliseconds, not the thesis' Python seconds; only ratios are comparable. For tiny problems (P1/P2) the adaptive run is dominated by re-meshing overhead and is not faster than uniform even when it needs 40–75 % fewer node-steps; the `nodeSteps` column is the hardware-independent cost measure.
 - **Additive M1 schema changes** (defaults keep M1 behaviour): P1 `adaptive.{splitThreshold,mergeThreshold,remeshEvery}`; P2 `dt`, `scheme`, `remeshEvery`; P3 `kScale`, `steps`, `pulse`, `noise`, `uniformNodes`, `adaptive`; P4 `courant`, `adaptive`; P5 `layers[].k`, `kSubstrate`, `adaptive`, `referenceSamples`.
 
+## M4 — user interface
+
+- **Result visualisations are recomputed in the browser.** The aggregated result of a run keeps scalars only (series/fields are dropped by the Result Aggregator and by the compact browser-pool payload), so the run page's "Result" tab re-solves the run's spec in a Web Worker (`runtime/viz.worker.ts`, the production `@ams/core` solvers; the adaptive variant plus the reference/uniform one where useful) and says so on the page. The charts therefore show the problem's adaptive solution, not the byte-identical subdomain trajectories of that run.
+- **Decomposition per iteration is stored on the iteration row** (`IterationRow.decomposition`: subdomain ids, bounds, local complexity ℓ, h, method, nodes, cost) — the one change to `@ams/core`/D1 rows in M4 — so the Д2 heatmap shows the subdomain grid of any iteration.
+- **`GET /api/meta/fixtures`** exposes the named task fixtures (the thesis dashboard example) for the one-click demo run; the demo uses the labelled-simulated demo solver.
+- **UI technology.** UI SDK (`@ui-sdk/react`, beta, Apache-2.0) supplies the interactive primitives and ECharts all plots; thesis screens were matched in spirit, not pixel-for-pixel (Streamlit/matplotlib → React/ECharts).
+- **Iterations are numbered from 1 in the UI** (like the thesis figures); the API rows are 0-based.
+- **Dashboard "Збіжність" / convergence** is shown as the criterion `error ≤ ε` plus the ratio error/ε, not the single number 0.9768 of the thesis figure (its definition is not given); "Пам'ять, %" is shown once the run finished (it needs the resource memory limit) and the memory in MB while running.
+
 ## M3b — ML/RL on Cloudflare
 
 - **Time target of the ML Predictor is a work model, not a wall clock.** The Workers clock does not advance during CPU work, so solver wall times cannot be measured inside the training Workflow. `timeMs = nodeSteps·c + c₀` with `c` calibrated against measured Node wall times (diffusion uniform 1.6·10⁻⁵ ms, adaptive 2.5·10⁻⁵ ms, wave 6·10⁻⁶ / 3.7·10⁻⁵ ms per node-step; `WORK_MS` in `ml/datasets.ts`). Error and node counts are measured from real solver runs (P1–P4). The depth sweep reports training cost as MACs (`trainMacs`); `trainMs` is filled only where a clock exists (CLI).

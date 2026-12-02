@@ -7,15 +7,15 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md";
 
 const BASE =
-  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium no-underline transition-[background-color,color,box-shadow,transform,opacity] duration-150 ease-out-strong active:scale-[0.97] motion-reduce:transform-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-disabled:active:scale-100 data-pending:cursor-progress";
+  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium no-underline transition-[background-color,color,box-shadow,transform,opacity] duration-150 ease-out-strong active:scale-[0.96] motion-reduce:transform-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-disabled:active:scale-100 data-pending:cursor-progress";
 
 const VARIANT: Record<ButtonVariant, string> = {
   primary:
     "bg-accent text-accent-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:brightness-110 data-disabled:hover:brightness-100",
   secondary:
-    "border border-line-strong bg-surface text-fg shadow-sm hover:bg-sunken data-disabled:hover:bg-surface",
+    "bg-raised text-fg shadow-card hover:bg-sunken hover:shadow-card-hover data-disabled:hover:bg-raised",
   ghost: "text-muted hover:bg-sunken hover:text-fg",
-  danger: "border border-bad/40 bg-bad-soft text-bad hover:border-bad/70",
+  danger: "bg-bad-soft text-bad shadow-[0_0_0_1px_color-mix(in_srgb,var(--bad)_40%,transparent)] hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--bad)_70%,transparent)]",
 };
 
 const SIZE: Record<ButtonSize, string> = {

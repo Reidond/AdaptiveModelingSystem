@@ -127,14 +127,17 @@ test.describe("footer", () => {
 });
 
 test.describe("new task", () => {
-  test("lists the catalog and validates a default spec on the server", async ({ page }) => {
+  test("lists the catalog and previews a default spec validated on the server", async ({
+    page,
+  }) => {
     await page.goto("/new");
-    const radios = page.getByRole("radio");
+    const radios = page.getByTestId("problem-picker").getByRole("radio");
     await expect(radios).toHaveCount(6);
     await page.getByRole("radio", { name: /P4/ }).check();
-    await expect(page.getByRole("heading", { level: 2, name: /P4/ })).toBeVisible();
-    await page.getByRole("button", { name: "Перевірити специфікацію" }).click();
-    await expect(page.getByTestId("validate-result")).toContainText("Специфікація коректна");
+    await expect(page.getByTestId("problem-info")).toContainText("Вимірність: 2D");
+    // The server analysed the normalized default spec: complexity, tier and the chosen method.
+    await expect(page.getByTestId("preview-c")).toHaveText(/0[,.]\d{3}/);
+    await expect(page.getByTestId("preview-method")).toHaveText(/FDTD|FDM/);
   });
 });
 

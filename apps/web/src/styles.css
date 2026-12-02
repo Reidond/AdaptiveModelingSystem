@@ -36,6 +36,7 @@
   --color-s5: var(--s5);
   --color-s6: var(--s6);
   --shadow-card: var(--shadow-card);
+  --shadow-card-hover: var(--shadow-card-hover);
   --shadow-pop: var(--shadow-pop);
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
   --font-sans:
@@ -76,12 +77,16 @@
   --s4: #8a55d6;
   --s5: #d4443b;
   --s6: #12a0b8;
+  /* Depth from layered transparent shadows (a 1px ring + lift + ambient), not from borders. */
   --shadow-card:
-    0 0 0 1px rgb(20 24 31 / 0.03), 0 1px 2px rgb(20 24 31 / 0.06),
-    0 4px 12px -6px rgb(20 24 31 / 0.08);
+    0 0 0 1px oklch(0 0 0 / 0.06), 0 1px 2px -1px oklch(0 0 0 / 0.06),
+    0 2px 4px 0 oklch(0 0 0 / 0.04);
+  --shadow-card-hover:
+    0 0 0 1px oklch(0 0 0 / 0.08), 0 1px 2px -1px oklch(0 0 0 / 0.08),
+    0 2px 4px 0 oklch(0 0 0 / 0.06);
   --shadow-pop:
-    0 0 0 1px rgb(20 24 31 / 0.06), 0 8px 24px -8px rgb(20 24 31 / 0.22),
-    0 2px 6px rgb(20 24 31 / 0.08);
+    0 0 0 1px oklch(0 0 0 / 0.06), 0 8px 24px -8px oklch(0 0 0 / 0.22),
+    0 2px 6px oklch(0 0 0 / 0.08);
   color-scheme: light;
 }
 
@@ -115,8 +120,9 @@
   --s4: #b392f0;
   --s5: #ff8a80;
   --s6: #4fd1e6;
-  --shadow-card: 0 0 0 1px rgb(255 255 255 / 0.04), inset 0 1px 0 rgb(255 255 255 / 0.03);
-  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+  --shadow-card: 0 0 0 1px oklch(1 0 0 / 0.08);
+  --shadow-card-hover: 0 0 0 1px oklch(1 0 0 / 0.13);
+  --shadow-pop: 0 0 0 1px oklch(1 0 0 / 0.1), 0 12px 32px -8px oklch(0 0 0 / 0.6);
   color-scheme: dark;
 }
 
@@ -170,7 +176,7 @@ a {
 }
 
 .ams-enter {
-  animation: ams-fade-in 220ms var(--ease-out-strong) both;
+  animation: ams-fade-in 180ms var(--ease-out-strong) both;
 }
 
 .ams-skeleton {

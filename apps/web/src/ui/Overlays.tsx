@@ -58,7 +58,7 @@ export function InfoTip({ text, label }: { text: string; label: string }) {
     <Tooltip delay={200} type="description">
       <TooltipTrigger
         aria-label={label}
-        className="inline-grid size-[18px] shrink-0 cursor-help place-items-center rounded-full border border-line-strong text-[11px] font-semibold leading-none text-muted transition-colors hover:border-accent hover:text-accent"
+        className="relative inline-grid size-[18px] shrink-0 cursor-help place-items-center rounded-full border border-line-strong text-[11px] font-semibold leading-none text-muted transition-colors before:absolute before:-inset-[9px] before:content-[''] hover:border-accent hover:text-accent"
       >
         ?
       </TooltipTrigger>

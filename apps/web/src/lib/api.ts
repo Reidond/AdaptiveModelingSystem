@@ -15,6 +15,7 @@ import type {
   ModelsListResponse,
   RunCreated,
   RunDetail,
+  RunEvent,
   RunListResponse,
   RunOptions,
   RunResultResponse,
@@ -80,6 +81,8 @@ export const api = {
   health: () => request<HealthResponse>("/api/health"),
   problems: () => request<ProblemCatalogEntry[]>("/api/meta/problems"),
   methods: () => request<MethodCatalogEntry[]>("/api/meta/methods"),
+  /** Named ProblemSpec inputs, e.g. `thesis-dashboard-example` (the Д1 demo task). */
+  fixtures: () => request<Record<string, unknown>>("/api/meta/fixtures"),
   validate: (spec: unknown) => post<{ valid: true; spec: unknown }>("/api/validate", spec),
 
   analyze: (spec: unknown, o: PreviewOptions = {}) =>
@@ -104,6 +107,8 @@ export const api = {
     request<RunListResponse>(`/api/runs${qs(o)}`),
   run: (id: string) => request<RunDetail>(`/api/runs/${id}`),
   iterations: (id: string) => request<IterationsResponse>(`/api/runs/${id}/iterations`),
+  runEvents: (id: string) =>
+    request<{ runId: string; status: string; events: RunEvent[] }>(`/api/runs/${id}/events`),
   runResult: (id: string) => request<RunResultResponse>(`/api/runs/${id}/result`),
   createRun: (body: { spec: unknown; options?: Partial<RunOptions>; title?: string }) =>
     post<RunCreated>("/api/runs", body),

@@ -329,7 +329,7 @@ export function Segmented<T extends string>({
             key={o.value}
             value={o.value}
             title={o.hint}
-            className="cursor-pointer whitespace-nowrap rounded-[7px] px-3 py-1.5 text-[13px] font-medium text-muted transition-colors duration-150 hover:text-fg data-checked:text-fg data-disabled:cursor-not-allowed data-disabled:opacity-50"
+            className="min-h-8 cursor-pointer whitespace-nowrap rounded-[7px] px-3 py-1.5 text-[13px] font-medium text-muted transition-[color,scale] duration-150 hover:text-fg active:scale-[0.96] data-checked:text-fg data-disabled:cursor-not-allowed data-disabled:opacity-50"
           >
             {o.label}
           </SegmentedControlItem>

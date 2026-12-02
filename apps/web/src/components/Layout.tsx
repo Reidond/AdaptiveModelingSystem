@@ -1,4 +1,12 @@
-import { Component, type ErrorInfo, type ReactNode, Suspense, useEffect, useRef } from "react";
+import {
+  Component,
+  type ErrorInfo,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Outlet, useLocation } from "react-router";
 import { useI18n } from "../i18n/index.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -62,9 +70,12 @@ export function Layout() {
 
   // After a client-side route change move focus to the page (keyboard / screen-reader users).
   // Not on first load: focus must start at the top so the skip link is the first Tab stop.
+  // The first render is not animated (no delay before first content); later route changes fade in.
+  const [animate, setAnimate] = useState(false);
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;
+    setAnimate(true);
     main.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }, [pathname]);
@@ -86,7 +97,7 @@ export function Layout() {
       >
         <Boundary key={pathname}>
           <Suspense fallback={<PageSkeleton />}>
-            <div className="ams-enter">
+            <div className={animate ? "ams-enter" : undefined}>
               <Outlet />
             </div>
           </Suspense>

@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from "react";
+import type { ReactNode } from "react";
 import { useI18n } from "../i18n/index.tsx";
 import { cn } from "./cn.ts";
 
@@ -49,24 +49,19 @@ export function Card({
   id?: string;
   testId?: string;
 }) {
-  const headingId = useId();
   const H = headingLevel === 2 ? "h2" : "h3";
   return (
+    // Not a named landmark: dozens of cards per page would flood the landmark list; the heading names it.
     <section
       id={id}
       data-testid={testId}
-      aria-labelledby={title ? headingId : undefined}
-      className={cn(
-        "min-w-0 rounded-[14px] bg-surface p-4 shadow-card sm:p-5",
-        "border border-line dark:border-transparent",
-        className,
-      )}
+      className={cn("min-w-0 rounded-[14px] bg-surface p-4 shadow-card sm:p-5", className)}
     >
       {(title || actions) && (
         <header className="mb-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div className="min-w-0">
             {title && (
-              <H id={headingId} className="m-0 text-base font-semibold leading-snug">
+              <H className="m-0 text-base font-semibold leading-snug">
                 {title}
               </H>
             )}
@@ -92,12 +87,15 @@ export function Fields({
   return (
     <dl
       data-testid={testId}
-      className="m-0 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2.5 text-sm"
+      className="m-0 grid grid-cols-[minmax(5.5rem,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm"
     >
       {rows.map((r) => (
         <div key={r.label} className="contents">
           <dt className="text-muted">{r.label}</dt>
-          <dd className="tnum m-0 min-w-0 text-right font-medium text-fg" title={r.hint}>
+          <dd
+            className="tnum m-0 min-w-0 text-balance break-words text-right font-medium text-fg [&>span]:justify-end"
+            title={r.hint}
+          >
             {r.value ?? t("common.none")}
           </dd>
         </div>

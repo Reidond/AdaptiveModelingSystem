@@ -98,11 +98,13 @@ export function refLine(theme: ChartTheme, value: number, name: string, color: s
   };
 }
 
-/** Sequential colour ramp for heatmaps: sunken → accent. */
+/** Sequential single-hue colour ramp for heatmaps (light → deep blue; dark theme: dim → bright). */
 export function heatRamp(theme: ChartTheme): string[] {
-  return [
-    theme.dark ? "#1b2a40" : "#eaf1fc",
-    theme.series[0] ?? theme.accent,
-    theme.dark ? "#f0a050" : "#d9731a",
-  ];
+  return theme.dark ? ["#14213a", "#2c5aa8", "#a8c8ff"] : ["#eef4fd", "#7aa5e6", "#1d4592"];
+}
+
+/** Readable label colour on a heatmap cell with normalized value `v` ∈ [0, 1] (matches `heatRamp`). */
+export function heatLabelColor(theme: ChartTheme, v: number): string {
+  if (theme.dark) return v > 0.65 ? "#0b1220" : "#e6eaf0";
+  return v > 0.5 ? "#ffffff" : "#14181f";
 }

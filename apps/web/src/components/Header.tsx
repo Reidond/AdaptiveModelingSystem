@@ -19,7 +19,7 @@ function LangToggle() {
     { id: "en", label: t("lang.enShort"), name: t("lang.en") },
   ] as const;
   return (
-    <fieldset className="m-0 flex items-center gap-0 rounded-md border border-line bg-surface p-0.5">
+    <fieldset className="m-0 flex items-center gap-0 rounded-[10px] border-0 bg-surface p-[3px] shadow-card">
       <legend className="sr-only">{t("lang.label")}</legend>
       {options.map((o) => (
         <button
@@ -30,7 +30,7 @@ function LangToggle() {
           aria-label={o.name}
           title={o.name}
           onClick={() => setLang(o.id)}
-          className={`min-w-10 cursor-pointer rounded px-2.5 py-1.5 text-xs font-semibold tracking-wide transition-colors ${
+          className={`min-h-8 min-w-10 cursor-pointer rounded-[7px] px-2.5 py-1.5 text-xs font-semibold tracking-wide transition-[background-color,color,scale] duration-150 active:scale-[0.96] ${
             lang === o.id ? "bg-accent text-accent-fg" : "text-muted hover:bg-sunken hover:text-fg"
           }`}
         >
@@ -40,6 +40,11 @@ function LangToggle() {
     </fieldset>
   );
 }
+
+const ICON =
+  "absolute size-[18px] transition-[opacity,scale,filter] duration-300 [transition-timing-function:cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none";
+const ICON_ON = "scale-100 opacity-100 blur-0";
+const ICON_OFF = "scale-[0.25] opacity-0 blur-[4px]";
 
 function ThemeToggle() {
   const { theme, toggle } = useTheme();
@@ -51,26 +56,33 @@ function ThemeToggle() {
       onClick={toggle}
       aria-label={label}
       title={label}
-      className="grid size-9 cursor-pointer place-items-center rounded-md border border-line bg-surface text-muted transition-colors hover:bg-sunken hover:text-fg"
+      className="relative grid size-9 cursor-pointer place-items-center rounded-[10px] bg-surface text-muted shadow-card transition-[background-color,color,box-shadow,scale] duration-150 hover:bg-sunken hover:text-fg hover:shadow-card-hover active:scale-[0.96]"
     >
+      {/* Both icons stay in the DOM and cross-fade (opacity, scale 0.25 → 1, blur 4px → 0). */}
       <svg
         aria-hidden="true"
         viewBox="0 0 24 24"
-        className="size-[18px]"
+        className={`${ICON} ${theme === "dark" ? ICON_ON : ICON_OFF}`}
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.8"
+        strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        {theme === "dark" ? (
-          <>
-            <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-          </>
-        ) : (
-          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
-        )}
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      </svg>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        className={`${ICON} ${theme === "dark" ? ICON_OFF : ICON_ON}`}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
       </svg>
     </button>
   );

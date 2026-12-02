@@ -25,6 +25,8 @@ interface I18nValue {
   fmt: Formatter;
   /** Picks the string of the current language from a `{ uk, en }` pair (API catalogs). */
   loc: (s: { uk: string; en: string }) => string;
+  /** Looks up a key that may not exist (generated keys such as `param.<name>`); returns `fallback` when absent. */
+  tx: (key: string, fallback: string) => string;
 }
 
 const I18nContext = createContext<I18nValue | null>(null);
@@ -60,7 +62,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       if (!vars) return raw;
       return raw.replace(/\{(\w+)\}/g, (m, name: string) => String(vars[name] ?? m));
     };
-    return { lang, setLang, t, fmt: makeFormatter(lang), loc: (s) => s[lang] };
+    const tx = (key: string, fallback: string): string =>
+      (dict as Record<string, string | undefined>)[key] ?? fallback;
+    return { lang, setLang, t, fmt: makeFormatter(lang), loc: (s) => s[lang], tx };
   }, [lang, setLang]);
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
