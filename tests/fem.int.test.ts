@@ -216,6 +216,28 @@ describe("AdaptiveFEM (h-refinement by an element residual / flux-jump indicator
   });
 });
 
+describe("AdaptiveFEM mesh bounds Θ.hMin / Θ.hMax (P4)", () => {
+  it("never bisects a strip below hMin", () => {
+    const free = solve(P4, "AdaptiveFEM", { h: 1 / 8, epsilon: 1e-4 });
+    const capped = solve(P4, "AdaptiveFEM", { h: 1 / 8, hMin: 1 / 16, epsilon: 1e-4 });
+    expect(free.scalars.meshHMin).toBeLessThan(1 / 16);
+    expect(capped.scalars.meshHMin).toBeGreaterThanOrEqual(1 / 16 - 1e-12);
+    expect(capped.meta.meshRefinement.selectedGrid[0]).toBeLessThanOrEqual(16);
+    expect(capped.scalars.nodeSteps).toBeLessThan(free.scalars.nodeSteps);
+    // hMin equal to the start spacing: no refinement is allowed at all
+    const none = solve(P4, "AdaptiveFEM", { h: 1 / 8, hMin: 1 / 8, epsilon: 1e-4 });
+    expect(none.meta.meshRefinement.trials).toEqual([]);
+    expect(none.meta.meshRefinement.selectedGrid).toEqual([8, 8]);
+    expect(none.meta.meshRefinement.converged).toBe(false);
+  });
+
+  it("starts no coarser than hMax", () => {
+    const r = solve(P4, "AdaptiveFEM", { h: 1 / 4, hMax: 1 / 8, epsilon: 1 });
+    expect(r.meta.meshRefinement.trials[0].nx).toBe(8);
+    expect(r.scalars.meshHMax).toBeLessThanOrEqual(1 / 8 + 1e-12);
+  });
+});
+
 describe("FEM subtask contract", () => {
   const cases: [Problem, Json, Json, string][] = [
     ["P1", P1, { h: 0.01, tau: 0.001 }, "analytic"],

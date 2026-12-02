@@ -506,9 +506,16 @@ function solveP4Fem(spec: ProblemSpecOf<"P4">, req: SubtaskRequest): ModelResult
     [0, p.Ly],
   ]) as [[number, number], [number, number]];
   const box = { x0, x1, y0, y1 };
-  const h = stepOf(req, p.Lx / p.grid);
-  const dtMax = req.params.tau ?? subtask.params.tau ?? Number.POSITIVE_INFINITY;
   const adaptive = isAdaptiveMethod(method);
+  // Θ.hMin / Θ.hMax bound the dyadic refinement of AdaptiveFEM: the start mesh is no coarser than
+  // hMax, no strip is bisected below hMin.
+  const hMinBound = req.params.hMin ?? subtask.params.hMin;
+  const hMaxBound = req.params.hMax ?? subtask.params.hMax;
+  const h = Math.min(
+    stepOf(req, p.Lx / p.grid),
+    adaptive && hMaxBound !== undefined ? hMaxBound : Number.POSITIVE_INFINITY,
+  );
+  const dtMax = req.params.tau ?? subtask.params.tau ?? Number.POSITIVE_INFINITY;
   const epsilon = epsilonOf(req, spec);
   const aLast = analyticAmplitudeP4(p, tLast);
   const refRms = referenceRmsP4(aLast);
@@ -528,6 +535,7 @@ function solveP4Fem(spec: ProblemSpecOf<"P4">, req: SubtaskRequest): ModelResult
       ny,
       adaptive,
       maxDoublings: p.adaptive.maxDoublings,
+      ...(adaptive && hMinBound !== undefined ? { hMin: hMinBound } : {}),
       epsilon,
       refRms,
       ctx,

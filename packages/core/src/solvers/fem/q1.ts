@@ -631,6 +631,8 @@ export interface Q1BoxOptions {
   ny: number;
   adaptive: boolean;
   maxDoublings: number;
+  /** Θ.hMin: no strip is bisected below this spacing (the refinement levels are capped per axis). */
+  hMin?: number;
   epsilon: number;
   /** RMS_Ω of the reference field (the error normalisation). */
   refRms: number;
@@ -678,12 +680,20 @@ export function solveQ1Box(
   let converged: boolean | null = null;
   if (o.adaptive) {
     converged = false;
-    const specX = axisSpec(box.x0, box.x1, o.nx, o.maxDoublings);
-    const specY = axisSpec(box.y0, box.y1, o.ny, o.maxDoublings);
+    // Levels per axis: at most maxDoublings, and the finest strip stays ≥ Θ.hMin.
+    const levelsOf = (len: number, cells: number): number =>
+      o.hMin === undefined
+        ? o.maxDoublings
+        : Math.max(0, Math.min(o.maxDoublings, Math.floor(Math.log2(len / cells / o.hMin) + 1e-9)));
+    const levelsX = levelsOf(box.x1 - box.x0, o.nx);
+    const levelsY = levelsOf(box.y1 - box.y0, o.ny);
+    const specX = axisSpec(box.x0, box.x1, o.nx, levelsX);
+    const specY = axisSpec(box.y0, box.y1, o.ny, levelsY);
     let levX: Int16Array = new Int16Array(o.nx);
     let levY: Int16Array = new Int16Array(o.ny);
-    for (let d = 0; d < o.maxDoublings; d++) {
-      checkpoint(o.ctx, (d + 1) / (o.maxDoublings + 1), "refine", { nx: xs.length - 1 });
+    const rounds = Math.max(levelsX, levelsY);
+    for (let d = 0; d < rounds; d++) {
+      checkpoint(o.ctx, (d + 1) / (rounds + 1), "refine", { nx: xs.length - 1 });
       const ind = stripIndicators(xs, ys, run.field);
       const rx = refineStrips(xs, levX, ind.etaX, specX);
       const ry = refineStrips(ys, levY, ind.etaY, specY);
