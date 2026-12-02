@@ -64,7 +64,7 @@ R2 `models/{kind}/{version}.json`; run scratch data in R2 `training/{runId}/…`
    ```
 3. Smoke check, then the full run (all four kinds; ≈ 23 CPU-minutes, see "Cost" below; a few tens of minutes of Workflow wall time):
    ```bash
-   T=$(cat admin-token.txt); U=https://ams.andrii-shafar.workers.dev
+   T=$(cat admin-token.txt); U=https://ams.sands.red
    curl -s -X POST $U/api/models/train -H "authorization: Bearer $T" -H 'content-type: application/json' \
      -d '{"model":"all","profile":"full","seed":1,"source":"synthetic","activate":false}'
    curl -s $U/api/training/<runId>            # poll: status, progress.stage, curves
