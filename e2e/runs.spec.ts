@@ -247,6 +247,52 @@ test.describe("run page", () => {
 });
 
 test.describe("language, theme, layout", () => {
+  for (const lang of ["uk", "en"] as const) {
+    test(`every page finds all of its strings (${lang}): no missing i18n keys`, async ({
+      page,
+      request,
+    }) => {
+      test.setTimeout(300_000);
+      const problems: string[] = [];
+      page.on("console", (m) => {
+        if (m.type() === "error" && m.text().includes("i18n: missing key")) problems.push(m.text());
+      });
+      await page.addInitScript((l) => localStorage.setItem("ams.lang", l), lang);
+      const kb = (await (await request.get("/api/kb?limit=1")).json()) as {
+        records: { id: string }[];
+      };
+      const routes = [
+        "/",
+        `/?run=${p1Run}`,
+        "/new",
+        `/runs/${p5Run}`,
+        `/runs/${demoRun}`,
+        "/experiments",
+        "/experiments/t4.1",
+        "/experiments/t4.3",
+        "/experiments/optics",
+        "/experiments/scaling",
+        "/knowledge-base",
+        ...(kb.records[0] ? [`/knowledge-base/${kb.records[0].id}`] : []),
+        "/ml-rl",
+        "/about",
+        "/debug/run",
+      ];
+      for (const route of routes) {
+        await page.goto(route);
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        if (route.startsWith("/runs/")) {
+          for (const tab of ["decomposition", "history", "result", "events"]) {
+            await page.getByTestId(`tab-${tab}`).click();
+            await page.waitForLoadState("networkidle");
+          }
+        }
+      }
+      expect(problems).toEqual([]);
+    });
+  }
+
   test("the document title is localized before the app renders and follows the toggle", async ({
     page,
   }) => {

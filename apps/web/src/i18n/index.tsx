@@ -29,6 +29,17 @@ interface I18nValue {
   tx: (key: string, fallback: string) => string;
 }
 
+const reported = new Set<string>();
+
+/** A key whose dictionary module was not registered for the page (a bug): logged once, never silent. */
+function reportMissing(key: string): void {
+  if (reported.has(key)) return;
+  reported.add(key);
+  console.error(
+    `i18n: missing key "${key}" — register its dictionary module in App.tsx (page dicts)`,
+  );
+}
+
 const I18nContext = createContext<I18nValue | null>(null);
 
 function initialLang(): Lang {
@@ -59,11 +70,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     const dict = DICTS[lang];
     const t: Translate = (key, vars) => {
       const raw = dict[key];
+      if (raw === undefined) {
+        reportMissing(key);
+        return key;
+      }
       if (!vars) return raw;
       return raw.replace(/\{(\w+)\}/g, (m, name: string) => String(vars[name] ?? m));
     };
-    const tx = (key: string, fallback: string): string =>
-      (dict as Record<string, string | undefined>)[key] ?? fallback;
+    const tx = (key: string, fallback: string): string => dict[key] ?? fallback;
     return { lang, setLang, t, fmt: makeFormatter(lang), loc: (s) => s[lang], tx };
   }, [lang, setLang]);
 
