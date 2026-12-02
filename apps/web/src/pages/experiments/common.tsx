@@ -10,6 +10,7 @@ import { Disclosure } from "../../ui/Disclosure.tsx";
 import { Modal } from "../../ui/Overlays.tsx";
 import { Card, Stat } from "../../ui/Page.tsx";
 import { ErrorState } from "../../ui/States.tsx";
+import { TimingBadge } from "../../ui/TimingBadge.tsx";
 
 export type Payload = ExperimentResponse;
 export type Row = Record<string, unknown>;
@@ -262,7 +263,7 @@ export function ExperimentTableCard({
       const isThesis = c.source === "thesis";
       const sample = rows.find((r) => r[key] !== null && r[key] !== undefined)?.[key];
       const align = tweak.align ?? (isNum(sample) ? "right" : "left");
-      const header: ReactNode = isThesis ? (
+      const title: ReactNode = isThesis ? (
         <span
           data-testid="thesis-column"
           className="inline-block max-w-[12rem] whitespace-normal align-top"
@@ -276,6 +277,19 @@ export function ExperimentTableCard({
           </span>
         ))
       );
+      // A column of times (or of ratios of times) states where they come from — a modelled number is never
+      // presented as measured (SPEC §9).
+      const header: ReactNode =
+        !isThesis && c.timing ? (
+          <span
+            className={`inline-flex flex-col gap-1 align-top ${align === "right" ? "items-end" : "items-start"}`}
+          >
+            {title}
+            <TimingBadge source={c.timing} />
+          </span>
+        ) : (
+          title
+        );
       out.push({
         key,
         header,
@@ -459,8 +473,12 @@ export function HonestyCard({ items, serverNotes }: { items: string[]; serverNot
   );
 }
 
-/** Caveat under tables that contain wall-clock times. */
-export function TimingNote() {
+/** Caveat under tables that contain times: what their source (`ExperimentResult.timing`) allows to say about them. */
+export function TimingNote({ timing }: { timing: string | null | undefined }) {
   const { t } = useI18n();
-  return <>{t("experiments.timingNote")}</>;
+  return (
+    <>
+      {t(timing === "work-model" ? "experiments.timingNote" : "experiments.timingNote.unlabelled")}
+    </>
+  );
 }

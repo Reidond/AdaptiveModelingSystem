@@ -77,6 +77,8 @@ export const uk = {
   "experiments.status.computed": "обчислено щойно",
   "experiments.status.cachedAt": "обчислено {date}",
   "experiments.status.compute": "Час обчислення на сервері: {time}",
+  "experiments.status.computeHint":
+    "Round-trip виклику, що обчислив експеримент (разом з накладними витратами); не час окремих прогонів у таблицях.",
 
   "experiments.honesty.title": "Чесні відмінності від тези",
   "experiments.honesty.lead":
@@ -84,7 +86,9 @@ export const uk = {
   "experiments.serverNotes": "Примітки розв'язувача",
   "experiments.serverNotes.lead": "Дослівно з відповіді сервера (англійською):",
   "experiments.timingNote":
-    "Час — показання годинника Worker на сервері: у production він не рухається під час обчислень, тому такий час не вимірюється; значення менше 1 мс показано як «<1 мс» і не є твердженням про швидкість. Міра вартості — вузло-кроки та відношення вартості (не залежать від апаратури).",
+    "Час у таблиці — модель роботи, а не показання годинника: виміряні в розрахунку вузло-кроки × калібрувальна стала ядра (годинник Worker не рухається під час обчислень). Прискорення та ефективність за часом — відношення змодельованої роботи, а не секунд; значення менше 1 мс показано як «<1 мс» і не є твердженням про швидкість. Міра вартості — вузло-кроки та відношення вартості (не залежать від апаратури).",
+  "experiments.timingNote.unlabelled":
+    "Час — показання годинника Worker на сервері без позначки джерела (обчислено старішою версією): у production він не рухається під час обчислень, тому такий час не вимірюється; значення менше 1 мс показано як «<1 мс» і не є твердженням про швидкість. Міра вартості — вузло-кроки та відношення вартості (не залежать від апаратури).",
   "experiments.browserNote":
     "Профілі розв'язків відсутні у відповіді API; їх обчислюють у вашому браузері (Web Worker) тими самими розв'язувачами @ams/core.",
   "experiments.profilesError": "Не вдалося обчислити профілі в браузері.",
@@ -142,7 +146,7 @@ export const uk = {
 
   "experiments.col.timeServer": "Час (сервер)",
   "experiments.col.costRatio": "Виграш у вузло-кроках",
-  "experiments.col.speedupMeasured": "Прискорення за часом (виміряне)",
+  "experiments.col.speedupMeasured": "Прискорення за часом",
   "experiments.col.profile": "Профіль k(x)",
   "experiments.col.dxRange": "Δx мін…макс",
   "experiments.col.layer": "Шар",
@@ -232,7 +236,7 @@ export const uk = {
   "experiments.t43.weights": "Вагові коефіцієнти винагороди",
   "experiments.t43.weightsHint": "R = −(α·L2 + β·cost)",
   "experiments.t43.tableNote":
-    "Прискорення за часом показано лише коли обидва часи ≥ 1 мс; «—» означає, що час нижче роздільності годинника.",
+    "Прискорення за часом показано лише коли обидва часи ≥ 1 мс; «—» означає, що час замалий для змістовного відношення.",
   "experiments.t43.selectLabel": "Профіль k(x):",
   "experiments.t43.field.title": "Розв'язок u(x, T), профіль {p}",
   "experiments.t43.field.sub": "Еталон, груба рівномірна та адаптивна сітки",
@@ -366,7 +370,7 @@ export const uk = {
   "experiments.note.t42.3":
     "Економія вузлів і вузло-кроків обчислена та не залежить від заліза; сітка діадична (комірки діляться навпіл), тому досяжні Δx — степені двійки від базової комірки.",
   "experiments.note.t42.4":
-    "Час — виміряний у Worker (JavaScript) у мілісекундах, а не секунди Python із тези; на такій малій задачі він ≈ 0–1 мс і не є твердженням про швидкість.",
+    "Час — модель роботи (виміряні вузло-кроки × калібрувальна стала ядра), у мілісекундах JavaScript, а не секунди Python із тези; на такій малій задачі він ≈ 0–1 мс і не є твердженням про швидкість.",
   "experiments.note.t43.1":
     "Усі варіанти ділять одну неявну часову сітку (Кранк–Ніколсон із запуском Раннахера, N_t = 1000), тож різниця суто просторова; теза брала явну схему з CFL (N_t = 280…18000), тому N_t і часи з нею не порівнянні.",
   "experiments.note.t43.2":
@@ -374,7 +378,7 @@ export const uk = {
   "experiments.note.t43.3":
     "Масштаб k₀, початкова умова (три гауссові імпульси) і профіль D (випадковий, фіксоване зерно) — наш вибір; адаптивний Δx лежить у [L/2048, L/256]. Рядок «рівномірна з тим самим числом вузлів» додано нами.",
   "experiments.note.t43.4":
-    "Час — показання годинника Worker (у production він не рухається під час обчислень, тож це не вимірювання); прискорення за часом показано лише коли обидва часи ≥ 1 мс. Міра вартості — виграш у вузло-кроках.",
+    "Час — модель роботи, а не показання годинника (годинник Worker не рухається під час обчислень): прискорення за часом — відношення змодельованої роботи, а не секунд, і показано лише коли обидва часи ≥ 1 мс. Міра вартості — виграш у вузло-кроках.",
   "experiments.note.t44.1":
     "Показано модальну амплітуду початкової моди sin(πx)sin(πy) проти точного демпфованого розв'язку (c = 0,5, γ = 0,5): вона монотонно спадає від {a0} (t = {t0}) до {a1} (t = {t1}). Крива з тези не випливає з u_tt + γu_t = c²Δu для власної моди.",
   "experiments.note.t44.2":
@@ -382,7 +386,7 @@ export const uk = {
   "experiments.note.t44.3":
     "Похибки обчислено відносно точного розв'язку нашої моделі, тому вони не порівнянні з відносною похибкою тези (колонка довідки).",
   "experiments.note.t44.4":
-    "Час виміряно в Worker, у мілісекундах; «<1 мс» не є твердженням про швидкість. Для порівняння вартості використано вузло-кроки.",
+    "Час — модель роботи (вузло-кроки × калібрувальна стала), у мілісекундах; «<1 мс» не є твердженням про швидкість. Для порівняння вартості використано вузло-кроки.",
   "experiments.note.t46.1":
     "Формулу початкового профілю з тези не вдалося витягти: взято exp(−(x−0,5)²/(2·0,08²)), D = 0,01, T = 0,1, Δt = 0,01 і Кранка–Ніколсона для всіх варіантів.",
   "experiments.note.t46.2":
@@ -390,7 +394,7 @@ export const uk = {
   "experiments.note.t46.3":
     "Комірки діадичні: Δx від 1/12 ≈ 0,0833 до ≈ 0,0104 замість 0,1 і 0,01; число вузлів адаптивної сітки змінюється в часі (у таблиці мін–макс).",
   "experiments.note.t46.4":
-    "На такій малій задачі час адаптивного прогону визначається перебудовою сітки, тож η тут обчислено за вузло-кроками (W) замість часу; час наведено лише як виміряний на сервері.",
+    "На такій малій задачі час адаптивного прогону визначається перебудовою сітки, тож η тут обчислено за вузло-кроками (W) замість часу; час наведено лише як модель роботи.",
   "experiments.note.optics.1":
     "TMM для TE-поляризації при нормальному падінні; RCWA із 15 гармоніками з тези для плоскошарової структури зводиться до TMM (параметр harmonics ігнорується).",
   "experiments.note.optics.2":
@@ -484,6 +488,8 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.status.computed": "computed now",
   "experiments.status.cachedAt": "computed {date}",
   "experiments.status.compute": "Server compute time: {time}",
+  "experiments.status.computeHint":
+    "Round trip of the call that computed the experiment (dispatch overhead included); not the time of the individual runs in the tables.",
 
   "experiments.honesty.title": "Honest differences from the thesis",
   "experiments.honesty.lead":
@@ -491,7 +497,9 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.serverNotes": "Solver notes",
   "experiments.serverNotes.lead": "Verbatim from the server response (English):",
   "experiments.timingNote":
-    "Times are readings of the Worker clock on the server: in production it does not advance during computation, so such times are not measured; values below 1 ms are shown as “<1 ms” and are not a speed claim. The cost measure is node-steps and the cost ratio (hardware-independent).",
+    "Times in this table are a work model, not clock readings: node-steps measured in the run × a calibrated per-kernel constant (a Worker's clock does not advance during computation). Speedups and efficiencies by time are therefore ratios of modelled work, not of seconds; values below 1 ms are shown as “<1 ms” and are not a speed claim. The cost measure is node-steps and the cost ratio (hardware-independent).",
+  "experiments.timingNote.unlabelled":
+    "Times are readings of the Worker clock on the server with no source label (computed by an older version): in production it does not advance during computation, so such times are not measured; values below 1 ms are shown as “<1 ms” and are not a speed claim. The cost measure is node-steps and the cost ratio (hardware-independent).",
   "experiments.browserNote":
     "Solution profiles are not part of the API response; they are computed in your browser (Web Worker) by the same @ams/core solvers.",
   "experiments.profilesError": "Could not compute the profiles in the browser.",
@@ -549,7 +557,7 @@ export const en: Record<keyof typeof uk, string> = {
 
   "experiments.col.timeServer": "Time (server)",
   "experiments.col.costRatio": "Node-step ratio",
-  "experiments.col.speedupMeasured": "Speedup by time (measured)",
+  "experiments.col.speedupMeasured": "Speedup by time",
   "experiments.col.profile": "Profile k(x)",
   "experiments.col.dxRange": "Δx min…max",
   "experiments.col.layer": "Layer",
@@ -638,7 +646,7 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.t43.weights": "Reward weights",
   "experiments.t43.weightsHint": "R = −(α·L2 + β·cost)",
   "experiments.t43.tableNote":
-    "Speedup by time is shown only when both times are ≥ 1 ms; “—” means a time below the clock resolution.",
+    "Speedup by time is shown only when both times are ≥ 1 ms; “—” means a time too small for a meaningful ratio.",
   "experiments.t43.selectLabel": "Profile k(x):",
   "experiments.t43.field.title": "Solution u(x, T), profile {p}",
   "experiments.t43.field.sub": "Reference, coarse uniform and adaptive meshes",
@@ -771,7 +779,7 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.note.t42.3":
     "Node and node-step savings are computed and independent of the hardware; the mesh is dyadic (cells split in halves), so the reachable Δx are powers of two of the base cell.",
   "experiments.note.t42.4":
-    "Times are measured in a Worker (JavaScript) in milliseconds, not the thesis' Python seconds; on a problem this small they are ≈ 0–1 ms and not a speed claim.",
+    "Times are a work model (measured node-steps × a calibrated per-kernel constant) in JavaScript milliseconds, not the thesis' Python seconds; on a problem this small they are ≈ 0–1 ms and not a speed claim.",
   "experiments.note.t43.1":
     "All variants share one implicit time grid (Crank–Nicolson with a Rannacher start, N_t = 1000), so the differences are purely spatial; the thesis used an explicit CFL-limited scheme (N_t = 280…18000), so N_t and times are not comparable with it.",
   "experiments.note.t43.2":
@@ -779,7 +787,7 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.note.t43.3":
     "The scale k₀, the initial condition (three Gaussian pulses) and profile D (random, fixed seed) are our choices; the adaptive Δx lies in [L/2048, L/256]. The “uniform with the same node count” row is our addition.",
   "experiments.note.t43.4":
-    "Times are Worker clock readings (in production the clock does not advance during computation, so they are not measurements); speedup by time is shown only when both times are ≥ 1 ms. The cost measure is the node-step ratio.",
+    "Times are a work model, not clock readings (a Worker's clock does not advance during computation): speedup by time is a ratio of modelled work, not of seconds, and is shown only when both times are ≥ 1 ms. The cost measure is the node-step ratio.",
   "experiments.note.t44.1":
     "The modal amplitude of the initial mode sin(πx)sin(πy) is shown against the exact damped solution (c = 0.5, γ = 0.5): it decays monotonically from {a0} (t = {t0}) to {a1} (t = {t1}). The thesis curve does not follow from u_tt + γu_t = c²Δu for an eigenmode.",
   "experiments.note.t44.2":
@@ -787,7 +795,7 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.note.t44.3":
     "Errors are measured against the exact solution of our model, so they are not comparable with the thesis' relative error (reference column).",
   "experiments.note.t44.4":
-    "Times are measured in a Worker, in milliseconds; “<1 ms” is not a speed claim. Cost is compared in node-steps.",
+    "Times are a work model (node-steps × a calibrated constant), in milliseconds; “<1 ms” is not a speed claim. Cost is compared in node-steps.",
   "experiments.note.t46.1":
     "The thesis' initial profile formula could not be extracted: we use exp(−(x−0.5)²/(2·0.08²)), D = 0.01, T = 0.1, Δt = 0.01 and Crank–Nicolson for all variants.",
   "experiments.note.t46.2":
@@ -795,7 +803,7 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.note.t46.3":
     "Cells are dyadic: Δx from 1/12 ≈ 0.0833 down to ≈ 0.0104 instead of 0.1 and 0.01; the adaptive node count changes over time (min–max in the table).",
   "experiments.note.t46.4":
-    "On a problem this small the adaptive run's time is dominated by re-meshing, so η here is computed from node-steps (W) instead of time; time is shown only as measured on the server.",
+    "On a problem this small the adaptive run's time is dominated by re-meshing, so η here is computed from node-steps (W) instead of time; time is shown only as the work model.",
   "experiments.note.optics.1":
     "TMM for TE polarisation at normal incidence; the thesis' RCWA with 15 harmonics reduces to TMM for a planar stack (the harmonics parameter is ignored).",
   "experiments.note.optics.2":

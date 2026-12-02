@@ -187,7 +187,7 @@ export function WaveSection({ data }: { data: Payload }) {
             nodeSteps: { cell: (r) => fmt.int(numAt(r, "nodeSteps")) },
             timeMs: { cell: (r) => f.ms(r.timeMs), header: t("experiments.col.timeServer") },
           }}
-          footer={<TimingNote />}
+          footer={<TimingNote timing={data.timing} />}
         />
       )}
       <div className="grid gap-4 lg:grid-cols-2">
