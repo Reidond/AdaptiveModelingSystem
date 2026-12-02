@@ -58,7 +58,8 @@ export function baseOption(
     grid: {
       left: o.left ?? 8,
       right: o.right ?? 16,
-      top: o.top ?? (o.legend ? 40 : 16),
+      // Room for a legend that wraps to two rows on a phone, above the axis name.
+      top: o.top ?? (o.legend ? 62 : 16),
       bottom: o.bottom ?? 8,
       containLabel: true,
     },
