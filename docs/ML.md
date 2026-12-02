@@ -23,7 +23,7 @@ Workers AI.
 
 | Learned model | Where it plugs in | Default |
 |---|---|---|
-| ML Predictor (`MLPredictorModel`) | `runAdaptive({ ml })` → Decision Engine forecasts (FDM/AdaptiveFDM; other methods fall back to the heuristic) | active R2 version, else the bundled smoke model, else the heuristic |
+| ML Predictor (`MLPredictorModel`) | `runAdaptive({ ml })` → Decision Engine forecasts (FDM/AdaptiveFDM/FDTD; other methods, FEM/AdaptiveFEM included, fall back to the heuristic) | active R2 version, else the bundled smoke model, else the heuristic |
 | scheduler cost model (`MLCostModel`) | `runAdaptive({ costModel })` → `dynamic-ml` scheduling / U′ corrections | same chain |
 | PPO policy (`PPOPolicyController`) | the P3 adaptive Δx controller of the edge subtasks (`SolveContext.dxController`, shipped to `SubtaskRunner` as model JSON) | **heuristic**; the policy is used only if a policy version is *explicitly active in the registry* (not the bundled one), the problem is P3, execution is `edge` and the solver is `real` |
 
@@ -123,7 +123,8 @@ RMSE is in log₁₀ units, the relative error is in the original units.
 
 Reading: node counts are forecast well (R² 0.95); time is forecast to within ≈ 40 % and the error only to about a factor
 of two on average — enough for the Decision Engine to rank candidates, not for quoting numbers. Methods outside FDM /
-AdaptiveFDM / FDTD still use the heuristic predictor.
+AdaptiveFDM / FDTD — FEM and AdaptiveFEM (M2c) and TMM — still use the heuristic predictor, labelled
+`forecast.source: "heuristic"`.
 
 ### Scheduler cost model — `cost-full` (active)
 

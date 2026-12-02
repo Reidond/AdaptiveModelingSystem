@@ -74,8 +74,12 @@ describe("ams catalog", () => {
     const flag = (id: string) => methods.find((m) => m.id === id)?.executable;
     expect(flag("FDM")).toBe(true);
     expect(flag("TMM")).toBe(true);
-    expect(flag("FEM")).toBe(false);
+    // M2c: FEM and AdaptiveFEM are executable; FVM, BEM and RCWA stay catalog references.
+    expect(flag("FEM")).toBe(true);
+    expect(flag("AdaptiveFEM")).toBe(true);
+    expect(flag("FVM")).toBe(false);
     expect(flag("BEM")).toBe(false);
+    expect(flag("RCWA")).toBe(false);
   });
 });
 

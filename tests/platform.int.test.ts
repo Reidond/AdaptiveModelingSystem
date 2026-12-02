@@ -86,7 +86,7 @@ describe("POST /api/decide", () => {
     expect(json.decision.plan.assignments.length).toBeGreaterThanOrEqual(1);
     expect(json.candidates.length).toBeGreaterThan(1);
     expect(json.candidates.some((c: Json) => c.selected)).toBe(true);
-    // Non-executable catalog methods (FEM, …) are listed and rejected by χ with a reason.
+    // Non-executable catalog methods (FVM, BEM, RCWA) are listed and rejected by χ with a reason.
     const rejected = json.candidates.filter((c: Json) => !c.admissible);
     expect(rejected.length).toBeGreaterThan(0);
     expect(rejected.every((c: Json) => c.rejections.length > 0)).toBe(true);
