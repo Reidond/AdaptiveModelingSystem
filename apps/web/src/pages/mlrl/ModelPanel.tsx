@@ -12,7 +12,7 @@ import { type Column, DataTable } from "../../ui/DataTable.tsx";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { Card, Fields } from "../../ui/Page.tsx";
 import { ErrorState, Skeleton } from "../../ui/States.tsx";
-import { useMetricFormat } from "./labels.ts";
+import { useMetricFormat, useStatusLabel } from "./labels.ts";
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -254,6 +254,7 @@ function MetricsCard({ model }: { model: ModelDetail }) {
 
 function CardBody({ model }: { model: ModelDetail }) {
   const { t, fmt } = useI18n();
+  const statusLabel = useStatusLabel();
   const card = isRecord(model.card) ? model.card : {};
   const networks = isRecord(card.networks) ? Object.entries(card.networks) : [];
   const notes = strings(card.notes);
@@ -302,7 +303,7 @@ function CardBody({ model }: { model: ModelDetail }) {
                 <Badge tone="accent">{t("mlrl.source.r2")}</Badge>
               ),
           },
-          { label: t("mlrl.col.status"), value: model.status },
+          { label: t("mlrl.col.status"), value: statusLabel(model.status) },
           { label: t("mlrl.col.active"), value: t(model.active ? "common.yes" : "common.no") },
           {
             label: t("mlrl.col.created"),

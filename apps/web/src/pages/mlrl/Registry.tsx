@@ -1,17 +1,9 @@
 import type { ModelSummary } from "../../../shared/api.ts";
-import type { DictKey } from "../../i18n/dict.ts";
 import { useI18n } from "../../i18n/index.tsx";
 import { Badge } from "../../ui/Badge.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { type Column, DataTable } from "../../ui/DataTable.tsx";
-import { HEADLINE, useMetricFormat } from "./labels.ts";
-
-/** Statuses the registry uses; unknown ones are printed as they are. */
-const STATUS_KEYS: Record<string, DictKey> = {
-  ready: "mlrl.status.ready",
-  training: "mlrl.status.training",
-  failed: "mlrl.status.failed",
-};
+import { HEADLINE, useMetricFormat, useStatusLabel } from "./labels.ts";
 
 function HeadlineMetrics({ model }: { model: ModelSummary }) {
   const { t } = useI18n();
@@ -46,6 +38,7 @@ export function Registry({
   onActivate: (model: ModelSummary) => void;
 }) {
   const { t, fmt } = useI18n();
+  const statusLabel = useStatusLabel();
   const columns: Column<ModelSummary>[] = [
     {
       key: "kind",
@@ -104,7 +97,7 @@ export function Registry({
     {
       key: "status",
       header: t("mlrl.col.status"),
-      cell: (m) => <>{m.status in STATUS_KEYS ? t(STATUS_KEYS[m.status] as DictKey) : m.status}</>,
+      cell: (m) => statusLabel(m.status),
     },
     { key: "metrics", header: t("mlrl.col.metrics"), cell: (m) => <HeadlineMetrics model={m} /> },
     {

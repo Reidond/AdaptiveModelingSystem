@@ -2,12 +2,20 @@ import type { ModelKind } from "../../../shared/api.ts";
 import type { DictKey } from "../../i18n/dict.ts";
 import { useI18n } from "../../i18n/index.tsx";
 
-export const MODEL_KINDS: readonly ModelKind[] = [
-  "mlp-predictor",
-  "rl-policy",
-  "scheduler-cost",
-  "depth-sweep",
-];
+/** Statuses the registry uses; unknown ones are printed as they are. */
+const STATUS_KEYS: Record<string, DictKey> = {
+  ready: "mlrl.status.ready",
+  training: "mlrl.status.training",
+  failed: "mlrl.status.failed",
+};
+
+export function useStatusLabel(): (status: string) => string {
+  const { t } = useI18n();
+  return (status) => {
+    const key = STATUS_KEYS[status];
+    return key ? t(key) : status;
+  };
+}
 
 const PLAIN: Record<string, DictKey> = {
   bestValLoss: "mlrl.m.bestValLoss",
