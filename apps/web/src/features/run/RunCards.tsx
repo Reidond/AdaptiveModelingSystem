@@ -171,7 +171,7 @@ export function RunCards({ run, rows }: { run: RunDetail; rows: readonly Iterati
               label: t("dashboard.f.status"),
               value: (
                 <span className="inline-flex flex-wrap items-center justify-end gap-2">
-                  <StatusBadge status={run.status} />
+                  <StatusBadge status={run.status} outcome={run.outcome} />
                   {run.outcome && (
                     <span className="font-normal text-muted">{outcomeText(t, run.outcome)}</span>
                   )}

@@ -102,7 +102,7 @@ export function RunPage() {
         title={data.title ?? `${t("run.title")} ${shortId}`}
         lead={
           <span className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={data.status} />
+            <StatusBadge status={data.status} outcome={data.outcome} />
             <TierBadge tier={data.task.tier} />
             <Badge tone="accent">{data.problem}</Badge>
             <Badge>{t(`exec.${data.execution}`)}</Badge>

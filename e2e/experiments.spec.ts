@@ -285,3 +285,23 @@ test.describe("accessibility", () => {
     }
   }
 });
+
+test("t4.3: the thesis reference is a compact control that opens a dialog, not a block that sizes the rows", async ({
+  page,
+}) => {
+  test.setTimeout(3 * 60_000);
+  await open(page, "/experiments/t4.3", { lang: "en" });
+  await ready(page);
+  const control = page.getByTestId("thesis-ref-open").first();
+  await expect(control).toBeVisible();
+  // The collapsed cell is one small control: it cannot reserve several lines of row height.
+  const box = await control.boundingBox();
+  expect(box?.height ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(32);
+  await control.click();
+  const dialog = page.getByTestId("thesis-ref-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Reported in thesis (reference only)");
+  expect(await dialog.locator("dd").count()).toBeGreaterThan(2);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});

@@ -135,6 +135,7 @@ test.describe("new task", () => {
 
   test("starting an edge-mode P1 run opens the run page and iterations arrive live", async ({
     page,
+    request,
   }) => {
     await page.goto("/new");
     await expect(page.getByTestId("preview-method")).toBeVisible();
@@ -145,7 +146,14 @@ test.describe("new task", () => {
     await expect(run).toBeVisible();
     await expect(page.getByTestId("timeline-item").first()).toBeVisible();
     await expect(run).toHaveAttribute("data-run-status", "succeeded", { timeout: 150_000 });
-    await expect(page.getByTestId("card-results")).toContainText("Успіх");
+    // Lifecycle status vs outcome: "Success" only when the criteria were met, else "Finished · ε not reached".
+    const id = page.url().split("/").pop() ?? "";
+    const outcome = ((await (await request.get(`/api/runs/${id}`)).json()) as { outcome: string })
+      .outcome;
+    await expect(page.getByTestId("card-results").getByTestId("status-badge")).toHaveAttribute(
+      "data-state",
+      outcome === "converged" ? "succeeded" : "unmet",
+    );
     await page.getByTestId("tab-history").click();
     await expect(page.getByTestId("history-row").first()).toBeVisible();
     await page.getByTestId("tab-events").click();
@@ -230,6 +238,39 @@ test.describe("run page", () => {
     await expect(page.getByTestId("event-log")).not.toContainText(
       /виконана \([\w-]+, [\d.,]+ мс\)/,
     );
+  });
+
+  test("a run that ended without reaching ε is not shown as a success", async ({
+    page,
+    request,
+  }) => {
+    // Premise: the thesis demo run stops at the iteration limit with ε not reached.
+    const run = (await (await request.get(`/api/runs/${demoRun}`)).json()) as {
+      status: string;
+      outcome: string;
+    };
+    expect(run.status).toBe("succeeded");
+    expect(run.outcome).toBe("max-iterations");
+
+    await page.goto(`/runs/${demoRun}`);
+    // The lifecycle status stays "succeeded"; the badges show the outcome.
+    await expect(page.getByTestId("run-page")).toHaveAttribute("data-run-status", "succeeded");
+    const header = page.getByTestId("status-badge").first();
+    await expect(header).toHaveAttribute("data-state", "unmet");
+    await expect(header).toHaveText("Завершено · ε не досягнуто");
+    const card = page.getByTestId("card-results").getByTestId("status-badge");
+    await expect(card).toHaveText("Завершено · ε не досягнуто");
+    await expect(page.getByTestId("convergence-badge")).toContainText("не досягнуто");
+
+    // The recent-runs table of the dashboard says the same.
+    await page.goto(`/?run=${demoRun}`);
+    const row = page.getByTestId("recent-run").filter({ hasText: "seed demo" });
+    await expect(row.first().getByTestId("status-badge")).toHaveAttribute("data-state", "unmet");
+
+    // And in English.
+    await page.evaluate(() => localStorage.setItem("ams.lang", "en"));
+    await page.goto(`/runs/${demoRun}`);
+    await expect(page.getByTestId("status-badge").first()).toHaveText("Finished · ε not reached");
   });
 
   test("the thesis demo run is labelled simulated and shows decomposition cells", async ({

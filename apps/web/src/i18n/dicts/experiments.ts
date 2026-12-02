@@ -168,6 +168,9 @@ export const uk = {
   "experiments.refKey.adaptive": "адапт.",
   "experiments.refKey.model": "модель",
   "experiments.refKey.relativeErrorPercent": "похибка, %",
+  "experiments.ref.show": "Показати ({n})",
+  "experiments.ref.hint":
+    "Значення цього рядка з дисертації — лише довідка: числа не обчислені цією системою.",
   "experiments.refKey.Nx": "Nx",
   "experiments.refKey.dxMin": "Δx_min",
   "experiments.refKey.dxMax": "Δx_max",
@@ -572,6 +575,9 @@ export const en: Record<keyof typeof uk, string> = {
   "experiments.refKey.adaptive": "adaptive",
   "experiments.refKey.model": "model",
   "experiments.refKey.relativeErrorPercent": "error, %",
+  "experiments.ref.show": "Show ({n})",
+  "experiments.ref.hint":
+    "This row's values as reported in the thesis — reference only: they are not computed by this system.",
   "experiments.refKey.Nx": "Nx",
   "experiments.refKey.dxMin": "Δx_min",
   "experiments.refKey.dxMax": "Δx_max",

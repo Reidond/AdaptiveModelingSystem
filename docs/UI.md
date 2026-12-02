@@ -47,6 +47,11 @@ amplitude + field, P5 T/R/A spectra, n(z) and the |E(z,λ)| map — and says so 
 ## Honesty and accessibility rules
 
 * Simulated numbers (demo solver, virtual cluster) carry a `simulated` badge; GPU is `n/a`, never a number.
+* **Status vs outcome.** The lifecycle status (`succeeded`, `failed`, …) stays what the API says, but a run that
+  finished without meeting its criteria (`outcome` ≠ `converged`, e.g. the iteration limit) is shown as "Finished · ε not
+  reached" in the warning tone, never as a green "Success" (`StatusBadge`: run header, Д1 card, recent runs).
+* **Thesis reference cells** (“reported in thesis”) are compact: one or two values read inline, a longer record is behind a
+  small button that opens it in a dialog, so the cell never sizes the table row.
 * **Clocks are labelled by their source** (`features/run/clock.ts`). Browser-pool timings are real `performance.now()`
   readings and are shown as durations. A Cloudflare Worker's clock does not advance during computation (production
   edge timings are always ≈ 0), so the time of an edge run is *not measurable*: the Д1 card says so and shows the work

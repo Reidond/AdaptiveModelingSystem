@@ -180,7 +180,7 @@ function recentColumns(
     {
       key: "status",
       header: t("dashboard.f.status"),
-      cell: (r) => <StatusBadge status={r.status} />,
+      cell: (r) => <StatusBadge status={r.status} outcome={r.outcome} />,
     },
     { key: "exec", header: t("dashboard.col.exec"), cell: (r) => t(`exec.${r.execution}`) },
     {

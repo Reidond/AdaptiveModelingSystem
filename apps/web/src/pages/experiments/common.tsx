@@ -1,5 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import type { ExperimentResponse } from "../../../shared/api.ts";
 import { ChartCard, type ChartTable } from "../../charts/ChartCard.tsx";
 import type { Option } from "../../charts/options.ts";
@@ -7,6 +7,7 @@ import type { DictKey } from "../../i18n/dict.ts";
 import { useI18n } from "../../i18n/index.tsx";
 import { type Column, DataTable } from "../../ui/DataTable.tsx";
 import { Disclosure } from "../../ui/Disclosure.tsx";
+import { Modal } from "../../ui/Overlays.tsx";
 import { Card, Stat } from "../../ui/Page.tsx";
 import { ErrorState } from "../../ui/States.tsx";
 
@@ -146,29 +147,63 @@ const REF_LABELS: Record<string, DictKey> = {
 };
 
 /**
- * The value of a thesis table, rendered compactly and clearly apart from computed numbers
- * (muted + italic from the column, label/value pairs, never mixed into computed columns).
+ * The value of a thesis table, rendered clearly apart from computed numbers (muted + italic from the column,
+ * label/value pairs, never mixed into computed columns). One or two values read inline; a longer record is behind a
+ * small button that opens it in a dialog, so the cell never sizes the table row.
  */
 export function ThesisCell({ value }: { value: unknown }) {
   const { fmt, t } = useI18n();
+  const [open, setOpen] = useState(false);
   if (value === null || value === undefined) return <span aria-hidden="true">—</span>;
   const show = (v: unknown): string =>
     isNum(v) ? fmt.sig(v, 4) : Array.isArray(v) ? v.join("–") : String(v);
   if (typeof value !== "object" || Array.isArray(value)) return <>{show(value)}</>;
   const entries = Object.entries(value as Row).filter(([, v]) => v !== null && v !== undefined);
-  // Few entries read as a short column; many entries (table 4.3) wrap into a compact block.
-  const wide = entries.length > 4;
+  const pairs = entries.map(([k, v]) => ({
+    key: k,
+    label: REF_LABELS[k] ? t(REF_LABELS[k]) : k,
+    value: show(v),
+  }));
+  if (pairs.length <= 2) {
+    return (
+      <dl className="m-0 flex flex-col gap-y-0.5 text-xs">
+        {pairs.map((p) => (
+          <div key={p.key} className="flex gap-1.5 whitespace-nowrap">
+            <dt className="after:content-[':']">{p.label}</dt>
+            <dd className="m-0">{p.value}</dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
   return (
-    <dl
-      className={`m-0 flex gap-x-3 gap-y-0.5 text-xs ${wide ? "min-w-[16rem] max-w-[26rem] flex-wrap" : "flex-col"}`}
-    >
-      {entries.map(([k, v]) => (
-        <div key={k} className="flex gap-1.5 whitespace-nowrap">
-          <dt className="after:content-[':']">{REF_LABELS[k] ? t(REF_LABELS[k]) : k}</dt>
-          <dd className="m-0">{show(v)}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <button
+        type="button"
+        data-testid="thesis-ref-open"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+        className="inline-flex min-h-6 items-center whitespace-nowrap rounded-md px-1.5 text-xs font-medium text-accent not-italic underline decoration-dotted underline-offset-2 hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      >
+        {t("experiments.ref.show", { n: pairs.length })}
+      </button>
+      <Modal
+        open={open}
+        onOpenChange={setOpen}
+        title={t("common.reported")}
+        description={t("experiments.ref.hint")}
+        testId="thesis-ref-dialog"
+      >
+        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          {pairs.map((p) => (
+            <div key={p.key} className="contents">
+              <dt className="text-muted">{p.label}</dt>
+              <dd className="tnum m-0 text-right">{p.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </Modal>
+    </>
   );
 }
 

@@ -31,6 +31,7 @@ export function Badge({
   dot,
   testId,
   title,
+  state,
 }: {
   tone?: Tone;
   children: ReactNode;
@@ -38,10 +39,13 @@ export function Badge({
   dot?: boolean;
   testId?: string;
   title?: string;
+  /** Machine-readable state of the badge (`data-state`). */
+  state?: string;
 }) {
   return (
     <span
       data-testid={testId}
+      data-state={state}
       title={title}
       className={cn(
         "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold leading-5",
@@ -79,10 +83,29 @@ const STATUS_TONE: Record<RunState, Tone> = {
   cancelled: "warn",
 };
 
-export function StatusBadge({ status }: { status: RunState }) {
+/**
+ * Lifecycle status of a run. A run that finished without meeting its criteria (`outcome` ≠ "converged", e.g. the
+ * iteration limit was reached) is not a success: it reads "Finished · ε not reached" in the warning tone. The
+ * lifecycle status itself stays what the API says (`data-state` is `succeeded` or `unmet`).
+ */
+export function StatusBadge({ status, outcome }: { status: RunState; outcome?: string | null }) {
   const { t } = useI18n();
+  const unmet = status === "succeeded" && !!outcome && outcome !== "converged";
+  if (unmet) {
+    return (
+      <Badge
+        tone="warn"
+        dot
+        testId="status-badge"
+        state="unmet"
+        title={outcome === "max-iterations" ? t("outcome.max-iterations") : undefined}
+      >
+        {t("status.unmet")}
+      </Badge>
+    );
+  }
   return (
-    <Badge tone={STATUS_TONE[status]} dot testId="status-badge">
+    <Badge tone={STATUS_TONE[status]} dot testId="status-badge" state={status}>
       {t(`status.${status}`)}
     </Badge>
   );
