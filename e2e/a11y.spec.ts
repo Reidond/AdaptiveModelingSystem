@@ -280,12 +280,11 @@ test.describe("keyboard", () => {
       await page.keyboard.press("ArrowRight");
       await expect(tab(next)).toBeFocused();
       await expect(tab(next)).toHaveAttribute("aria-selected", "true");
-      const panel = page.getByRole("tabpanel");
+      // The leaving panel stays in the DOM (inert) for its exit transition: pick the panel this tab labels.
+      const tabId = (await tab(next).getAttribute("id")) ?? "";
+      const panel = page.locator(`[role="tabpanel"][aria-labelledby="${tabId}"]`);
       await expect(panel).toBeVisible();
-      await expect(panel).toHaveAttribute(
-        "aria-labelledby",
-        (await tab(next).getAttribute("id")) ?? "",
-      );
+      await expect(panel).not.toHaveAttribute("inert");
     }
     // At the end ArrowRight wraps to the first tab; ArrowLeft wraps back; Home/End jump.
     await page.keyboard.press("ArrowRight");
