@@ -132,7 +132,19 @@ export async function train(args: string[]): Promise<number> {
         ? {
             tasks: state.heldOut.tasks,
             selected: state.heldOut.selected,
-            beatsHeuristic: state.heldOut.beatsHeuristic,
+            // activation gate: the 95 % CI of the paired reward difference on the confirm split is above 0
+            beatsHeuristic: state.heldOut.confirm?.beatsHeuristic ?? false,
+            testBeatsHeuristic: state.heldOut.beatsHeuristic,
+            confirm: state.heldOut.confirm
+              ? {
+                  tasks: state.heldOut.confirm.tasks,
+                  reward: {
+                    policy: state.heldOut.confirm.policy.reward,
+                    heuristic: state.heldOut.confirm.heuristic.reward,
+                    delta: state.heldOut.confirm.policy.vsHeuristic?.reward,
+                  },
+                }
+              : null,
             reward: {
               policy: state.heldOut.policy.reward,
               heuristic: state.heldOut.heuristic.reward,

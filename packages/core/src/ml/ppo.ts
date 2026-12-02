@@ -101,6 +101,11 @@ export interface PpoConfig {
   residualMargins: number[];
   /** Size of the final held-out *test* evaluation reported with the model (≤ the split size). */
   testTasks: number;
+  /**
+   * Size of the *confirm*-split evaluation (≤ 48): the gate for activation — `metrics.beatsHeuristic` is
+   * 1 only if the paired reward difference on these tasks has a 95 % CI above 0. 0 disables it (never activates).
+   */
+  confirmTasks: number;
 }
 
 export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig {
@@ -143,6 +148,7 @@ export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig
     validation: { tasks: 16, every: 5 },
     residualMargins: [0.2, 0.4, 0.6, 0.8],
     testTasks: 48,
+    confirmTasks: 48,
   };
   if (profile === "smoke") {
     return {
@@ -165,6 +171,7 @@ export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig
       validation: { tasks: 4, every: 5 },
       residualMargins: [0.5],
       testTasks: 8,
+      confirmTasks: 8,
     };
   }
   return base;
@@ -214,21 +221,43 @@ export interface Checkpoint {
 
 export type CheckpointRecord = Omit<Checkpoint, "actor"> & { margin: number };
 
-export interface HeldOutReport {
-  split: "test";
+/** One held-out split scored for the shipped policy, the heuristic and the coarse mesh. */
+export interface SplitReport {
+  split: "test" | "confirm";
   tasks: number;
   policy: ControllerReport;
   heuristic: ControllerReport;
   coarse: ControllerReport;
+  /** The policy's paired reward difference to the heuristic has a 95 % CI above 0 on this split. */
+  beatsHeuristic: boolean;
+}
+
+/** The test split (top-level fields) plus the `confirm` split, which gates activation. */
+export interface HeldOutReport extends SplitReport {
+  split: "test";
   selected: {
     stage: string;
     iteration: number;
     margin: number;
+    /** What the shipped controller is (a DAgger student, …), in words. */
+    label: string;
     validationReward: number;
     validationDelta: number;
   };
-  /** The policy's paired reward difference to the heuristic has a 95 % CI above 0. */
-  beatsHeuristic: boolean;
+  /** The same on the untouched `confirm` split — the activation gate (`false` if not evaluated). */
+  confirm: SplitReport | null;
+}
+
+/** Honest description of the shipped controller: a distilled student, not "a PPO policy". */
+export function describePolicy(stage: string, margin: number): string {
+  if (margin >= 1) return "the heuristic Δx controller (no learned override beat it on validation)";
+  const base =
+    stage === "ppo"
+      ? "DAgger student (distilled from a privileged oracle) fine-tuned with KL-regularised PPO"
+      : stage === "dagger"
+        ? "DAgger student distilled from a privileged oracle"
+        : "behaviour-cloned start (≈ the heuristic)";
+  return margin > 0 ? `${base}, as a residual over the heuristic (override margin ${margin})` : base;
 }
 
 const CURVES = [
@@ -404,8 +433,13 @@ export function ppoUpdate(
   const rng = new Rng(state.rng);
   const { actor, critic } = nets(state);
   const m = batch.m;
-  // Learning-rate schedule of the actor over the PPO iterations (the critic keeps its rate).
-  const progress = cfg.iterations > 1 ? state.iteration / (cfg.iterations - 1) : 0;
+  // Learning-rate schedule of the actor over the iterations that update it (the critic-only warm-up
+  // iterations do not count; the critic keeps its rate).
+  const actorIters = Math.max(1, cfg.iterations - cfg.criticWarmupIterations);
+  const progress =
+    actorIters > 1
+      ? Math.min(1, Math.max(0, state.iteration - cfg.criticWarmupIterations) / (actorIters - 1))
+      : 0;
   const lrFactor =
     cfg.lrSchedule.kind === "cosine"
       ? cfg.lrSchedule.final + (1 - cfg.lrSchedule.final) * 0.5 * (1 + Math.cos(Math.PI * progress))
@@ -740,8 +774,11 @@ export function exportPpoModel(
         "Reward −(α·L2 + β·cost), α = 1, β = 0.1, L2 as a fraction, cost = node-steps / reference node-steps.",
         ...(state.heldOut
           ? [
-              `Held-out test split (${state.heldOut.tasks} tasks, disjoint from training and validation tasks): paired reward difference to the heuristic ${fmtCi(state.heldOut.policy.vsHeuristic?.reward)}; the policy ${state.heldOut.beatsHeuristic ? "beats" : "does not beat"} the heuristic with a 95 % CI.`,
-              `Shipped checkpoint: ${state.heldOut.selected.stage} #${state.heldOut.selected.iteration}, residual margin ${state.heldOut.selected.margin}, chosen on the validation split (never on the test split).`,
+              `Shipped controller: ${state.heldOut.selected.label} (checkpoint ${state.heldOut.selected.stage} #${state.heldOut.selected.iteration}, chosen on the validation split, never on the test or confirm splits).`,
+              `Held-out test split (${state.heldOut.tasks} tasks, disjoint from training and validation tasks): paired reward difference to the heuristic ${fmtCi(state.heldOut.policy.vsHeuristic?.reward)}; ${state.heldOut.beatsHeuristic ? "the 95 % CI is above 0" : "the 95 % CI is not above 0"}.`,
+              state.heldOut.confirm
+                ? `Confirm split (${state.heldOut.confirm.tasks} tasks, untouched): paired reward difference ${fmtCi(state.heldOut.confirm.policy.vsHeuristic?.reward)}; the policy ${state.heldOut.confirm.beatsHeuristic ? "beats" : "does not beat"} the heuristic with a 95 % CI (the activation gate).`
+                : "The confirm split was not evaluated: the policy is not claimed to beat the heuristic.",
             ]
           : []),
       ],
@@ -768,6 +805,29 @@ function heldOutSummary(h: HeldOutReport): unknown {
     coarse: strip(h.coarse),
     selected: h.selected,
     beatsHeuristic: h.beatsHeuristic,
+    confirm: h.confirm
+      ? {
+          tasks: h.confirm.tasks,
+          policy: strip(h.confirm.policy),
+          heuristic: strip(h.confirm.heuristic),
+          coarse: strip(h.confirm.coarse),
+          beatsHeuristic: h.confirm.beatsHeuristic,
+        }
+      : null,
+  };
+}
+
+function confirmMetrics(h: HeldOutReport): Record<string, number> {
+  const c = h.confirm;
+  const d = c?.policy.vsHeuristic?.reward;
+  return {
+    confirmTasks: c?.tasks ?? 0,
+    confirmPolicyReward: c?.policy.reward.mean ?? 0,
+    confirmHeuristicReward: c?.heuristic.reward.mean ?? 0,
+    confirmDeltaReward: d?.mean ?? 0,
+    confirmDeltaCiLo: d?.ci95[0] ?? 0,
+    confirmDeltaCiHi: d?.ci95[1] ?? 0,
+    confirmWinRate: d?.winRate ?? 0,
   };
 }
 
@@ -793,7 +853,10 @@ function heldOutMetrics(state: PpoState): Record<string, number> {
     heldOutHeuristicNodeStepRatio: h.heuristic.nodeStepRatio.mean,
     heldOutPolicyMeanNodes: h.policy.meanNodes.mean,
     heldOutHeuristicMeanNodes: h.heuristic.meanNodes.mean,
-    beatsHeuristic: h.beatsHeuristic ? 1 : 0,
+    testBeatsHeuristic: h.beatsHeuristic ? 1 : 0,
+    // The activation gate: the 95 % CI of the paired reward difference on the untouched `confirm` split is above 0.
+    beatsHeuristic: h.confirm?.beatsHeuristic ? 1 : 0,
+    ...confirmMetrics(h),
     selectedIteration: h.selected.iteration,
     validationReward: h.selected.validationReward,
     validationDelta: h.selected.validationDelta,

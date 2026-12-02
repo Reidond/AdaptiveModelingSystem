@@ -125,6 +125,9 @@ test("selecting a model shows its card and training curves with data tables", as
     policy.curves.trainReturn?.length ?? -1,
   );
 
+  // the held-out verdict is on the card: the bundled smoke policy has no comparison with the heuristic
+  await expect(page.getByTestId("model-beats")).toHaveText(/не оцінено/);
+
   // the selection is kept in the URL and survives a reload
   await expect(page).toHaveURL(/model=bundled%3Apolicy/);
   await page.reload();
@@ -194,7 +197,7 @@ test("fig 4.6: the mesh dynamics of both controllers are computed in the browser
   const stats = page.getByTestId("dyn-stats-row");
   await expect(stats).toHaveCount(2);
   await expect(stats.nth(0)).toContainText("Евристика Δx");
-  await expect(stats.nth(1)).toContainText("Політика PPO");
+  await expect(stats.nth(1)).toContainText("Навчена політика");
   await expect(stats.nth(1)).toContainText("ppo:");
   for (const id of ["dyn-nodes", "dyn-dx", "dyn-u"]) {
     await page.getByTestId(id).getByRole("button", { name: "Показати таблицю даних" }).click();
@@ -203,7 +206,7 @@ test("fig 4.6: the mesh dynamics of both controllers are computed in the browser
     expect(await table.locator("tbody tr").count()).toBeGreaterThanOrEqual(10);
     const headers = await table.getByRole("columnheader").allTextContents();
     expect(headers).toContain("Евристика Δx");
-    expect(headers).toContain("Політика PPO");
+    expect(headers).toContain("Навчена політика");
     if (id === "dyn-u") expect(headers.some((h) => h.startsWith("Еталон"))).toBe(true);
   }
   // Δx spans dyadic levels: log scale, said on the chart

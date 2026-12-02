@@ -30,6 +30,41 @@ const PLAIN: Record<string, DictKey> = {
   bcAccuracy: "mlrl.m.bcAccuracy",
   bestDepth: "mlrl.m.bestDepth",
   samples: "mlrl.m.samples",
+  beatsHeuristic: "mlrl.m.beatsHeuristic",
+  testBeatsHeuristic: "mlrl.m.testBeatsHeuristic",
+  validationReward: "mlrl.m.validationReward",
+  validationDelta: "mlrl.m.validationDelta",
+  selectedIteration: "mlrl.m.selectedIteration",
+  residualMargin: "mlrl.m.residualMargin",
+};
+
+/** 0/1 metrics shown as yes/no. */
+const YES_NO = new Set(["beatsHeuristic", "testBeatsHeuristic"]);
+
+/** Held-out comparison metrics (`heldOut…` = test split, `confirm…` = confirm split) by measure. */
+const HELD: Record<string, DictKey> = {
+  Tasks: "mlrl.h.tasks",
+  PolicyReward: "mlrl.h.policyReward",
+  PolicyRewardCiLo: "mlrl.h.policyRewardCiLo",
+  PolicyRewardCiHi: "mlrl.h.policyRewardCiHi",
+  HeuristicReward: "mlrl.h.heuristicReward",
+  HeuristicRewardCiLo: "mlrl.h.heuristicRewardCiLo",
+  HeuristicRewardCiHi: "mlrl.h.heuristicRewardCiHi",
+  DeltaReward: "mlrl.h.deltaReward",
+  DeltaCiLo: "mlrl.h.deltaCiLo",
+  DeltaCiHi: "mlrl.h.deltaCiHi",
+  WinRate: "mlrl.h.winRate",
+  PolicyL2Percent: "mlrl.h.policyL2Percent",
+  HeuristicL2Percent: "mlrl.h.heuristicL2Percent",
+  PolicyNodeStepRatio: "mlrl.h.policyNodeStepRatio",
+  HeuristicNodeStepRatio: "mlrl.h.heuristicNodeStepRatio",
+  PolicyMeanNodes: "mlrl.h.policyMeanNodes",
+  HeuristicMeanNodes: "mlrl.h.heuristicMeanNodes",
+};
+
+const SPLITS: Record<string, DictKey> = {
+  heldOut: "mlrl.split.heldOut",
+  confirm: "mlrl.split.confirm",
 };
 
 const BY_TARGET: Record<string, DictKey> = {
@@ -61,7 +96,13 @@ const WHO: Record<string, DictKey> = {
 /** Headline metrics shown in the registry table, per kind (the full list is on the model card). */
 export const HEADLINE: Record<ModelKind, readonly string[]> = {
   "mlp-predictor": ["testNormalizedLoss", "testR2_timeMs", "testR2_error", "testR2_nodes"],
-  "rl-policy": ["policyMeanReward", "heuristicMeanReward", "bcAccuracy"],
+  "rl-policy": [
+    "beatsHeuristic",
+    "confirmDeltaReward",
+    "policyMeanReward",
+    "heuristicMeanReward",
+    "bcAccuracy",
+  ],
   "scheduler-cost": ["testR2_workOverEstimate", "testNormalizedLoss"],
   "depth-sweep": ["bestDepth", "samples"],
 };
@@ -84,9 +125,20 @@ export function useMetricFormat() {
       const name = WHO[who[1] as string];
       if (base && name) return t(base, { who: t(name) });
     }
+    const held = /^(heldOut|confirm)([A-Z].*)$/.exec(key);
+    if (held) {
+      const base = HELD[held[2] as string];
+      const split = SPLITS[held[1] as string];
+      if (base && split) return t(base, { split: t(split) });
+    }
     return key;
   };
-  const value = (v: number): string =>
-    Number.isInteger(v) && Math.abs(v) >= 1 ? fmt.int(v) : fmt.sig(v, 4);
+  /** `key` (when known) lets 0/1 flags read yes/no. */
+  const value = (v: number, key?: string): string =>
+    key !== undefined && YES_NO.has(key)
+      ? t(v === 1 ? "common.yes" : "common.no")
+      : Number.isInteger(v) && Math.abs(v) >= 1
+        ? fmt.int(v)
+        : fmt.sig(v, 4);
   return { label, value };
 }

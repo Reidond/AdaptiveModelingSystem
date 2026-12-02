@@ -51,7 +51,7 @@ function HeadlineMetrics({ model }: { model: ModelSummary }) {
       {keys.map((k) => (
         <li key={k} className="whitespace-nowrap">
           <span className="text-muted">{f.label(k)}: </span>
-          <span className="tnum font-medium">{f.value(model.metrics[k] as number)}</span>
+          <span className="tnum font-medium">{f.value(model.metrics[k] as number, k)}</span>
         </li>
       ))}
     </ul>

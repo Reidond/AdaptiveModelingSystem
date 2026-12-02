@@ -19,9 +19,11 @@ import {
   type Checkpoint,
   type CheckpointRecord,
   type HeldOutReport,
+  describePolicy,
   type PpoConfig,
   type PpoState,
   ppoIteration,
+  type SplitReport,
   warmStart,
 } from "./ppo.ts";
 import { PRODUCTION_ENV } from "./ppo-env.ts";
@@ -297,9 +299,15 @@ export function scoreHeldOutTask(
   margin: number,
   index: number,
   cache?: PreparedCache,
+  split: "test" | "confirm" = "test",
 ): HeldOutRow {
-  const [pt] = preparedTasks("test", cfg.testTasks, [index], cache);
-  if (!pt) throw new Error(`no held-out test task ${index}`);
+  const [pt] = preparedTasks(
+    split,
+    split === "test" ? cfg.testTasks : cfg.confirmTasks,
+    [index],
+    cache,
+  );
+  if (!pt) throw new Error(`no held-out ${split} task ${index}`);
   return {
     policy: scoreController(pt, actorController(actor, cfg, margin), cfg.reward),
     heuristic: scoreController(pt, undefined, cfg.reward),
@@ -307,11 +315,43 @@ export function scoreHeldOutTask(
   };
 }
 
-/** Builds the held-out report from per-task rows and installs the shipped policy into the state. */
+/** Number of tasks of a held-out split that a configuration evaluates. */
+export const heldOutCount = (cfg: PpoConfig, split: "test" | "confirm"): number =>
+  Math.min(split === "test" ? cfg.testTasks : cfg.confirmTasks, splitSize(split));
+
+function splitReport(
+  split: "test" | "confirm",
+  rows: readonly HeldOutRow[],
+  label: string,
+): SplitReport {
+  const hRows = rows.map((r) => r.heuristic);
+  const heuristic = reportOf(HEURISTIC_ENTRY, hRows);
+  const policy = reportOf({ id: "policy", label }, rows.map((r) => r.policy), hRows);
+  const coarse = reportOf(
+    { id: "coarse", label: "Uniform coarse mesh" },
+    rows.map((r) => r.coarse),
+    hRows,
+  );
+  return {
+    split,
+    tasks: rows.length,
+    policy,
+    heuristic,
+    coarse,
+    beatsHeuristic: policy.vsHeuristic?.reward.significantWin ?? false,
+  };
+}
+
+/**
+ * Builds the held-out report from per-task rows of the test and confirm splits and installs the shipped
+ * policy into the state. `beatsHeuristic` of the confirm split is the activation gate; with no confirm
+ * rows the policy is not claimed to win.
+ */
 export function assembleHeldOut(
   state: PpoState,
-  rows: readonly HeldOutRow[],
+  testRows: readonly HeldOutRow[],
   sel: { margin: number; validationReward: number; validationDelta: number },
+  confirmRows: readonly HeldOutRow[] = [],
 ): HeldOutReport {
   const best = state.best;
   const stage = best?.stage ?? "bc";
@@ -321,40 +361,29 @@ export function assembleHeldOut(
   for (const rec of state.checkpoints) {
     if (rec.stage === stage && rec.iteration === iteration) rec.margin = sel.margin;
   }
-  const hRows = rows.map((r) => r.heuristic);
-  const heuristic = reportOf(HEURISTIC_ENTRY, hRows);
-  const policy = reportOf(
-    { id: "policy", label: `PPO policy (${stage} #${iteration})` },
-    rows.map((r) => r.policy),
-    hRows,
-  );
-  const coarse = reportOf(
-    { id: "coarse", label: "Uniform coarse mesh" },
-    rows.map((r) => r.coarse),
-    hRows,
-  );
+  const label = describePolicy(stage, sel.margin);
+  const test = splitReport("test", testRows, label);
   const held: HeldOutReport = {
+    ...test,
     split: "test",
-    tasks: rows.length,
-    policy,
-    heuristic,
-    coarse,
-    selected: { stage, iteration, margin: sel.margin, ...pick(sel) },
-    beatsHeuristic: policy.vsHeuristic?.reward.significantWin ?? false,
+    selected: {
+      stage,
+      iteration,
+      margin: sel.margin,
+      label,
+      validationReward: sel.validationReward,
+      validationDelta: sel.validationDelta,
+    },
+    confirm: confirmRows.length > 0 ? splitReport("confirm", confirmRows, label) : null,
   };
   state.heldOut = held;
   state.done = true;
   return held;
 }
 
-const pick = (sel: { validationReward: number; validationDelta: number }) => ({
-  validationReward: sel.validationReward,
-  validationDelta: sel.validationDelta,
-});
-
 /**
  * In-process finalisation: the best validation checkpoint, then the residual margin with the best
- * validation reward, then the held-out test split (touched once).
+ * validation reward, then the held-out test split and the confirm split (each touched once).
  */
 export function finalizeTraining(state: PpoState, hooks: TrainHooks = {}): HeldOutReport {
   const cfg = state.config;
@@ -370,9 +399,9 @@ export function finalizeTraining(state: PpoState, hooks: TrainHooks = {}): HeldO
   }
   const sel = selectResidual(state, evaluated);
   const actor = best?.actor ?? state.actor;
-  const n = Math.min(cfg.testTasks, splitSize("test"));
-  const rows = Array.from({ length: n }, (_, i) =>
-    scoreHeldOutTask(cfg, actor, sel.margin, i, hooks.cache),
-  );
-  return assembleHeldOut(state, rows, sel);
+  const rowsOf = (split: "test" | "confirm"): HeldOutRow[] =>
+    Array.from({ length: heldOutCount(cfg, split) }, (_, i) =>
+      scoreHeldOutTask(cfg, actor, sel.margin, i, hooks.cache, split),
+    );
+  return assembleHeldOut(state, rowsOf("test"), sel, rowsOf("confirm"));
 }

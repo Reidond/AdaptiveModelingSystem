@@ -28,6 +28,7 @@ import {
 import { runTrainingJob, type TrainingJob } from "../training/jobs.ts";
 import {
   activateModel,
+  activationRefusal,
   activeRow,
   getJsonOrNull,
   getModelRow,
@@ -84,7 +85,10 @@ const TrainBody = z.object({
     .max(2 ** 31)
     .default(1),
   source: z.enum(["synthetic", "kb", "both"]).default("synthetic"),
+  /** Activate the registered models; a Δx policy only if it beat the heuristic on the confirm split. */
   activate: z.boolean().default(true),
+  /** PPO only: tasks of the confirm split (0–48) scored for the activation gate; default per profile. */
+  confirmTasks: z.number().int().min(0).max(48).optional(),
 });
 
 /**
@@ -303,6 +307,26 @@ models.post("/:id/activate", async (c) => {
   const denied = await adminError(c);
   if (denied) return denied;
   const id = decodeURIComponent(c.req.param("id"));
+  let force = false;
+  try {
+    const text = await c.req.text();
+    if (text.trim()) force = (JSON.parse(text) as { force?: unknown }).force === true;
+  } catch {
+    return c.json(errorBody("invalid_json", "Request body must be valid JSON"), 400);
+  }
+  const existing = await getModelRow(c.env, id);
+  if (existing?.status === "ready" && !force) {
+    const refusal = activationRefusal(existing.kind, existing.metrics);
+    if (refusal) {
+      return c.json(
+        errorBody(
+          "not_beating_heuristic",
+          `${refusal}; send {"force": true} to activate it anyway`,
+        ),
+        409,
+      );
+    }
+  }
   const row = await activateModel(c.env, id);
   if (!row) return c.json(errorBody("not_found", `No ready model ${id}`), 404);
   invalidateActiveModels();

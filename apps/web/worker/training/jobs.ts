@@ -10,7 +10,6 @@ import {
   collectRollouts,
   daggerBatchToJson,
   datasetToJson,
-  defaultPpoConfig,
   deserializePpo,
   generateCostBatch,
   generatePredictorBatch,
@@ -21,7 +20,6 @@ import {
   scoreHeldOutTask,
   scoreHeuristicValidation,
   type TaskScore,
-  type TrainProfile,
 } from "@ams/core";
 import { getJson, putJson } from "./store.ts";
 
@@ -32,8 +30,6 @@ export type TrainingJob =
       type: "ppo-rollout";
       key: string;
       statePath: string;
-      profile: TrainProfile;
-      seed: number;
       taskSeeds: number[];
     }
   | {
@@ -50,7 +46,7 @@ export type TrainingJob =
       type: "ppo-eval";
       statePath: string;
       what: "actor" | "best" | "heuristic";
-      split: "validation" | "test";
+      split: "validation" | "test" | "confirm";
       indices: number[];
       margin: number;
     };
@@ -66,7 +62,7 @@ export interface JobResult {
 }
 
 /** Result payload of a `ppo-eval` job: one entry per requested index. */
-export type PpoEvalData = Array<{ index: number; validation?: TaskScore; test?: HeldOutRow }>;
+export type PpoEvalData = Array<{ index: number; validation?: TaskScore; held?: HeldOutRow }>;
 
 export async function runTrainingJob(env: Env, job: TrainingJob): Promise<JobResult> {
   switch (job.type) {
@@ -81,9 +77,9 @@ export async function runTrainingJob(env: Env, job: TrainingJob): Promise<JobRes
       return { key: job.key, n: d.n, via: "inline" };
     }
     case "ppo-rollout": {
-      const cfg = defaultPpoConfig(job.profile, job.seed);
+      // The configuration travels with the trainer state, so the job runs exactly what the state describes.
       const state = deserializePpo(await getJson(env, job.statePath));
-      const batch = collectRollouts(cfg, state, job.taskSeeds);
+      const batch = collectRollouts(state.config, state, job.taskSeeds);
       await putJson(env, job.key, rolloutBatchToJson(batch));
       return { key: job.key, n: batch.m, via: "inline" };
     }
@@ -110,8 +106,11 @@ export async function runTrainingJob(env: Env, job: TrainingJob): Promise<JobRes
       const cfg = state.config;
       const actor = job.what === "best" ? (state.best?.actor ?? state.actor) : state.actor;
       const data: PpoEvalData = job.indices.map((index) => {
-        if (job.split === "test") {
-          return { index, test: scoreHeldOutTask(cfg, actor, job.margin, index) };
+        if (job.split !== "validation") {
+          return {
+            index,
+            held: scoreHeldOutTask(cfg, actor, job.margin, index, undefined, job.split),
+          };
         }
         const score =
           job.what === "heuristic"

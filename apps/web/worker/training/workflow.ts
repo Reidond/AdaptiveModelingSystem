@@ -39,6 +39,8 @@ import {
   deserializePpo,
   epochsPerChunk,
   finalizePpo,
+  type HeldOutRow,
+  heldOutCount,
   fitStudent,
   iterationSeeds,
   type KnowledgeRecord,
@@ -64,6 +66,7 @@ import {
   splitSize,
   startPpo,
   type TrainProfile,
+  type TaskScore,
   teacherMixOf,
   trainMlpChunk,
   warmStart,
@@ -92,8 +95,13 @@ export interface TrainingParams {
   profile: TrainProfile;
   seed: number;
   source: DataSource;
-  /** Make the new versions the active ones when they are registered (default true). */
+  /**
+   * Make the new versions the active ones when they are registered (default true). A learned Δx policy
+   * is activated only if it beat the heuristic on the held-out confirm split (`metrics.beatsHeuristic`).
+   */
   activate: boolean;
+  /** PPO: tasks of the confirm split scored for that gate (default per profile; 0 = never activated). */
+  confirmTasks?: number;
 }
 
 const STEP = {
@@ -374,6 +382,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
         models.push(ref);
       } else if (kind === "ppo") {
         const cfg = defaultPpoConfig(p.profile, p.seed);
+        if (p.confirmTasks !== undefined) cfg.confirmTasks = p.confirmTasks;
         const dir = `${base}/ppo`;
         // The trainer state lives in R2 as `state-{n}.json`; every mutating step reads n and writes n+1.
         // `sv` advances in workflow code only (deterministic on replay), never inside a step.
@@ -396,7 +405,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
         const evalFan = async (
           name: string,
           what: "actor" | "best" | "heuristic",
-          split: "validation" | "test",
+          split: "validation" | "test" | "confirm",
           count: number,
           margin: number,
         ): Promise<PpoEvalData> => {
@@ -420,12 +429,25 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
                   indices,
                   margin,
                 });
-                return { via: r.via, data: (r.data ?? []) as PpoEvalData };
+                const data = (r.data ?? []) as PpoEvalData;
+                // A missing or non-finite score must fail the step (and be retried), never count as a value.
+                if (data.length !== indices.length || !data.every(validScore)) {
+                  throw new Error(`${name}: incomplete or non-finite scores for tasks ${indices.join(",")}`);
+                }
+                return { via: r.via, data };
               });
             }),
           );
           for (const part of parts) via[part.via]++;
           return parts.flatMap((part) => part.data).sort((x, y) => x.index - y.index);
+        };
+        /** The validation reward of a scored task; throws if it is missing or not a finite number. */
+        const rewardOf = (r: PpoEvalData[number]): number => {
+          const v = r.validation?.reward;
+          if (typeof v !== "number" || !Number.isFinite(v)) {
+            throw new Error(`task ${r.index}: missing or non-finite validation reward`);
+          }
+          return v;
         };
         const mean = (v: readonly number[]): number =>
           v.length === 0 ? 0 : v.reduce((a, b) => a + b, 0) / v.length;
@@ -446,7 +468,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
               s.actor,
               stageName,
               iteration,
-              rows.map((r) => r.validation?.reward ?? 0),
+              rows.map(rewardOf),
             ),
           );
           await stage("ppo:checkpoint", {
@@ -470,14 +492,13 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
         if (validating) {
           const rows = await evalFan("ppo:val:heuristic", "heuristic", "validation", nVal, 0);
           await mutate("ppo:val:heuristic:record", (s) => {
-            s.valHeuristic = rows.map((r) => r.validation?.reward ?? 0);
+            s.valHeuristic = rows.map(rewardOf);
           });
         }
         await checkpoint("bc", 0);
 
         // Privileged-oracle teacher → DAgger rounds (the student sees only the production features).
         if (cfg.teacher.enabled) {
-          const epochsPerStep = 8;
           for (let round = 0; round < cfg.teacher.rounds; round++) {
             const seeds = daggerSeeds(cfg, round);
             const groups = Math.max(1, Math.min(4, seeds.length));
@@ -518,16 +539,11 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
               await putJson(env, aggKey(round), daggerBatchToJson(all));
               return { cells: all.m, classCounts: all.classCounts };
             });
-            let accuracy = 0;
-            for (let from = 0; from < cfg.teacher.fit.epochs; from += epochsPerStep) {
-              accuracy = await mutate(`ppo:dagger:${round}:fit:${from}`, async (s) =>
-                fitStudent(
-                  s,
-                  daggerBatchFromJson(await getJson<DaggerBatchJson>(env, aggKey(round))),
-                  { from, to: from + epochsPerStep },
-                ),
-              );
-            }
+            // One step for the whole fit, with one Adam over all epochs — the computation `ams train ppo`
+            // runs (≈ 99k rows × 15 epochs of a 1.7k-parameter MLP: seconds of CPU, far below `cpuMs`).
+            const accuracy = await mutate(`ppo:dagger:${round}:fit`, async (s) =>
+              fitStudent(s, daggerBatchFromJson(await getJson<DaggerBatchJson>(env, aggKey(round)))),
+            );
             await stage("ppo:dagger", {
               round: round + 1,
               of: cfg.teacher.rounds,
@@ -557,8 +573,6 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
                   type: "ppo-rollout",
                   key: `${dir}/it-${it}-g${g}.json`,
                   statePath,
-                  profile: p.profile,
-                  seed: p.seed,
                   taskSeeds: seedsAll.slice(g * per, (g + 1) * per),
                 });
                 return { key: r.key, m: r.n, via: r.via };
@@ -599,7 +613,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
           }
         }
 
-        // Residual margin on the validation split, then the held-out test split (touched once).
+        // Residual margin on the validation split, then the held-out test and confirm splits (each touched once).
         const evaluated: Array<{ margin: number; reward: number }> = [];
         if (validating) {
           for (const margin of residualCandidates(cfg)) {
@@ -610,24 +624,21 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
               nVal,
               margin,
             );
-            evaluated.push({ margin, reward: mean(rows.map((r) => r.validation?.reward ?? 0)) });
+            evaluated.push({ margin, reward: mean(rows.map(rewardOf)) });
           }
         }
         const sel = await mutate("ppo:select", (s) => selectResidual(s, evaluated));
-        const testRows = await evalFan(
-          "ppo:test",
-          "best",
-          "test",
-          Math.min(cfg.testTasks, splitSize("test")),
-          sel.margin,
-        );
+        const heldRows = async (split: "test" | "confirm"): Promise<HeldOutRow[]> => {
+          const count = heldOutCount(cfg, split);
+          if (count === 0) return [];
+          const rows = await evalFan(`ppo:${split}`, "best", split, count, sel.margin);
+          return rows.flatMap((r) => (r.held ? [r.held] : []));
+        };
+        const testRows = await heldRows("test");
+        const confirmRows = await heldRows("confirm");
         const ref = await step.do("register:ppo", STEP, async () => {
           const s = deserializePpo(await getJson(env, sk(sv)));
-          assembleHeldOut(
-            s,
-            testRows.flatMap((r) => (r.test ? [r.test] : [])),
-            sel,
-          );
+          assembleHeldOut(s, testRows, sel, confirmRows);
           const model: MlModelFile = finalizePpo(s, `ppo-${p.profile}`, p.profile);
           return register(
             "rl-policy",
@@ -644,6 +655,14 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
     await stage("done", { dispatch: via });
     return { models, dispatch: via };
   }
+}
+
+/** A task score from a `ppo-eval` job: the scores asked for are present and every reward is finite. */
+function validScore(e: PpoEvalData[number]): boolean {
+  const ok = (t: TaskScore | undefined): boolean =>
+    t !== undefined && Number.isFinite(t.reward) && Number.isFinite(t.rewardTimeAvg);
+  if (e.validation) return ok(e.validation);
+  return e.held !== undefined && ok(e.held.policy) && ok(e.held.heuristic) && ok(e.held.coarse);
 }
 
 /**

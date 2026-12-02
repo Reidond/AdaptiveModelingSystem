@@ -182,7 +182,7 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
       "--out",
       dir,
       "--config",
-      '{"teacher":{"enabled":false},"iterations":2,"criticWarmupIterations":1,"warmStart":{"tasks":4,"epochs":6},"validation":{"tasks":2,"every":1},"testTasks":2,"residualMargins":[]}',
+      '{"teacher":{"enabled":false},"iterations":2,"criticWarmupIterations":1,"warmStart":{"tasks":4,"epochs":6},"validation":{"tasks":2,"every":1},"testTasks":2,"confirmTasks":1,"residualMargins":[]}',
     ]);
     plain = JSON.parse(readFileSync(path.join(dir, "policy.json"), "utf8"));
   }, BUDGET_MS);
@@ -220,8 +220,14 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
     expect(m.heldOutPolicyRewardCiHi).toBeGreaterThanOrEqual(m.heldOutPolicyReward);
     expect(m.heldOutHeuristicRewardCiLo).toBeLessThanOrEqual(m.heldOutHeuristicReward);
     expect(m.heldOutDeltaReward).toBeCloseTo(m.heldOutPolicyReward - m.heldOutHeuristicReward, 9);
+    expect([0, 1]).toContain(m.testBeatsHeuristic);
+    expect(m.testBeatsHeuristic).toBe(m.heldOutDeltaCiLo > 0 ? 1 : 0);
+    // The activation gate is the paired CI on the untouched confirm split (a different, disjoint task set).
+    expect(m.confirmTasks).toBe(8);
     expect([0, 1]).toContain(m.beatsHeuristic);
-    expect(m.beatsHeuristic).toBe(m.heldOutDeltaCiLo > 0 ? 1 : 0);
+    expect(m.beatsHeuristic).toBe(m.confirmDeltaCiLo > 0 ? 1 : 0);
+    expect(m.confirmDeltaCiLo).toBeLessThanOrEqual(m.confirmDeltaReward);
+    expect(m.confirmDeltaReward).toBeCloseTo(m.confirmPolicyReward - m.confirmHeuristicReward, 9);
     expect(m.heldOutWinRate).toBeGreaterThanOrEqual(0);
     expect(m.heldOutWinRate).toBeLessThanOrEqual(1);
     for (const k of ["heldOutPolicyNodeStepRatio", "heldOutHeuristicNodeStepRatio"]) {
@@ -232,7 +238,10 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
     expect(h.tasks).toBe(8);
     expect(h.policy.reward.mean).toBeCloseTo(m.heldOutPolicyReward, 12);
     expect(h.policy.vsHeuristic.reward.ci95[0]).toBeCloseTo(m.heldOutDeltaCiLo, 12);
-    expect(h.beatsHeuristic).toBe(m.beatsHeuristic === 1);
+    expect(h.beatsHeuristic).toBe(m.testBeatsHeuristic === 1);
+    expect(h.confirm.beatsHeuristic).toBe(m.beatsHeuristic === 1);
+    expect(h.confirm.tasks).toBe(8);
+    expect(h.selected.label).toMatch(/DAgger student|behaviour-cloned|heuristic Δx/);
     // `ams train` prints the same numbers.
     expect(summary.heldOut.reward.delta.mean).toBeCloseTo(m.heldOutDeltaReward, 12);
   });
@@ -281,6 +290,9 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
     const sel = plain.preprocessing.extra.heldOut.selected;
     expect(sel.validationReward).toBeGreaterThanOrEqual(cps[0].reward - 1e-12);
     expect(plain.training.metrics.heldOutTasks).toBe(2);
+    // One confirm task has no confidence interval: the policy is never claimed to beat the heuristic.
+    expect(plain.training.metrics.confirmTasks).toBe(1);
+    expect(plain.training.metrics.beatsHeuristic).toBe(0);
   });
 
   it("scores checkpoints with the training geometry guard: a policy trained on another mesh depth is the heuristic", () => {
@@ -295,7 +307,7 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
       "--out",
       dir,
       "--config",
-      '{"env":{"levels":2},"teacher":{"rounds":1,"tasksPerRound":2},"iterations":1,"criticWarmupIterations":1,"warmStart":{"tasks":3,"epochs":4},"validation":{"tasks":2,"every":1},"testTasks":2,"residualMargins":[]}',
+      '{"env":{"levels":2},"teacher":{"rounds":1,"tasksPerRound":2},"iterations":1,"criticWarmupIterations":1,"warmStart":{"tasks":3,"epochs":4},"validation":{"tasks":2,"every":1},"testTasks":2,"confirmTasks":2,"residualMargins":[]}',
     ]);
     // The policy never acts on a mesh of another depth, so every checkpoint (and the held-out
     // report) is exactly the heuristic: the evaluation describes the controller that is shipped.
