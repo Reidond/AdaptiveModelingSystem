@@ -415,7 +415,12 @@ function solveP3Fem(spec: ProblemSpecOf<"P3">, req: SubtaskRequest): ModelResult
   });
   const adaptive = isAdaptiveMethod(method);
   const hRefCell = L / p.referenceNodes;
-  const h = stepOf(req, L / p.coarseNodes);
+  // Θ.hMax bounds the base spacing of AdaptiveFEM (as in P1, P2 and P4); P3 has no default bound.
+  const hMaxBound = req.params.hMax ?? subtask.params.hMax;
+  const h = Math.min(
+    stepOf(req, L / p.coarseNodes),
+    adaptive && hMaxBound !== undefined ? hMaxBound : Number.POSITIVE_INFINITY,
+  );
   const scheme = timeSchemeOf(req, p.scheme);
   const mass = massOf(req, "consistent");
   const tau = tauOf(req, p.T / p.steps);
@@ -579,6 +584,7 @@ function solveP4Fem(spec: ProblemSpecOf<"P4">, req: SubtaskRequest): ModelResult
       nodes,
       steps: run.steps,
       nodeSteps: run.totalNodeSteps,
+      work: run.totalWork,
       memoryMB: memoryMB(method, nodes),
       meshHMin: hMin,
       meshHMax: hMax,

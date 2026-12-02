@@ -29,7 +29,7 @@ import type { SolveContext } from "../../modules.ts";
 import { adaptDyadicMesh, type DyadicSpec } from "../diffusion.ts";
 import { linspace } from "../math.ts";
 import { analyticAmplitudeP4, type P4Params, RESOLVE_POINTS } from "../p4.ts";
-import { assertWork, checkpoint, SolverInputError } from "../runtime.ts";
+import { assertWork, checkpoint, isWorkBudgetError, SolverInputError } from "../runtime.ts";
 
 /**
  * Work accounting in budget units (one unit ≈ one explicit stencil node-update, `workFactorOf`): a
@@ -686,6 +686,8 @@ export interface Q1BoxResult extends NewmarkRun {
   converged: boolean | null;
   /** Cost of all trial meshes (node-steps). */
   totalNodeSteps: number;
+  /** Work of all completed meshes in budget units (what the budget was charged). */
+  totalWork: number;
   totalCgIterations: number;
 }
 
@@ -697,13 +699,14 @@ export function solveQ1Box(
 ): Q1BoxResult {
   let xs = linspace(box.x0, box.x1, o.nx + 1);
   let ys = linspace(box.y0, box.y1, o.ny + 1);
-  const march = (): NewmarkRun =>
+  /** One march; `budget` replaces the context's work budget (the part the previous meshes left). */
+  const march = (budget?: number): NewmarkRun =>
     newmarkBox(p, xs, ys, {
       scheme: o.scheme,
       lumped: o.lumped,
       dtMax: o.dtMax,
       lastTime: o.lastTime,
-      ctx: o.ctx,
+      ctx: budget === undefined ? o.ctx : { ...o.ctx, maxNodeSteps: budget },
     });
   let run = march();
   let totalNodeSteps = run.nodeSteps;
@@ -742,11 +745,24 @@ export function solveQ1Box(
         if (totalWork + planned > o.ctx.maxNodeSteps) break;
       }
       const coarse = { xs, ys, field: run.field };
+      const previous = { levX, levY };
       xs = rx.nodes;
       ys = ry.nodes;
       levX = rx.levels;
       levY = ry.levels;
-      const fine = march();
+      let fine: NewmarkRun;
+      try {
+        // The trial gets only what the finished meshes left of the budget; if it still runs out
+        // (the actual CG work exceeds the plan), the last completed mesh is the result.
+        fine = march(o.ctx.maxNodeSteps === undefined ? undefined : o.ctx.maxNodeSteps - totalWork);
+      } catch (e) {
+        if (!isWorkBudgetError(e)) throw e;
+        xs = coarse.xs;
+        ys = coarse.ys;
+        levX = previous.levX;
+        levY = previous.levY;
+        break;
+      }
       totalNodeSteps += fine.nodeSteps;
       totalWork += fine.work;
       totalCg += fine.cgIterations;
@@ -790,7 +806,16 @@ export function solveQ1Box(
       }
     }
   }
-  return { ...run, xs, ys, trials, converged, totalNodeSteps, totalCgIterations: totalCg };
+  return {
+    ...run,
+    xs,
+    ys,
+    trials,
+    converged,
+    totalNodeSteps,
+    totalWork,
+    totalCgIterations: totalCg,
+  };
 }
 
 /** Index in `fine` of every node of `coarse` (the fine node set is a superset; exact float matches). */

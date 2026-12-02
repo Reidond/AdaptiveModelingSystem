@@ -249,6 +249,18 @@ describe("AdaptiveFEM mesh bounds Θ.hMin / Θ.hMax (P4)", () => {
     expect(none.meta.meshRefinement.converged).toBe(false);
   });
 
+  it("P3: hMax caps the base spacing of AdaptiveFEM too", () => {
+    const free = solve(P3A, "AdaptiveFEM", { h: 1 / 16 });
+    const capped = solve(P3A, "AdaptiveFEM", { h: 1 / 16, hMax: 1 / 128 });
+    expect(free.scalars.meshHMax).toBeGreaterThan(1 / 128);
+    expect(capped.scalars.meshHMax).toBeLessThanOrEqual(1 / 128 + 1e-12);
+    // a plain FEM request ignores the adaptive bound
+    expect(solve(P3A, "FEM", { h: 1 / 16, hMax: 1 / 128 }).scalars.meshHMax).toBeCloseTo(
+      1 / 16,
+      12,
+    );
+  });
+
   it("starts no coarser than hMax", () => {
     const r = solve(P4, "AdaptiveFEM", { h: 1 / 4, hMax: 1 / 8, epsilon: 1 });
     expect(r.meta.meshRefinement.trials[0].nx).toBe(8);
@@ -425,6 +437,54 @@ describe("FEM work is charged in budget units (planner = solver)", () => {
       free.meta.meshRefinement.trials.length,
     );
     expect(capped.scalars.error).toBeGreaterThan(0);
+  });
+
+  it("the refinement trials share one budget: charged work never exceeds it, no trial throws", () => {
+    // sub-box with nonzero Dirichlet data (CG needs more than the nominal 12 units there)
+    const box = [
+      [0.1, 0.9],
+      [0.1, 0.9],
+    ];
+    const params = { h: 0.2, epsilon: 1e-8 };
+    const run = (budget?: number) => {
+      const req = {
+        spec: P4,
+        method: "AdaptiveFEM",
+        params,
+        subtask: { id: "S-0", subdomain: box, method: "AdaptiveFEM", params, cost: 1 },
+      };
+      return amsJson([
+        "subtask",
+        tmpJson(req),
+        ...(budget === undefined ? [] : ["--max-node-steps", String(budget)]),
+      ]);
+    };
+    const free = run();
+    expect(free.meta.meshRefinement.trials.length).toBeGreaterThan(1);
+    const first = free.scalars.work as number;
+    expect(first).toBeGreaterThan(0);
+    // budgets between "start mesh only" and "everything": whatever fits is returned, never more
+    for (const share of [0.15, 0.3, 0.5, 0.7, 0.9]) {
+      const budget = Math.ceil(first * share);
+      const r = ams([
+        "subtask",
+        tmpJson({
+          spec: P4,
+          method: "AdaptiveFEM",
+          params,
+          subtask: { id: "S-0", subdomain: box, method: "AdaptiveFEM", params, cost: 1 },
+        }),
+        "--max-node-steps",
+        String(budget),
+      ]);
+      if (r.code === 0) {
+        const out = JSON.parse(r.stdout);
+        expect(out.scalars.work, `share ${share}`).toBeLessThanOrEqual(budget);
+      } else {
+        // only the start mesh itself may exceed the budget (refused up front, exit 1)
+        expect(JSON.parse(r.stderr || r.stdout).error.code, `share ${share}`).toBe("work_budget");
+      }
+    }
   });
 
   it("a loop under a work budget never loses an iteration to a WorkBudgetError inside the solver", () => {
