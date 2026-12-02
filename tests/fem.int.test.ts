@@ -413,10 +413,17 @@ describe("FEM work is charged in budget units (planner = solver)", () => {
     expect(free.meta.meshRefinement.trials.length).toBeGreaterThan(1);
     // room for the start mesh and a little more: the refinement stops, the run still returns
     const budget = String(Math.ceil((nominal.scalars.nodeSteps * 12) / 1000) * 1000 * 3);
-    const capped = amsJson(["subtask", request(spec, "AdaptiveFEM", params), "--max-node-steps", budget]);
+    const capped = amsJson([
+      "subtask",
+      request(spec, "AdaptiveFEM", params),
+      "--max-node-steps",
+      budget,
+    ]);
     expect(capped.meta.meshRefinement.converged).toBe(false);
     expect(capped.scalars.nodeSteps).toBeLessThan(free.scalars.nodeSteps);
-    expect(capped.meta.meshRefinement.trials.length).toBeLessThan(free.meta.meshRefinement.trials.length);
+    expect(capped.meta.meshRefinement.trials.length).toBeLessThan(
+      free.meta.meshRefinement.trials.length,
+    );
     expect(capped.scalars.error).toBeGreaterThan(0);
   });
 
@@ -434,7 +441,10 @@ describe("FEM work is charged in budget units (planner = solver)", () => {
         (e: Json) => e.kind === "solver-error" && /work budget exceeded/.test(e.message ?? ""),
       );
       expect(thrown, budget).toEqual([]);
-      expect(out.trace.some((row: Json) => row.status === "ok"), budget).toBe(true);
+      expect(
+        out.trace.some((row: Json) => row.status === "ok"),
+        budget,
+      ).toBe(true);
       // what the planner refuses is refused before dispatch, with the planned units in the message
       const planned = out.events.filter((x: Json) => x.kind === "work-budget");
       for (const e of planned) expect(e.message).toMatch(/work budget exceeded: .* plans /);

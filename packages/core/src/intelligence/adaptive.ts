@@ -1036,8 +1036,7 @@ export async function runAdaptive(spec: ProblemSpec, deps: AdaptiveDeps): Promis
         scalars: finalResult.scalars,
         ...(deps.models
           ? {
-              models:
-                [...trace].reverse().find((r) => r.status === "ok")?.models ?? deps.models,
+              models: [...trace].reverse().find((r) => r.status === "ok")?.models ?? deps.models,
             }
           : {}),
         // Self-describing: demo / virtual-resource records are modelled numbers, not measurements.
