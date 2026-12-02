@@ -32,6 +32,7 @@ export function ChartCard<Row>({
   empty,
   className,
   headingLevel = 2,
+  deferLoad = false,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -45,6 +46,8 @@ export function ChartCard<Row>({
   empty?: ReactNode;
   className?: string;
   headingLevel?: 2 | 3;
+  /** Load the chart library only when the chart nears the viewport (below-the-fold charts of the first page). */
+  deferLoad?: boolean;
 }) {
   const { t } = useI18n();
   const cap = table.maxRows ?? 200;
@@ -65,6 +68,7 @@ export function ChartCard<Row>({
           {...(renderer ? { renderer } : {})}
           label={title}
           testId={testId ? `${testId}-plot` : undefined}
+          defer={deferLoad}
         />
       ) : (
         <EmptyState title={t("chart.empty")} className="py-8">

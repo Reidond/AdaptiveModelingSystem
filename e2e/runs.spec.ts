@@ -1,6 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { createRun, isDeployed, seedRun, waitForRun } from "./run-helpers.ts";
+import { createRun, HEAVY, isDeployed, isLocalBase, seedRun, waitForRun } from "./run-helpers.ts";
+
+// Heavy / dev-only: skipped unless the base URL is a local dev server (production runs the smoke suite).
+test.skip(!isLocalBase, HEAVY);
 
 /**
  * M4 journeys: dashboard, new task (form + preview + candidates), live run page, charts with their
@@ -35,6 +38,8 @@ test.beforeAll(async ({ request }) => {
 
 async function openChartData(page: Page, testId: string) {
   const plot = page.getByTestId(`${testId}-plot`);
+  // The dashboard loads its chart library only when the chart nears the viewport.
+  await plot.scrollIntoViewIfNeeded();
   await expect(plot).toHaveAttribute("data-ready", "true");
   await expect(plot.locator("svg, canvas").first()).toBeVisible();
   await page.getByTestId(`${testId}-data`).getByRole("button").click();
@@ -267,10 +272,40 @@ test.describe("run page", () => {
     const row = page.getByTestId("recent-run").filter({ hasText: "seed demo" });
     await expect(row.first().getByTestId("status-badge")).toHaveAttribute("data-state", "unmet");
 
+    // The run picker names the run the same way, never "Успіх".
+    await expect(page.getByTestId("run-picker")).toContainText("Завершено · ε не досягнуто");
+    await expect(page.getByTestId("run-picker")).not.toContainText("Успіх");
+    await page.getByTestId("run-picker").click();
+    const option = page.getByRole("option", { name: /seed demo/ }).first();
+    await expect(option).toContainText("Завершено · ε не досягнуто");
+    await expect(option).not.toContainText("Успіх");
+    await page.keyboard.press("Escape");
+
     // And in English.
     await page.evaluate(() => localStorage.setItem("ams.lang", "en"));
     await page.goto(`/runs/${demoRun}`);
     await expect(page.getByTestId("status-badge").first()).toHaveText("Finished · ε not reached");
+  });
+
+  test('the "ε not reached" badge fits its card at a 1024 px viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 800 });
+    for (const lang of ["uk", "en"]) {
+      await page.addInitScript((l) => localStorage.setItem("ams.lang", l), lang);
+      await page.goto(`/?run=${demoRun}`);
+      const card = page.getByTestId("card-results");
+      const badge = card.getByTestId("status-badge");
+      await expect(badge).toHaveAttribute("data-state", "unmet");
+      const [c, b] = [await card.boundingBox(), await badge.boundingBox()];
+      expect(c && b, "both boxes are laid out").toBeTruthy();
+      if (!c || !b) return;
+      expect(b.x, `${lang}: left edge`).toBeGreaterThanOrEqual(c.x);
+      expect(b.x + b.width, `${lang}: right edge inside the card`).toBeLessThanOrEqual(
+        c.x + c.width,
+      );
+      // Nothing inside the card is wider than the card either.
+      const overflow = await card.evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(overflow, `${lang}: the card does not scroll horizontally`).toBeLessThanOrEqual(0);
+    }
   });
 
   test("the thesis demo run is labelled simulated and shows decomposition cells", async ({

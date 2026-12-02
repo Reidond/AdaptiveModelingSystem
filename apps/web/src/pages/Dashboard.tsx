@@ -7,7 +7,7 @@ import { DynamicsChart } from "../features/run/RunCharts.tsx";
 import { useRunLive } from "../features/run/useRunLive.ts";
 import { useI18n } from "../i18n/index.tsx";
 import { api } from "../lib/api.ts";
-import { Badge, SimulatedBadge, StatusBadge } from "../ui/Badge.tsx";
+import { Badge, runStatusKey, SimulatedBadge, StatusBadge } from "../ui/Badge.tsx";
 import { Button, ButtonLink } from "../ui/Button.tsx";
 import { type Column, DataTable } from "../ui/DataTable.tsx";
 import { Card, PageHeading } from "../ui/Page.tsx";
@@ -106,7 +106,7 @@ export function Dashboard() {
   }
 
   const label = (r: RunListItem) =>
-    `${r.problem} · ${r.title ?? r.id.slice(0, 8)} · ${t(`status.${r.status}`)}`;
+    `${r.problem} · ${r.title ?? r.id.slice(0, 8)} · ${t(runStatusKey(r.status, r.outcome))}`;
   const options = list.map((r) => ({ value: r.id, label: label(r) }));
   if (!options.some((o) => o.value === runId))
     options.unshift({ value: runId, label: runId.slice(0, 8) });
@@ -225,7 +225,7 @@ function SelectedRun({ id }: { id: string }) {
       )}
       <RunCards run={data} rows={rows} />
       <div className="mt-4">
-        <DynamicsChart rows={rows} epsilon={data.task.spec?.tolerance ?? null} />
+        <DynamicsChart rows={rows} epsilon={data.task.spec?.tolerance ?? null} deferLoad />
       </div>
     </div>
   );
