@@ -9,7 +9,7 @@
 | Lint/format | Biome | single fast tool |
 | Tests | **black-box integration only** (no unit tests): Vitest driving the CLI/HTTP API of running processes, Playwright for UI | user requirement |
 | Web | React 19 + Vite 8 + Tailwind v4 + TanStack Query + React Router; ECharts for charts (M4) | heatmaps, line/bar, field maps |
-| Server | Cloudflare Worker (Hono + Zod), built with `@cloudflare/vite-plugin` 2.0 RC (one Worker serves SPA assets + `/api/*`; the Worker runs first only for `/api/*`) | |
+| Server | Cloudflare Worker (Hono + Zod), built with `@cloudflare/vite-plugin` 2.0 RC (one Worker serves SPA assets + `/api/*`; since M5 the Worker runs first for every request — it handles `/api/*` and passes the rest to the `ASSETS` binding — so both get the security headers) | |
 | Storage | D1 (Drizzle ORM + SQL migrations), R2 | thesis used SQLite |
 | Run coordination | Durable Object per run (state machine + WebSocket progress); edge fan-out for parallel subtasks | |
 | Browser compute | Web Worker pool (Comlink or plain messages) | real CPU threads on the client |
