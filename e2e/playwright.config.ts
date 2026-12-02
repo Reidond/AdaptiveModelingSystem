@@ -1,9 +1,14 @@
 import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { isLocalBase } from "./run-helpers.ts";
 
 /**
  * UI tests in a real browser. Against a local dev server by default (`cf dev`, started here after
  * applying local D1 migrations) or against any deployed URL via `E2E_BASE_URL`.
+ *
+ * Production: `E2E_BASE_URL=https://ams.sands.red pnpm e2e` (everything that is safe there: `smoke`, `a11y`,
+ * `security`; the heavy and dev-only specs skip themselves unless the host is local, see `run-helpers.ts`) or just
+ * `pnpm e2e:smoke`.
  */
 const external = process.env.E2E_BASE_URL?.replace(/\/+$/, "");
 const port = Number(process.env.AMS_E2E_PORT ?? 5192);
@@ -15,6 +20,8 @@ export default defineConfig({
   testMatch: "**/*.spec.ts",
   outputDir: path.join(root, "test-results"),
   fullyParallel: true,
+  // A deployment that is not ours to load-test (production): few parallel browsers.
+  ...(isLocalBase ? {} : { workers: 2 }),
   // The dev server (one workerd) shares its CPU with runs, experiments and page loads of parallel
   // specs: waits are generous (conditions, never timing assertions).
   timeout: 90_000,

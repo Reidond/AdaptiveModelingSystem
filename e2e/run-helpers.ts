@@ -48,3 +48,30 @@ export async function seedRun(request: APIRequestContext, body: CreateBody): Pro
 
 /** Development-only hooks (`cf dev`) are unavailable on a deployed URL. */
 export const isDeployed = Boolean(process.env.E2E_BASE_URL);
+
+/**
+ * True when the suite runs against a development server of this machine (the one `pnpm e2e` starts, or a
+ * `localhost` one): only then may a spec seed data, start many runs, trigger experiment computations or
+ * use development hooks. Against any other URL (the production deployment, a preview) heavy and dev-only
+ * specs skip themselves; the read-only and light ones (`smoke`, `a11y`, `security`) stay on.
+ * `AMS_E2E_FULL=1` opts in for a throw-away server reached through a tunnel (e.g. `boat host`).
+ */
+export const isLocalBase = (() => {
+  const base = process.env.E2E_BASE_URL;
+  if (!base || process.env.AMS_E2E_FULL === "1") return true;
+  const host = new URL(base).hostname;
+  return (
+    host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".localhost")
+  );
+})();
+
+/** Skip message of the heavy / dev-only specs (use as `test.skip(!isLocalBase, HEAVY)` at file level). */
+export const HEAVY =
+  "heavy or dev-only spec: runs against a local dev server only (see e2e/run-helpers.ts)";
+
+/** Id of the newest run of the deployment, if there is one (read-only). */
+export async function latestRunId(request: APIRequestContext): Promise<string | undefined> {
+  const res = await request.get("/api/runs?limit=1");
+  if (!res.ok()) return undefined;
+  return ((await res.json()) as { runs: { id: string }[] }).runs[0]?.id;
+}

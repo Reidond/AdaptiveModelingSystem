@@ -16,7 +16,8 @@
     "typecheck": "pnpm -r --if-present typecheck && tsc -p tests/tsconfig.json && tsc -p e2e/tsconfig.json",
     "test:int": "vitest run --config tests/vitest.config.ts",
     "e2e": "playwright test --config e2e/playwright.config.ts",
-    "deploy:dry-run": "pnpm --filter @ams/web deploy:dry-run"
+    "deploy:dry-run": "pnpm --filter @ams/web deploy:dry-run",
+    "e2e:smoke": "playwright test --config e2e/playwright.config.ts e2e/smoke.spec.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.11.0",
