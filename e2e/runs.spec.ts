@@ -227,7 +227,9 @@ test.describe("run page", () => {
       .getByText(/Усі|All/)
       .click();
     await expect(page.getByTestId("event-log")).toContainText("час не вимірюється у Worker");
-    await expect(page.getByTestId("event-log")).not.toContainText(/виконана \([\w-]+, [\d.,]+ мс\)/);
+    await expect(page.getByTestId("event-log")).not.toContainText(
+      /виконана \([\w-]+, [\d.,]+ мс\)/,
+    );
   });
 
   test("the thesis demo run is labelled simulated and shows decomposition cells", async ({

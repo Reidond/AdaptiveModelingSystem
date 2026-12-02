@@ -144,7 +144,8 @@ export function RunCards({ run, rows }: { run: RunDetail; rows: readonly Iterati
                 : results.clock === "edge"
                   ? t("dashboard.timeEdge")
                   : fmt.ms(results.timeMs, { ms: t("unit.ms"), s: t("unit.s") }),
-              hint: results?.clock === "edge" ? t("dashboard.timeEdgeHint") : t("dashboard.timeHint"),
+              hint:
+                results?.clock === "edge" ? t("dashboard.timeEdgeHint") : t("dashboard.timeHint"),
             },
             {
               label: t("dashboard.f.work"),

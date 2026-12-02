@@ -106,7 +106,8 @@ export const uk = {
   "run.event.iterationStart": "Ітерація {k}: {method}, h = {h}, рівень {level}, підзадач — {n}",
   "run.event.subtaskStart": "Ітерація {k}: підзадача {id} → {res}",
   "run.event.subtaskEnd": "Ітерація {k}: підзадача {id} виконана ({on}, {ms} мс)",
-  "run.event.subtaskEndUntimed": "Ітерація {k}: підзадача {id} виконана ({on}, час не вимірюється у Worker)",
+  "run.event.subtaskEndUntimed":
+    "Ітерація {k}: підзадача {id} виконана ({on}, час не вимірюється у Worker)",
   "run.event.subtaskFail": "Ітерація {k}: підзадача {id} — помилка {err}",
   "run.event.iterationEnd": "Ітерація {k} завершена: похибка {err}, критерії не виконано",
   "run.event.iterationEndOk": "Ітерація {k} завершена: похибка {err}, критерії виконано",
@@ -269,7 +270,8 @@ export const en: Record<keyof typeof uk, string> = {
   "run.event.iterationStart": "Iteration {k}: {method}, h = {h}, level {level}, {n} subtasks",
   "run.event.subtaskStart": "Iteration {k}: subtask {id} → {res}",
   "run.event.subtaskEnd": "Iteration {k}: subtask {id} done ({on}, {ms} ms)",
-  "run.event.subtaskEndUntimed": "Iteration {k}: subtask {id} done ({on}, time not measurable in a Worker)",
+  "run.event.subtaskEndUntimed":
+    "Iteration {k}: subtask {id} done ({on}, time not measurable in a Worker)",
   "run.event.subtaskFail": "Iteration {k}: subtask {id} failed {err}",
   "run.event.iterationEnd": "Iteration {k} finished: error {err}, criteria not met",
   "run.event.iterationEndOk": "Iteration {k} finished: error {err}, criteria met",

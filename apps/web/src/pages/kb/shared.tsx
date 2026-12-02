@@ -2,8 +2,8 @@
 import type { KnowledgeRecord, StrategyTier } from "@ams/core";
 import { Link } from "react-router";
 import type { KbNeighboursResponse } from "../../../shared/api.ts";
-import { useI18n } from "../../i18n/index.tsx";
 import { CLOCK_FLOOR_MS } from "../../features/run/clock.ts";
+import { useI18n } from "../../i18n/index.tsx";
 import { ApiError } from "../../lib/api.ts";
 import { Badge, SimulatedBadge, TierBadge } from "../../ui/Badge.tsx";
 import { type Column, DataTable } from "../../ui/DataTable.tsx";
