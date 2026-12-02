@@ -53,7 +53,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
     },
     dimension: 1,
     thesisRef: "4.1, table 4.1",
-    methods: ["FDM", "AdaptiveFDM"],
+    methods: ["FDM", "AdaptiveFDM", "FEM", "AdaptiveFEM"],
   },
   P2: {
     name: {
@@ -66,7 +66,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
     },
     dimension: 1,
     thesisRef: "4.5, table 4.6",
-    methods: ["FDM", "AdaptiveFDM"],
+    methods: ["FDM", "AdaptiveFDM", "FEM", "AdaptiveFEM"],
   },
   P3: {
     name: {
@@ -79,7 +79,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
     },
     dimension: 1,
     thesisRef: "4.3",
-    methods: ["FDM", "AdaptiveFDM"],
+    methods: ["FDM", "AdaptiveFDM", "FEM", "AdaptiveFEM"],
   },
   P4: {
     name: { uk: "2D хвильове рівняння з демпфуванням", en: "2D damped wave equation" },
@@ -89,7 +89,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
     },
     dimension: 2,
     thesisRef: "4.3, table 4.4",
-    methods: ["FDTD", "FDM"],
+    methods: ["FDTD", "FDM", "FEM", "AdaptiveFEM"],
   },
   P5: {
     name: { uk: "TE-розсіювання в багатошаровій структурі", en: "TE multilayer optics" },
@@ -223,32 +223,34 @@ export const methodCatalog: readonly MethodCatalogEntry[] = [
     id: "FEM",
     name: { uk: "Метод скінченних елементів", en: "Finite element method" },
     description: {
-      uk: "Довідковий метод каталогу; не реалізований.",
-      en: "Catalog reference method; not implemented.",
+      uk: "Лінійні елементи Лагранжа (1D) і білінійні Q1 (2D); узгоджена маса (діагональна — опція), θ-схема / Ньюмарк.",
+      en: "Linear Lagrange (1D) and bilinear Q1 (2D) elements; consistent mass (lumped optional), θ-scheme / Newmark.",
     },
     family: "finite-element",
-    executable: false,
-    problems: [],
+    executable: true,
+    implementedIn: "M2c",
+    problems: ["P1", "P2", "P3", "P4"],
     adaptive: false,
   },
   {
     id: "AdaptiveFEM",
     name: { uk: "Адаптивний FEM", en: "Adaptive FEM" },
     description: {
-      uk: "Довідковий метод каталогу; не реалізований.",
-      en: "Catalog reference method; not implemented.",
+      uk: "h-згущення за індикатором нев'язки / стрибка потоку на діадичній сітці з градуюванням 2:1.",
+      en: "h-refinement driven by an element residual / flux-jump indicator on the dyadic 2:1 graded mesh.",
     },
     family: "finite-element",
-    executable: false,
-    problems: [],
+    executable: true,
+    implementedIn: "M2c",
+    problems: ["P1", "P2", "P3", "P4"],
     adaptive: true,
   },
   {
     id: "FVM",
     name: { uk: "Метод скінченних об'ємів", en: "Finite volume method" },
     description: {
-      uk: "Довідковий метод каталогу; не реалізований.",
-      en: "Catalog reference method; not implemented.",
+      uk: "Довідковий метод каталогу; не виконується: консервативна потокова схема AdaptiveFDM уже є схемою типу скінченних об'ємів.",
+      en: "Catalog reference method, not executed: the conservative flux-form AdaptiveFDM scheme already is a finite-volume-like scheme.",
     },
     family: "finite-volume",
     executable: false,
@@ -259,8 +261,8 @@ export const methodCatalog: readonly MethodCatalogEntry[] = [
     id: "BEM",
     name: { uk: "Метод граничних елементів", en: "Boundary element method" },
     description: {
-      uk: "Довідковий метод каталогу; не реалізований.",
-      en: "Catalog reference method; not implemented.",
+      uk: "Довідковий метод каталогу; не виконується: потрібна функція Гріна, що не підходить до нестаціонарної дифузії в неоднорідному середовищі.",
+      en: "Catalog reference method, not executed: it needs a Green's function, which does not suit transient diffusion in a heterogeneous medium.",
     },
     family: "boundary-element",
     executable: false,

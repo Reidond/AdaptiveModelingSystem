@@ -35,6 +35,7 @@ import {
   METHOD_PROFILES,
   type MethodScore,
   methodWeightsFromObjectives,
+  nodeStepCost,
   scoreMethods,
   selectMethod,
 } from "./methods.ts";
@@ -359,7 +360,7 @@ export function decompose(input: DecomposeInput): Decomposition {
     const nodes = nodesIn(bounds, h) * model.nodeFactor;
     const tau = model.tau(h);
     const steps = model.timeDependent && tau !== undefined ? Math.max(1, model.horizon / tau) : 1;
-    const cost = (nodes * steps * profile.nodeStepMs * (1 + 0.5 * nu + 0.3 * H)) / windows;
+    const cost = (nodes * steps * nodeStepCost(profile, d) * (1 + 0.5 * nu + 0.3 * H)) / windows;
     const face = nodes ** ((d - 1) / d);
     const communication = clamp((2 * d * face) / Math.max(nodes, 1));
     subdomains.push({

@@ -12,7 +12,7 @@ import type { ExecutionForecast } from "../control.ts";
 import type { TaskFeatures } from "../domain.ts";
 import type { MLPredictor } from "../modules.ts";
 import type { Strategy } from "../strategy.ts";
-import { METHOD_PROFILES } from "./methods.ts";
+import { METHOD_PROFILES, nodeStepCost } from "./methods.ts";
 
 /** Parallel speedup of p units on `tasks` independent subtasks: p / (1 + 0.04·(p−1)). */
 export function parallelSpeedup(units: number, tasks: number): number {
@@ -45,9 +45,12 @@ export class HeuristicMLPredictor implements MLPredictor {
     const perAxis = nodes ** (1 / d);
     const rough = 1 + features.nu + features.H + 0.5 * features.G;
     const adaptiveBelief = 1 / (1 + profile.adaptivity * 2 * rough);
-    const error = profile.errorConst * rough * adaptiveBelief * perAxis ** -profile.order;
+    const errorFactor = d >= 2 ? (profile.errorFactor2d ?? 1) : 1;
+    const error =
+      profile.errorConst * rough * adaptiveBelief * perAxis ** -profile.order * errorFactor;
     const steps = Math.max(1, 2 * perAxis ** profile.stepExponent);
-    const seq = nodes * steps * profile.nodeStepMs * (1 + 0.5 * features.nu + 0.3 * features.H);
+    const seq =
+      nodes * steps * nodeStepCost(profile, d) * (1 + 0.5 * features.nu + 0.3 * features.H);
     const speedup = parallelSpeedup(strategyUnits(strategy), levelParallelism(strategy.level));
     const timeMs = seq / speedup + 0.0005 * Math.sqrt(nodes);
     const memoryMB = (nodes * profile.bytesPerNode) / 1e6;
