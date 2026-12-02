@@ -53,7 +53,7 @@ docs/                SPEC.md, PLAN.md, DEVIATIONS.md, thesis/
 
 `GET /api/health` is the liveness contract: it exercises D1 (`SELECT 1` + migrated-tables check),
 R2 (put + head) and the Durable Object (RPC ping against SQLite storage) and reports each as
-`ok` or the error. The SPA footer renders the same data.
+`ok` or the error. The SPA's header status popover renders the same data.
 
 ## Milestones
 
