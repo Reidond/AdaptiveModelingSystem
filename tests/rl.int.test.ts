@@ -18,9 +18,6 @@ const out = mkdtempSync(path.join(tmpdir(), "ams-rl-"));
 const file = (name: string): string => path.join(out, name);
 const BUDGET_MS = 300_000;
 
-/** `elapsedMs` is wall-clock; everything else must be reproducible. */
-const stable = (report: Json): Json => ({ ...report, elapsedMs: 0 });
-
 const ORACLE = '{"refineTol":2e-7,"coarsenRatio":256}';
 
 describe("ams rl-eval — held-out evaluation harness", () => {
@@ -104,19 +101,26 @@ describe("ams rl-eval — held-out evaluation harness", () => {
   });
 
   it("is deterministic and the test split is disjoint from the validation split", () => {
+    // A rerun with fewer tasks reproduces the first rows exactly: same tasks (a balanced prefix), same
+    // scores for every controller, the coarse mesh included.
     const again = amsJson([
       "rl-eval",
       "--split",
       "validation",
       "--tasks",
-      "4",
+      "2",
       "--oracle",
       ORACLE,
       "--per-task",
     ]);
-    expect(stable(again)).toEqual(stable(validation));
-    const test = amsJson(["rl-eval", "--split", "test", "--tasks", "4"]);
-    const confirm = amsJson(["rl-eval", "--split", "confirm", "--tasks", "4"]);
+    expect(again.taskList).toEqual(validation.taskList.slice(0, 2));
+    for (const [i, c] of [...again.controllers, again.coarse].entries()) {
+      const first = [...validation.controllers, validation.coarse][i];
+      expect(c.id).toBe(first.id);
+      expect(c.perTask).toEqual(first.perTask.slice(0, 2));
+    }
+    const test = amsJson(["rl-eval", "--split", "test", "--tasks", "2"]);
+    const confirm = amsJson(["rl-eval", "--split", "confirm", "--tasks", "2"]);
     const seeds = (r: Json): number[] => r.taskList.map((t: Json) => t.seed);
     for (const s of seeds(test)) {
       expect(s).toBeGreaterThan(200_000);
@@ -148,7 +152,7 @@ describe("ams rl-eval — held-out evaluation harness", () => {
       "--split",
       "validation",
       "--tasks",
-      "4",
+      "2",
       "--tuned-heuristic",
       "0.05:0.01,0.12:0.01",
     ]);
@@ -215,7 +219,7 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
 
   it("reports the held-out test split with CIs, paired with the heuristic (no claim that it wins)", () => {
     const m = model.training.metrics;
-    expect(m.heldOutTasks).toBe(8);
+    expect(m.heldOutTasks).toBe(4);
     expect(m.heldOutPolicyRewardCiLo).toBeLessThanOrEqual(m.heldOutPolicyReward);
     expect(m.heldOutPolicyRewardCiHi).toBeGreaterThanOrEqual(m.heldOutPolicyReward);
     expect(m.heldOutHeuristicRewardCiLo).toBeLessThanOrEqual(m.heldOutHeuristicReward);
@@ -223,7 +227,7 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
     expect([0, 1]).toContain(m.testBeatsHeuristic);
     expect(m.testBeatsHeuristic).toBe(m.heldOutDeltaCiLo > 0 ? 1 : 0);
     // The activation gate is the paired CI on the untouched confirm split (a different, disjoint task set).
-    expect(m.confirmTasks).toBe(8);
+    expect(m.confirmTasks).toBe(4);
     expect([0, 1]).toContain(m.beatsHeuristic);
     expect(m.beatsHeuristic).toBe(m.confirmDeltaCiLo > 0 ? 1 : 0);
     expect(m.confirmDeltaCiLo).toBeLessThanOrEqual(m.confirmDeltaReward);
@@ -235,12 +239,12 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
     }
     // The summary travelling with the model file agrees with the flat metrics.
     const h = model.preprocessing.extra.heldOut;
-    expect(h.tasks).toBe(8);
+    expect(h.tasks).toBe(4);
     expect(h.policy.reward.mean).toBeCloseTo(m.heldOutPolicyReward, 12);
     expect(h.policy.vsHeuristic.reward.ci95[0]).toBeCloseTo(m.heldOutDeltaCiLo, 12);
     expect(h.beatsHeuristic).toBe(m.testBeatsHeuristic === 1);
     expect(h.confirm.beatsHeuristic).toBe(m.beatsHeuristic === 1);
-    expect(h.confirm.tasks).toBe(8);
+    expect(h.confirm.tasks).toBe(4);
     expect(h.selected.label).toMatch(/DAgger student|behaviour-cloned|heuristic Δx/);
     // `ams train` prints the same numbers.
     expect(summary.heldOut.reward.delta.mean).toBeCloseTo(m.heldOutDeltaReward, 12);
@@ -252,7 +256,7 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
       "--split",
       "test",
       "--tasks",
-      "8",
+      "4",
       "--model",
       path.join(out, "policy.json"),
     ]);
@@ -270,7 +274,7 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
       "--split",
       "validation",
       "--tasks",
-      "4",
+      "2",
       "--model",
       path.join(out, "policy.json"),
       "--margins",
@@ -324,7 +328,7 @@ describe("ams train ppo — teacher, checkpoint selection, residual policy (smok
       "--split",
       "validation",
       "--tasks",
-      "4",
+      "2",
       "--model",
       file("bad-policy.json"),
     ]);

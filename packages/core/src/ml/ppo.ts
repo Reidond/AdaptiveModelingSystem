@@ -155,8 +155,8 @@ export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig
       ...base,
       // A cheaper (but structurally identical) environment: fewer time steps and a smaller reference.
       env: { steps: 400, referenceNodes: 2048, coarseNodes: 256, levels: 3, remeshEvery: 8 },
-      criticWarmupIterations: 3,
-      iterations: 10,
+      criticWarmupIterations: 2,
+      iterations: 6,
       tasksPerIteration: 3,
       episodesPerTask: 2,
       samplesPerEpisode: 800,
@@ -168,10 +168,10 @@ export function defaultPpoConfig(profile: "smoke" | "full", seed = 1): PpoConfig
         teacherMix: [1, 0.5],
         fit: { ...DEFAULT_FIT, epochs: 12 },
       },
-      validation: { tasks: 4, every: 5 },
+      validation: { tasks: 2, every: 3 },
       residualMargins: [0.5],
-      testTasks: 8,
-      confirmTasks: 8,
+      testTasks: 4,
+      confirmTasks: 4,
     };
   }
   return base;

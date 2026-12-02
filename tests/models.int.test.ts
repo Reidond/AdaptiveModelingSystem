@@ -294,48 +294,6 @@ describe.skipIf(!adminToken)("registry integrity and resilience", () => {
     return (await call("GET", `/api/models/${m.id}`)).json;
   }
 
-  it("a Δx policy is activated only if it beat the heuristic on the confirm split; /activate refuses the others unless forced", async () => {
-    // One confirm task has no confidence interval, so beatsHeuristic is 0 whatever the policy does.
-    const runId = await train("ppo", { confirmTasks: 1, seed: 31, activate: true });
-    expect((await waitForRun(runId, 900_000)).status).toBe("complete");
-    const { json: all } = await call("GET", "/api/models?kind=rl-policy");
-    const policy = all.models.find((m: Json) => m.trainingRunId === runId);
-    expect(policy.metrics.confirmTasks).toBe(1);
-    expect(policy.metrics.beatsHeuristic).toBe(0);
-    // registered and ready, but `activate: true` did not activate it
-    expect(policy.active).toBe(false);
-    expect(policy.status).toBe("ready");
-    const before = (await call("GET", "/api/models/active")).json.active.policy.id;
-    expect(before).not.toBe(policy.id);
-
-    // the admin endpoint refuses it with a clear error …
-    const refused = await call("POST", `/api/models/${policy.id}/activate`, { token: adminToken });
-    expect(refused.res.status).toBe(409);
-    expect(refused.json.error.code).toBe("not_beating_heuristic");
-    expect(refused.json.error.message).toMatch(/force/);
-    expect((await call("GET", "/api/models/active")).json.active.policy.id).toBe(before);
-    // … also with an explicit `force: false`
-    const no = await call("POST", `/api/models/${policy.id}/activate`, {
-      token: adminToken,
-      body: { force: false },
-    });
-    expect(no.res.status).toBe(409);
-    // the token is still required, with or without force
-    expect(
-      (await call("POST", `/api/models/${policy.id}/activate`, { body: { force: true } })).res
-        .status,
-    ).toBe(401);
-
-    // `force: true` is the explicit override
-    const forced = await call("POST", `/api/models/${policy.id}/activate`, {
-      token: adminToken,
-      body: { force: true },
-    });
-    expect(forced.res.status).toBe(200);
-    expect(forced.json).toMatchObject({ id: policy.id, kind: "rl-policy", active: true });
-    await expectActive("policy", policy.id);
-  }, 1_300_000);
-
   it("two runs started together get distinct versions and blobs (no overwriting)", async () => {
     const [a, b] = await Promise.all([
       train("cost", { seed: 11, activate: false }),
@@ -436,23 +394,50 @@ describe("learned models in the run path (M3a ↔ M3b)", () => {
   }, 300_000);
 
   it.skipIf(!adminToken)(
-    "uses an explicitly active policy for P3 adaptive subtasks, and a finished run's KB record feeds a smoke retrain",
+    "activation is gated on the confirm split (409 unless forced); a forced policy drives P3 adaptive subtasks, and a finished run's KB record feeds a smoke retrain",
     async () => {
-      // Activate a freshly trained smoke policy explicitly (admin), then run P3.
+      // Train a smoke policy with `activate: true` and one confirm task (no confidence interval, so
+      // `beatsHeuristic` is 0 whatever the policy does): the activation gate must hold it back.
       const { json: started } = await call("POST", "/api/models/train", {
-        body: { model: "ppo", profile: "smoke", seed: 21, activate: true },
+        body: { model: "ppo", profile: "smoke", seed: 21, activate: true, confirmTasks: 1 },
         token: adminToken,
       });
       expect((await waitForRun(started.runId, 900_000)).status).toBe("complete");
       const { json: all } = await call("GET", "/api/models?kind=rl-policy");
       const policy = all.models.find((m: Json) => m.trainingRunId === started.runId);
-      // `activate: true` activated it only if it beat the heuristic; `force` is the admin override.
-      expect(policy.active).toBe(policy.metrics.beatsHeuristic === 1);
+      expect(policy.metrics.confirmTasks).toBe(1);
+      expect(policy.metrics.beatsHeuristic).toBe(0);
+      // registered and ready, but `activate: true` did not activate it
+      expect(policy.active).toBe(false);
+      expect(policy.status).toBe("ready");
+      const before = (await call("GET", "/api/models/active")).json.active.policy.id;
+      expect(before).not.toBe(policy.id);
+
+      // the admin endpoint refuses it with a clear error, also with an explicit `force: false` …
+      const refused = await call("POST", `/api/models/${policy.id}/activate`, {
+        token: adminToken,
+      });
+      expect(refused.res.status).toBe(409);
+      expect(refused.json.error.code).toBe("not_beating_heuristic");
+      expect(refused.json.error.message).toMatch(/force/);
+      const no = await call("POST", `/api/models/${policy.id}/activate`, {
+        token: adminToken,
+        body: { force: false },
+      });
+      expect(no.res.status).toBe(409);
+      expect((await call("GET", "/api/models/active")).json.active.policy.id).toBe(before);
+      // … the token is still required, with or without force …
+      expect(
+        (await call("POST", `/api/models/${policy.id}/activate`, { body: { force: true } })).res
+          .status,
+      ).toBe(401);
+      // … and `force: true` is the explicit override.
       const forced = await call("POST", `/api/models/${policy.id}/activate`, {
         token: adminToken,
         body: { force: true },
       });
       expect(forced.res.status).toBe(200);
+      expect(forced.json).toMatchObject({ id: policy.id, kind: "rl-policy", active: true });
       await expectActive("policy", policy.id);
 
       const { id, rows } = await runP3();
