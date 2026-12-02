@@ -4,27 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <!-- Tells the UI SDK that the page's CSP forbids inline <style>: it adopts constructed stylesheets instead. -->
+    <meta property="csp-nonce" nonce="" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>AMS — Інтелектуальна система адаптивного чисельного моделювання</title>
-    <script>
-      // Apply persisted language/theme before first paint (no flash).
-      (() => {
-        try {
-          const lang = localStorage.getItem("ams.lang");
-          document.documentElement.lang = lang === "en" ? "en" : "uk";
-          // Localised <title> before first paint (no flash of the other language).
-          document.title =
-            lang === "en"
-              ? "AMS — Intelligent Adaptive Numerical Modeling System"
-              : "AMS — Інтелектуальна система адаптивного чисельного моделювання";
-          const theme = localStorage.getItem("ams.theme");
-          const dark = theme ? theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-          document.documentElement.classList.toggle("dark", dark);
-        } catch {
-          /* storage unavailable: fall back to defaults */
-        }
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

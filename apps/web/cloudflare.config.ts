@@ -21,10 +21,12 @@ export default defineConfig(({ mode }) => ({
     domains: ["ams.sands.red"],
     workersDev: false,
     previewUrls: false,
-    // SPA: static assets from the Vite client build; the Worker runs first only for /api/*.
+    // SPA: static assets from the Vite client build. The Worker runs first for every request: it serves
+    // `/api/*` itself and hands the rest to the `ASSETS` binding, so the API and the SPA get the same
+    // security headers (worker/lib/security-headers.ts).
     assets: {
       notFoundHandling: "single-page-application",
-      runWorkerFirst: ["/api/*"],
+      runWorkerFirst: true,
     },
     exports: {
       RunCoordinator: exports.durableObject({ storage: "sqlite" }),
@@ -40,6 +42,7 @@ export default defineConfig(({ mode }) => ({
       APP_VERSION: bindings.text(pkg.version),
       GIT_SHA: bindings.text(gitSha()),
       MODE: bindings.text(mode ?? "production"),
+      ASSETS: bindings.assets(),
       DB: bindings.d1({
         name: "ams-production",
         id: "6a8e6093-ee01-4e38-80a6-0da05f45fdba",

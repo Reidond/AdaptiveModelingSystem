@@ -3,6 +3,7 @@
  * events over WebSocket, and — for `execution: "browser"` — executes the coordinator's subtasks in
  * the Web Worker pool and posts the results back.
  */
+import "./zod-jitless.ts"; // before @ams/core: its Zod schemas are built at load time
 import type { ModelResult, ProblemSpecInput } from "@ams/core";
 import { ProblemSpecSchema } from "@ams/core";
 import type {
