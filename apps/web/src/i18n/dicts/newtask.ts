@@ -38,6 +38,7 @@ export const uk = {
   "newTask.starting": "Запуск…",
   "newTask.start.hint": "Запуск відкриє сторінку запуску з подіями наживо.",
   "newTask.start.blocked": "Виправте параметри: сервер відхилив специфікацію.",
+  "newTask.start.invalidField": "Виправте підсвічене поле параметрів: у ньому некоректні значення.",
   "newTask.start.failed": "Не вдалося створити запуск",
   "newTask.start.tooMany": "Забагато активних запусків: зачекайте на завершення поточних.",
   "newTask.decrease": "Зменшити",
@@ -207,6 +208,8 @@ export const en: Record<keyof typeof uk, string> = {
   "newTask.starting": "Starting…",
   "newTask.start.hint": "Starting opens the run page with live events.",
   "newTask.start.blocked": "Fix the parameters: the server rejected the specification.",
+  "newTask.start.invalidField":
+    "Fix the highlighted parameter field: it does not hold valid values.",
   "newTask.start.failed": "Could not create the run",
   "newTask.start.tooMany": "Too many active runs: wait for the current ones to finish.",
   "newTask.decrease": "Decrease",

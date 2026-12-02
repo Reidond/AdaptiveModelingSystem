@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { seedRun } from "./run-helpers.ts";
+import { HEAVY, isLocalBase, seedRun } from "./run-helpers.ts";
+
+// Heavy / dev-only: skipped unless the base URL is a local dev server (production runs the smoke suite).
+test.skip(!isLocalBase, HEAVY);
 
 /**
  * Regression journeys found in review, exercised through the UI only:
@@ -102,4 +105,41 @@ test("the P4 field map matches the solver's grid: extrema sit at the mode's anti
     expect(near(x as number, xs, (1.01 * Lx) / nx), `x = ${x} of "${name}"`).toBe(true);
     expect(near(y as number, ys, (1.01 * Ly) / ny), `y = ${y} of "${name}"`).toBe(true);
   }
+});
+
+test("an invalid number list blocks starting and is never submitted as the old valid value (P4 report times)", async ({
+  page,
+}) => {
+  await page.goto("/new?problem=P4");
+  const times = page.getByTestId("param-times");
+  const start = page.getByTestId("start-run");
+  await expect(times).toBeVisible();
+  await expect(start).toBeEnabled();
+  const hint = page.getByTestId("start-hint");
+
+  for (const bad of ["0.1, typo", "", " , ", "0.1; 1e999"]) {
+    await times.fill(bad);
+    await expect(start, JSON.stringify(bad)).toBeDisabled();
+    await expect(hint).toContainText("Виправте підсвічене поле");
+    await expect(times).toHaveAttribute("aria-invalid", "true");
+  }
+
+  // Fixing the text re-enables the button, and exactly what is shown is what is sent.
+  await times.fill("0.05, 0.1");
+  await expect(start).toBeEnabled();
+  await expect(hint).not.toContainText("Виправте підсвічене поле");
+  const posted = page.waitForRequest((r) => r.url().endsWith("/api/runs") && r.method() === "POST");
+  await start.click();
+  const body = (await (await posted).postDataJSON()) as { spec: { params: { times: number[] } } };
+  expect(body.spec.params.times).toEqual([0.05, 0.1]);
+  await expect(page).toHaveURL(/\/runs\/[0-9a-f-]{36}$/);
+});
+
+test("switching problem clears the invalid-field block", async ({ page }) => {
+  await page.goto("/new?problem=P4");
+  await page.getByTestId("param-times").fill("typo");
+  await expect(page.getByTestId("start-run")).toBeDisabled();
+  await page.getByRole("radio", { name: /P1/ }).check();
+  await expect(page.getByTestId("preview-method")).toBeVisible();
+  await expect(page.getByTestId("start-run")).toBeEnabled();
 });

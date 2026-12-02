@@ -32,6 +32,7 @@ export function Badge({
   testId,
   title,
   state,
+  wrap = false,
 }: {
   tone?: Tone;
   children: ReactNode;
@@ -41,6 +42,8 @@ export function Badge({
   title?: string;
   /** Machine-readable state of the badge (`data-state`). */
   state?: string;
+  /** Let a long label wrap onto a second line instead of overflowing a narrow card (default: one line). */
+  wrap?: boolean;
 }) {
   return (
     <span
@@ -48,12 +51,13 @@ export function Badge({
       data-state={state}
       title={title}
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold leading-5",
+        "inline-flex max-w-full items-center gap-1.5 rounded-xl px-2.5 py-0.5 text-xs font-semibold leading-5",
+        wrap ? "whitespace-normal text-left" : "whitespace-nowrap",
         TONE[tone],
         className,
       )}
     >
-      {dot && <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />}
+      {dot && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />}
       {children}
     </span>
   );
@@ -83,6 +87,17 @@ const STATUS_TONE: Record<RunState, Tone> = {
   cancelled: "warn",
 };
 
+/** True for a run that finished without meeting its criteria (e.g. the iteration limit was reached). */
+export const isUnmet = (status: RunState, outcome?: string | null): boolean =>
+  status === "succeeded" && !!outcome && outcome !== "converged";
+
+/** i18n key of the label every status view uses: the badge, the dashboard run picker, … */
+export const runStatusKey = (
+  status: RunState,
+  outcome?: string | null,
+): "status.unmet" | `status.${RunState}` =>
+  isUnmet(status, outcome) ? "status.unmet" : `status.${status}`;
+
 /**
  * Lifecycle status of a run. A run that finished without meeting its criteria (`outcome` ≠ "converged", e.g. the
  * iteration limit was reached) is not a success: it reads "Finished · ε not reached" in the warning tone. The
@@ -90,14 +105,14 @@ const STATUS_TONE: Record<RunState, Tone> = {
  */
 export function StatusBadge({ status, outcome }: { status: RunState; outcome?: string | null }) {
   const { t } = useI18n();
-  const unmet = status === "succeeded" && !!outcome && outcome !== "converged";
-  if (unmet) {
+  if (isUnmet(status, outcome)) {
     return (
       <Badge
         tone="warn"
         dot
         testId="status-badge"
         state="unmet"
+        wrap
         title={outcome === "max-iterations" ? t("outcome.max-iterations") : undefined}
       >
         {t("status.unmet")}
@@ -106,7 +121,7 @@ export function StatusBadge({ status, outcome }: { status: RunState; outcome?: s
   }
   return (
     <Badge tone={STATUS_TONE[status]} dot testId="status-badge" state={status}>
-      {t(`status.${status}`)}
+      {t(runStatusKey(status, outcome))}
     </Badge>
   );
 }

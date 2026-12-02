@@ -4,7 +4,7 @@
  * a pair of inputs, number lists a comma-separated field, lists of objects (P5 layers) an editable list and
  * nested objects collapsible groups. Validation messages from the API (`issues[].path`) show next to the field.
  */
-import { useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useI18n } from "../../i18n/index.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Disclosure } from "../../ui/Disclosure.tsx";
@@ -30,6 +30,13 @@ export interface JsonSchema {
 export type FieldErrors = Record<string, string>;
 
 type Json = Record<string, unknown>;
+
+/**
+ * A field whose text is not (yet) a valid value keeps showing what was typed, while the last valid value stays in the
+ * parameters. Such fields report themselves through this context so the form can tell its owner that the parameters on
+ * screen differ from the ones that would be submitted.
+ */
+const ReportInvalid = createContext<(path: string, invalid: boolean) => void>(() => {});
 
 const NUMBER_FORMAT: Intl.NumberFormatOptions = { maximumFractionDigits: 12, useGrouping: false };
 const isObject = (s: JsonSchema): boolean => s.type === "object" && !!s.properties;
@@ -94,16 +101,24 @@ function NumberListNode({
   onChange,
   error,
   testId,
+  path,
 }: {
   label: string;
   value: number[];
   onChange: (v: number[]) => void;
   error?: string | undefined;
   testId: string;
+  path: string;
 }) {
   const { t } = useI18n();
+  const report = useContext(ReportInvalid);
   const [text, setText] = useState(() => value.join(", "));
   const [local, setLocal] = useState<string | undefined>();
+  const invalid = local !== undefined;
+  useEffect(() => {
+    report(path, invalid);
+    return () => report(path, false);
+  }, [report, path, invalid]);
   return (
     <TextField
       label={label}
@@ -213,6 +228,7 @@ function Node({
         onChange={onChange}
         error={err}
         testId={testId}
+        path={path}
       />
     );
   }
@@ -366,11 +382,33 @@ export function SchemaForm({
   value,
   onChange,
   errors,
+  onInvalidChange,
 }: {
   schema: JsonSchema;
   value: Json;
   onChange: (v: Json) => void;
   errors: FieldErrors;
+  /** Called with `true` while any field holds text that is not a valid value (the form must not be submitted). */
+  onInvalidChange?: (invalid: boolean) => void;
 }) {
-  return <ObjectFields schema={schema} value={value} onChange={onChange} errors={errors} path="" />;
+  const [invalidPaths, setInvalidPaths] = useState<ReadonlySet<string>>(new Set());
+  const report = useCallback((path: string, invalid: boolean) => {
+    setInvalidPaths((prev) => {
+      if (prev.has(path) === invalid) return prev;
+      const next = new Set(prev);
+      if (invalid) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
+  const anyInvalid = invalidPaths.size > 0;
+  useEffect(() => {
+    onInvalidChange?.(anyInvalid);
+  }, [anyInvalid, onInvalidChange]);
+  useEffect(() => () => onInvalidChange?.(false), [onInvalidChange]);
+  return (
+    <ReportInvalid.Provider value={report}>
+      <ObjectFields schema={schema} value={value} onChange={onChange} errors={errors} path="" />
+    </ReportInvalid.Provider>
+  );
 }
