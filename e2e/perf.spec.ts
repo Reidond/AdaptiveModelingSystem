@@ -50,7 +50,9 @@ test.describe("first-load budgets (cold cache)", () => {
   }) => {
     const html = await (await request.get("/")).text();
     expect(html).not.toMatch(/echarts/i);
-    const refs = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map((m) => m[1] as string);
+    const refs = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map(
+      (m) => m[1] as string,
+    );
     // theme bootstrap + the entry module + (the runtime chunk) + one stylesheet
     expect(refs.length).toBeGreaterThanOrEqual(3);
     expect(refs.length).toBeLessThanOrEqual(6);
