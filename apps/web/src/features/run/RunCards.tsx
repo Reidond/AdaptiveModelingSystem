@@ -7,6 +7,7 @@ import { Badge, StatusBadge, TierBadge } from "../../ui/Badge.tsx";
 import { ComplexityGauge, UtilBar } from "../../ui/Meter.tsx";
 import { Card, Fields } from "../../ui/Page.tsx";
 import { Skeleton } from "../../ui/States.tsx";
+import { TimingBadge } from "../../ui/TimingBadge.tsx";
 import { deriveCards } from "./derive.ts";
 import { levelName, resourcesLabel } from "./names.ts";
 
@@ -139,13 +140,22 @@ export function RunCards({ run, rows }: { run: RunDetail; rows: readonly Iterati
             { label: t("dashboard.f.error"), value: results ? fmt.sci(results.error, 3) : none },
             {
               label: t("dashboard.f.time"),
-              value: !results
-                ? none
-                : results.clock === "edge"
-                  ? t("dashboard.timeEdge")
-                  : fmt.ms(results.timeMs, { ms: t("unit.ms"), s: t("unit.s") }),
+              value: !results ? (
+                none
+              ) : results.clock === "untimed" ? (
+                <span data-testid="time-untimed">{t("dashboard.timeUntimed")}</span>
+              ) : (
+                <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                  <span data-testid="time-value">
+                    {fmt.ms(results.timeMs, { ms: t("unit.ms"), s: t("unit.s") })}
+                  </span>
+                  <TimingBadge source={results.clock} />
+                </span>
+              ),
               hint:
-                results?.clock === "edge" ? t("dashboard.timeEdgeHint") : t("dashboard.timeHint"),
+                results?.clock === "untimed"
+                  ? t("dashboard.timeUntimedHint")
+                  : t("dashboard.timeHint"),
             },
             {
               label: t("dashboard.f.work"),

@@ -72,13 +72,16 @@ amplitude + field, P5 T/R/A spectra, n(z) and the |E(z,λ)| map — and says so 
   reached" in the warning tone, never as a green "Success" (`StatusBadge`: run header, Д1 card, recent runs).
 * **Thesis reference cells** (“reported in thesis”) are compact: one or two values read inline, a longer record is behind a
   small button that opens it in a dialog, so the cell never sizes the table row.
-* **Clocks are labelled by their source** (`features/run/clock.ts`). Browser-pool timings are real `performance.now()`
-  readings and are shown as durations. A Cloudflare Worker's clock does not advance during computation (production
-  edge timings are always ≈ 0), so the time of an edge run is *not measurable*: the Д1 card says so and shows the work
-  (Σ mesh nodes), the Д3 chart plots the work per iteration instead of time (and its table has no time columns), the
-  event log omits subtask durations, and KB/experiment times below the clock resolution (0.01 ms) read "n/a" / "<1 ms"
-  with a note. Work units (node-steps, cost ratio) are the primary measure on the experiment pages. No chart has an
-  edge wall time on its y-axis.
+* **Times are labelled by their source** (`features/run/clock.ts`, `ui/TimingBadge.tsx`): the UI shows the `timing`
+  label the API puts on every timed value, as a short badge with the explanation as its tooltip. `edge-roundtrip` — the
+  coordinator's clock around the awaited service-binding call of a subtask — is a real duration that includes dispatch
+  overhead (an upper bound of the solve): the Д1 card, the Д3 time chart and the event log show it with that label.
+  `browser` is `performance.now()` of the Web Worker pool, `mixed` a browser run with edge fallbacks, `simulated` the demo
+  solver, `work-model` the time and speedup columns of the experiment tables (calibrated node-steps × constant, not a
+  clock reading: the note says ratios are ratios of modelled work). Only data without a label — a run stored before
+  M3c, whose Worker clock was frozen (≈ 0) — reads "not measurable in a Worker": its Д1 card says so and the Д3 chart
+  plots the work (Σ mesh nodes) instead. KB times below the clock resolution (0.01 ms) read "n/a". Work units
+  (node-steps, cost ratio) stay the hardware-independent measure on the experiment pages.
 * Errors and predictor ratios (×10²…×10¹²) are plotted on log axes and the chart says "log scale".
 * axe (WCAG 2 A/AA, 2.1 AA) has no serious/critical violations on any page in both themes and both languages; keyboard
   accessible (skip link, focus moves to the page on route change, scrollable regions are focusable); responsive down to

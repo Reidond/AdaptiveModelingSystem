@@ -1,7 +1,7 @@
 /** Pure helpers: what the three dashboard cards (thesis Д1) and the run page show, derived from a run + its iteration rows. */
 import type { IterationRow } from "@ams/core";
 import type { RunDetail, RunState } from "../../../shared/api.ts";
-import { type ClockSource, iterationWork, rowsClock } from "./clock.ts";
+import { type ClockSource, iterationWork, rowClock } from "./clock.ts";
 
 export const TERMINAL: ReadonlySet<RunState> = new Set<RunState>([
   "succeeded",
@@ -45,7 +45,7 @@ export interface StrategyCard {
 
 export interface ResultsCard {
   error: number | null;
-  /** Where the time readings come from: only `browser` readings may be shown as measured durations. */
+  /** Where `timeMs` (the latest iteration's time) comes from: `untimed` readings are never shown as durations. */
   clock: ClockSource;
   /** Work done so far: Σ over the finished iterations of the mesh nodes they solved on. */
   workNodes: number;
@@ -127,7 +127,7 @@ export function deriveCards(run: RunDetail, rows: readonly IterationRow[]): RunC
     const ok = rows.filter((r) => r.status === "ok");
     results = {
       error: last.error,
-      clock: rowsClock(ok, run),
+      clock: rowClock(last, run),
       workNodes: ok.reduce((sum, r) => sum + iterationWork(r), 0),
       timeMs: last.timeMs,
       wallMs: last.execution?.wallMs ?? null,

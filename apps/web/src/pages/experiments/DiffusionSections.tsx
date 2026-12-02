@@ -326,7 +326,7 @@ export function T42Section({ data }: { data: Payload }) {
             nodeSteps: { cell: intCell(fmt.int, "nodeSteps") },
             timeMs: { cell: (r) => f.ms(r.timeMs), header: t("experiments.col.timeServer") },
           }}
-          footer={<TimingNote />}
+          footer={<TimingNote timing={data.timing} />}
         />
       )}
       <div className="grid gap-4 lg:grid-cols-2">
@@ -530,7 +530,7 @@ export function T46Section({ data }: { data: Payload }) {
             maxNodalError: { digits: 4 },
             maxDifferenceVsFine: { digits: 3 },
           }}
-          footer={<TimingNote />}
+          footer={<TimingNote timing={data.timing} />}
         />
       )}
       <div className="grid gap-4 lg:grid-cols-2">

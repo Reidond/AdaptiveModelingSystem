@@ -74,9 +74,9 @@ test("desktop, light, Ukrainian: dashboard, new task, run", async ({ page }) => 
 
   await page.goto(`/runs/${demo}`);
   await shot(page, "04-run-monitoring");
-  // An edge run: its time is not measurable in a Worker, so the card and the Д3 chart show the work.
+  // An edge run: its time is the labelled edge round trip (card and Д3 chart).
   await page.goto(`/runs/${p1}`);
-  await shot(page, "04b-run-edge-work");
+  await shot(page, "04b-run-edge-time");
   await page.goto(`/runs/${demo}`);
   await page.getByTestId("tab-decomposition").click();
   await shot(page, "05-run-decomposition");

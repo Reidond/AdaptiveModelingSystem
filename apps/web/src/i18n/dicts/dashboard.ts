@@ -33,10 +33,10 @@ export const uk = {
   "dashboard.nodes": "{n} вузлів",
   "dashboard.waitingStrategy": "Стратегію буде обрано після першого рішення Decision Engine.",
   "dashboard.timeHint":
-    "Тривалість за планом (makespan) за часами підзадач на призначених ресурсах; у браузерному режимі — вимірювання performance.now().",
-  "dashboard.timeEdge": "не вимірюється у Worker",
-  "dashboard.timeEdgeHint":
-    "Годинник Cloudflare Worker не рухається під час обчислень, тому час Edge-запуску не вимірюється; міра роботи — вузли сітки.",
+    "Тривалість за планом (makespan) за часами підзадач на призначених ресурсах; позначка поруч показує, звідки ці часи: годинник браузера, round-trip на Edge (разом з накладними витратами виклику) або симуляція.",
+  "dashboard.timeUntimed": "не вимірюється у Worker",
+  "dashboard.timeUntimedHint":
+    "Запуск збережено до вимірювання часу на Edge: годинник Cloudflare Worker не рухається під час обчислень, тому його показання (≈ 0) не є тривалістю; міра роботи — вузли сітки.",
   "dashboard.f.work": "Робота",
   "dashboard.workHint":
     "Σ вузлів сітки, на яких розв'язувано задачу за виконані ітерації (не залежить від апаратури).",
@@ -103,10 +103,10 @@ export const en: Record<keyof typeof uk, string> = {
   "dashboard.nodes": "{n} nodes",
   "dashboard.waitingStrategy": "The strategy appears after the Decision Engine's first decision.",
   "dashboard.timeHint":
-    "Planned makespan from the subtask times on the assigned resources; in browser mode they are performance.now() measurements.",
-  "dashboard.timeEdge": "not measurable in a Worker",
-  "dashboard.timeEdgeHint":
-    "A Cloudflare Worker's clock does not advance during computation, so the time of an edge run is not measured; the work is shown as mesh nodes instead.",
+    "Planned makespan from the subtask times on the assigned resources; the label next to it says where those times come from: the browser clock, the edge round trip (including dispatch overhead) or a simulation.",
+  "dashboard.timeUntimed": "not measurable in a Worker",
+  "dashboard.timeUntimedHint":
+    "This run was stored before edge timings were measured: a Cloudflare Worker's clock does not advance during computation, so its readings (≈ 0) are not durations; the work is shown as mesh nodes instead.",
   "dashboard.f.work": "Work",
   "dashboard.workHint":
     "Σ of the mesh nodes solved over the finished iterations (hardware-independent).",

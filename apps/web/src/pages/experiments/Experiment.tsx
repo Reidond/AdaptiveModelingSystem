@@ -9,6 +9,7 @@ import { Button, ButtonLink } from "../../ui/Button.tsx";
 import { PageHeading } from "../../ui/Page.tsx";
 import { SelectField } from "../../ui/Select.tsx";
 import { EmptyState, ErrorState, Skeleton, Spinner } from "../../ui/States.tsx";
+import { TimingBadge } from "../../ui/TimingBadge.tsx";
 import { notify } from "../../ui/toast.tsx";
 import { useTitle } from "../useTitle.ts";
 import { HonestyCard, type Payload, rowsOf, useFormatters } from "./common.tsx";
@@ -199,8 +200,13 @@ function ExperimentView({ id }: { id: ExperimentId }) {
                 {t("experiments.status.cachedAt", { date: fmt.date(data.cache.cachedAt) })}
               </span>
             ) : null}
-            <span data-testid="exp-compute-time">
+            <span
+              data-testid="exp-compute-time"
+              className="inline-flex flex-wrap items-center gap-2"
+              title={t("experiments.status.computeHint")}
+            >
               {t("experiments.status.compute", { time: f.ms(data.wallTimeMs) })}
+              <TimingBadge source={data.wallTimeSource} testId="exp-compute-timing" />
             </span>
             {meta.simulated && <SimulatedBadge />}
           </>

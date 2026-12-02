@@ -302,7 +302,7 @@ export function HeatSection({ data }: { data: Payload }) {
           }
           footer={
             <>
-              <TimingNote /> {t("experiments.t43.tableNote")}
+              <TimingNote timing={data.timing} /> {t("experiments.t43.tableNote")}
             </>
           }
         />
