@@ -9,12 +9,15 @@ Workers AI.
 | What | Where |
 |---|---|
 | MLP (forward/backward), Adam, MSE/Huber, early stopping, chunked trainer | `packages/core/src/ml/mlp.ts`, `mlp-trainer.ts` |
-| PPO actor-critic, GAE, rollouts in the production P3 solver, BC warm start | `ppo.ts`, `ppo-env.ts`, `policy.ts` |
+| PPO actor-critic (KL-regularised), GAE, rollouts in the production P3 solver, BC warm start | `ppo.ts`, `ppo-env.ts`, `policy.ts` |
+| Held-out P3 evaluation harness (splits, scores, paired 95 % CIs) | `rl-eval.ts` |
+| Privileged oracle teacher, DAgger distillation | `oracle.ts`, `dagger.ts` |
+| PPO training recipe as resumable stages (checkpoint selection, residual margin, held-out report) | `ppo-train.ts` |
 | Datasets (predictor / scheduler / knowledge base → samples) | `datasets.ts`, `dataset.ts` |
 | Model file `ams-model` v1 (float32 base64, preprocessing inside) | `model.ts` |
 | Inference: `MLPredictorModel`, `PPOPolicyController`, `MLCostModel` | `predictor.ts`, `policy.ts`, `cost.ts` |
 | Bundled smoke models (< 100 KB each) | `packages/core/src/ml/bundled/*.json` |
-| CLI | `ams train`, `ams predict`, `ams experiment t4.3 --controller rl`, `ams experiment depth-sweep`, `ams scaling … --cost-model` |
+| CLI | `ams train`, `ams predict`, `ams rl-eval`, `ams experiment t4.3 --controller rl`, `ams experiment depth-sweep`, `ams scaling … --cost-model` |
 | Training Workflow, registry, API | `apps/web/worker/training/*`, `apps/web/worker/routes/models.ts` |
 
 ## Models in the run path (M3a ↔ M3b)

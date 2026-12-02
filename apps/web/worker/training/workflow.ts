@@ -468,13 +468,7 @@ export class TrainingWorkflow extends WorkflowEntrypoint<Env, TrainingParams> {
         });
         await stage("ppo:bc", bc);
         if (validating) {
-          const rows = await evalFan(
-            "ppo:val:heuristic",
-            "heuristic",
-            "validation",
-            nVal,
-            0,
-          );
+          const rows = await evalFan("ppo:val:heuristic", "heuristic", "validation", nVal, 0);
           await mutate("ppo:val:heuristic:record", (s) => {
             s.valHeuristic = rows.map((r) => r.validation?.reward ?? 0);
           });
