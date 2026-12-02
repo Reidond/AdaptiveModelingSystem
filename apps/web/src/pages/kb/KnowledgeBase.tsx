@@ -1,10 +1,11 @@
 import type { KnowledgeRecord } from "@ams/core";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../i18n/index.tsx";
 import { api } from "../../lib/api.ts";
 import { TierBadge } from "../../ui/Badge.tsx";
 import { Button, ButtonLink } from "../../ui/Button.tsx";
+import { cn } from "../../ui/cn.ts";
 import { type Column, DataTable } from "../../ui/DataTable.tsx";
 import { TextField } from "../../ui/Inputs.tsx";
 import { Card, PageHeading } from "../../ui/Page.tsx";
@@ -22,6 +23,7 @@ import {
   tierOf,
   useKbFormat,
 } from "./shared.tsx";
+import { kbListKey, useArrivedIds, useKbLive } from "./useKbLive.ts";
 
 /** Rows per table page. */
 const PAGE = 15;
@@ -35,13 +37,16 @@ const haystack = (r: KnowledgeRecord): string =>
 
 /** `/knowledge-base` — paged, filterable list of records K = (X, S, Z, E) and the draft-task neighbour search. */
 export function KnowledgeBasePage() {
-  const { t, fmt, loc } = useI18n();
+  const { t, fmt, loc, lang } = useI18n();
   const f = useKbFormat();
   useTitle(t("nav.knowledgeBase"));
 
   const [problem, setProblem] = useState("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  // The pointer is over the table or focus is inside it: rows must not move now.
+  const [engaged, setEngaged] = useState(false);
+  const tableRef = useRef<HTMLDivElement>(null);
 
   const problems = useQuery({
     queryKey: ["meta", "problems"],
@@ -50,7 +55,7 @@ export function KnowledgeBasePage() {
   });
 
   const list = useInfiniteQuery({
-    queryKey: ["kb", "list", problem],
+    queryKey: kbListKey(problem),
     queryFn: ({ pageParam }) =>
       api.kb({
         limit: FETCH,
@@ -94,6 +99,24 @@ export function KnowledgeBasePage() {
   const loadingRows =
     list.isFetchingNextPage || (searching && hasNextPage && records.length < SEARCH_CAP);
   const capped = searching && hasNextPage && records.length >= SEARCH_CAP;
+
+  // Live: records stored while the page is open. They go straight into the list only when that moves
+  // nothing the user is working with — first page, no search, pointer and focus away from the table;
+  // otherwise a control in the card header offers them and the user applies them.
+  const { count: arriving, apply } = useKbLive({ problem, data: list.data });
+  const arrived = useArrivedIds(problem, records);
+  const auto = current === 1 && !searching && !engaged && !list.isFetching;
+  useEffect(() => {
+    if (arriving > 0 && auto) apply();
+  }, [arriving, auto, apply]);
+  const plural = useMemo(() => new Intl.PluralRules(lang), [lang]);
+  const category = plural.select(arriving);
+  const newLabel = t(
+    category === "one" || category === "few" || category === "many"
+      ? (`kb.new.${category}` as const)
+      : "kb.new.other",
+    { n: arriving },
+  );
 
   const columns: Column<KnowledgeRecord>[] = [
     { key: "id", header: t("kb.col.id"), cell: (r) => <RecordCell record={r} /> },
@@ -172,7 +195,44 @@ export function KnowledgeBasePage() {
       />
 
       <div className="space-y-6">
-        <Card title={t("kb.list.title")} testId="kb-card">
+        <Card
+          title={t("kb.list.title")}
+          testId="kb-card"
+          actions={
+            // The live region exists before its content does, so a screen reader announces the news.
+            <div role="status" aria-live="polite" className="flex">
+              {arriving > 0 && !auto && (
+                <Button
+                  size="sm"
+                  // Same height as the title line: the card header does not grow when this appears.
+                  className="ams-enter -my-1.5"
+                  data-testid="kb-new"
+                  onClick={(e: MouseEvent) => {
+                    apply();
+                    // The control disappears: a keyboard user's focus goes to the list it just changed.
+                    if (e.detail === 0) tableRef.current?.querySelector("section")?.focus();
+                  }}
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+                  </svg>
+                  <span data-testid="kb-new-count">{newLabel}</span>
+                  <span className="text-muted">· {t("kb.new.show")}</span>
+                </Button>
+              )}
+            </div>
+          }
+        >
           <div className="grid gap-3 sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
             <SelectField
               label={t("kb.filter.problem")}
@@ -225,16 +285,33 @@ export function KnowledgeBasePage() {
               </EmptyState>
             ) : (
               <>
-                <DataTable
-                  caption={t("kb.table.caption")}
-                  columns={columns}
-                  rows={shown}
-                  getKey={(r) => r.id}
-                  testId="kb-table"
-                  rowTestId="kb-row"
-                  dense
-                  empty={loadingRows ? t("kb.loadingMore") : t("kb.noMatch")}
-                />
+                {/* biome-ignore lint/a11y/noStaticElementInteractions: only tracks pointer and focus (to hold back live inserts); it has no behaviour of its own */}
+                <div
+                  ref={tableRef}
+                  onPointerEnter={() => setEngaged(true)}
+                  onPointerLeave={() => setEngaged(false)}
+                  onFocus={() => setEngaged(true)}
+                  onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget)) setEngaged(false);
+                  }}
+                >
+                  <DataTable
+                    caption={t("kb.table.caption")}
+                    columns={columns}
+                    rows={shown}
+                    getKey={(r) => r.id}
+                    testId="kb-table"
+                    rowTestId="kb-row"
+                    dense
+                    empty={loadingRows ? t("kb.loadingMore") : t("kb.noMatch")}
+                    rowClassName={(r) =>
+                      cn(
+                        "transition-[background-color] duration-1000 ease-out-strong",
+                        arrived.has(r.id) && "bg-accent-soft",
+                      )
+                    }
+                  />
+                </div>
                 <TimeNote />
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                   <p

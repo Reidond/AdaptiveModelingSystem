@@ -42,6 +42,12 @@ export const uk = {
     "Запис K = (X, S, Z, E) зберігається, коли запуск завершується. Запустіть першу задачу, і вона з'явиться тут.",
   "kb.empty.action": "Нова задача",
   "kb.noMatch": "За цими умовами записів не знайдено.",
+  // live update: a record stored while the page is open (plural forms by Intl.PluralRules)
+  "kb.new.one": "{n} новий запис",
+  "kb.new.few": "{n} нові записи",
+  "kb.new.many": "{n} нових записів",
+  "kb.new.other": "{n} нового запису",
+  "kb.new.show": "показати",
 
   // neighbours
   "kb.nb.caption": "Найближчі записи",
@@ -170,6 +176,12 @@ export const en: Record<keyof typeof uk, string> = {
     "A record K = (X, S, Z, E) is stored when a run finishes. Run your first task and it will show up here.",
   "kb.empty.action": "New task",
   "kb.noMatch": "No records match these conditions.",
+  // live update: a record stored while the page is open (plural forms by Intl.PluralRules)
+  "kb.new.one": "{n} new record",
+  "kb.new.few": "{n} new records",
+  "kb.new.many": "{n} new records",
+  "kb.new.other": "{n} new records",
+  "kb.new.show": "show",
 
   "kb.nb.caption": "Nearest records",
   "kb.nb.distance": "Distance",

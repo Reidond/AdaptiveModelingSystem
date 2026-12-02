@@ -37,6 +37,26 @@ resume, done/failed/cancelled). A slow HTTP poll is the fallback. For `execution
 (navigation state `{ execute: true }`) also drives the Web Worker pool (`RunClient.watch({ execute })`); other viewers
 only watch, and the coordinator falls back to the edge when nobody answers.
 
+## How a new knowledge base record reaches the screen
+
+A run writes its record `kb-<runId>` just before it turns terminal, so two things keep `/knowledge-base` current:
+
+* **Anywhere a run finishes** (`lib/kb-sync.ts`, one subscriber on the query cache): when a cached run — the run page,
+  the dashboard's list, the socket's refetches — goes from unfinished to terminal, the KB lists and the live probe are
+  invalidated (records are immutable and keep `staleTime: Infinity`). An open KB page refetches at once; a closed one
+  refetches when it is opened instead of showing a 15 s old copy.
+* **While the page is open** (`pages/kb/useKbLive.ts`): a probe `GET /api/kb?after=<newest record the list holds>` every
+  5 s (12 requests a minute per visible tab; paused while the tab is hidden, an immediate probe when it returns, a
+  30 s back-off after an error such as 429). The probe is an indexed range scan and empty unless a record was stored,
+  so it also catches runs started in another tab or browser.
+
+News never replace rows by themselves unless that moves nothing the user works with: on the **first page, without a
+search, with the pointer and keyboard focus away from the table**, the records are put into the list in place (no
+refetch, the total follows, the new rows are tinted for ~2 s). Otherwise a control in the card header — "N new records ·
+show" (plural forms by `Intl.PluralRules`, announced by an `aria-live` region) — offers them; it also appears when more
+than a probe page (100) arrived or when the probe's `total` does not add up (a record committed with an older timestamp
+than the newest known one), in which case pressing it refetches the list instead of trusting the probe.
+
 Decomposition: `IterationRow.decomposition` (added in M4; subdomain ids, bounds, local complexity ℓ, h, method, nodes,
 cost) is stored with every iteration row, which is what the Д2 heatmap shows for the selected iteration.
 
