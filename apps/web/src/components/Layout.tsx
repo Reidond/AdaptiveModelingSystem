@@ -12,7 +12,6 @@ import { useI18n } from "../i18n/index.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Skeleton } from "../ui/States.tsx";
 import { Toaster } from "../ui/toast.tsx";
-import { Footer } from "./Footer.tsx";
 import { Header } from "./Header.tsx";
 
 /** Skeleton shown while a route chunk loads: same rhythm as a page (heading + cards), so nothing jumps. */
@@ -81,7 +80,7 @@ export function Layout() {
   }, [pathname]);
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="min-h-dvh">
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-accent focus:px-4 focus:py-2 focus:text-accent-fg"
@@ -93,7 +92,7 @@ export function Layout() {
         id="main"
         ref={main}
         tabIndex={-1}
-        className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 outline-none sm:px-6"
+        className="mx-auto w-full max-w-6xl px-4 py-8 outline-none sm:px-6"
       >
         <Boundary key={pathname}>
           <Suspense fallback={<PageSkeleton />}>
@@ -103,7 +102,6 @@ export function Layout() {
           </Suspense>
         </Boundary>
       </main>
-      <Footer />
       <Toaster />
     </div>
   );

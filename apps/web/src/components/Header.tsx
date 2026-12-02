@@ -3,6 +3,7 @@ import type { DictKey } from "../i18n/dict.ts";
 import { useI18n } from "../i18n/index.tsx";
 import { useTheme } from "../theme.tsx";
 import { Logo } from "./Logo.tsx";
+import { StatusPopover } from "./StatusPopover.tsx";
 
 const NAV: { to: string; key: DictKey; end?: boolean }[] = [
   { to: "/", key: "nav.dashboard", end: true },
@@ -104,6 +105,7 @@ export function Header() {
         </NavLink>
         <div className="flex items-center gap-2">
           <LangToggle />
+          <StatusPopover />
           <ThemeToggle />
         </div>
       </div>
