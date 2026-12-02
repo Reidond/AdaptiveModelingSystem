@@ -12,6 +12,7 @@ export * from "./problems.ts";
 export * from "./solvers/index.ts";
 export * from "./solvers/real.ts";
 export * from "./strategy.ts";
+export * from "./timing.ts";
 export { type ValidationIssue, type ValidationResult, validateProblemSpec } from "./validate.ts";
 
 /** Product names (SPEC header). */

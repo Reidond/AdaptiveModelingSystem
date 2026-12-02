@@ -443,6 +443,7 @@ export class RunCoordinator extends DurableObject<Env> {
                 executedOn: e.executedOn,
                 ok: e.ok ?? false,
                 ...(e.wallMs === undefined ? {} : { wallMs: e.wallMs }),
+                ...(e.timing === undefined ? {} : { timing: e.timing }),
                 ...(e.error === undefined ? {} : { error: e.error }),
               },
         );
@@ -515,6 +516,7 @@ export class RunCoordinator extends DurableObject<Env> {
     }
     const timeout = this.dev() ? (init.debug?.browserTimeoutMs ?? 45_000) : 45_000;
     this.browser = new BrowserDispatcher({
+      env: this.env,
       solver: options.solver,
       workers: Math.min(options.browserWorkers ?? 4, LIMITS.maxBrowserWorkers),
       timeoutMs: timeout,
@@ -610,7 +612,14 @@ export class RunCoordinator extends DurableObject<Env> {
         : {}),
       simulated: run.simulated,
       summary: { ...run.summary, strategySwitches: run.strategySwitches, kb: run.kb, blobs: sizes },
-      result: last ? { scalars: last.result.scalars, wallTimeMs: last.result.wallTimeMs } : null,
+      result: last
+        ? {
+            scalars: last.result.scalars,
+            wallTimeMs: last.result.wallTimeMs,
+            // Where `wallTimeMs` (Σ of the subtasks' times) and `efficiency.timeMs` come from.
+            timing: last.efficiency.timing ?? null,
+          }
+        : null,
       efficiency: last?.efficiency ?? null,
       iterations: run.iterations,
     });

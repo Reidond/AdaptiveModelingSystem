@@ -7,7 +7,7 @@
  * features X' (see `predictorInputs`) and the measured outcome:
  *   error  — relative L2 error against the analytic / spectral / reference solution (fraction);
  *   nodes  — final-time node count of the run;
- *   timeMs — work-based time `nodeSteps · c + c₀` (see {@link WORK_MS}): the Workers clock does not
+ *   timeMs — work-based time `nodeSteps · c + c₀` (see `WORK_MS` in `../timing.ts`): the Workers clock does not
  *            advance during CPU work, so wall time cannot be measured in the training Workflow; the
  *            constants were calibrated against measured Node wall times (DEVIATIONS.md).
  *
@@ -25,6 +25,7 @@ import { solveProblem } from "../solvers/index.ts";
 import { solveSubtask } from "../solvers/subtask/index.ts";
 import type { RunOverrides, Variant } from "../solvers/types.ts";
 import type { Strategy, Subtask } from "../strategy.ts";
+import { WORK_MS, workMs } from "../timing.ts";
 import { type Dataset, DatasetBuilder } from "./dataset.ts";
 import {
   PREDICTOR_INPUT_NAMES,
@@ -35,20 +36,7 @@ import {
 import { Rng } from "./rng.ts";
 import { type ResolvedStrategy, resolveStrategy, type StrategyRequest } from "./strategy-input.ts";
 
-/** ms per node-step (and fixed overhead) of the work-based time model, per kernel and variant. */
-export const WORK_MS = {
-  diffusion: { uniform: 1.6e-5, adaptive: 2.5e-5, overhead: 0.05 },
-  wave: { uniform: 6e-6, adaptive: 3.7e-5, overhead: 0.05 },
-} as const;
-
-export function workMs(
-  problem: ProblemSpec["problem"],
-  adaptive: boolean,
-  nodeSteps: number,
-): number {
-  const k = problem === "P4" ? WORK_MS.wave : WORK_MS.diffusion;
-  return nodeSteps * (adaptive ? k.adaptive : k.uniform) + k.overhead;
-}
+// The work-based time model (`WORK_MS`, `workMs`) lives in `../timing.ts` (shared with the experiments).
 
 const clampPos = (x: number): number => Math.max(x, 1e-9);
 

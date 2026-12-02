@@ -170,6 +170,8 @@ export type RunEventBody =
       executedOn: string;
       ok: boolean;
       wallMs?: number;
+      /** Source of `wallMs`: `edge-roundtrip` (coordinator's clock around the RPC), `browser`, `simulated`. */
+      timing?: "node" | "browser" | "edge-roundtrip" | "work-model" | "simulated";
       error?: string;
     }
   | { type: "iteration.end"; iteration: number; row: unknown }

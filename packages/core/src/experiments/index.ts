@@ -26,6 +26,7 @@ import { runP4 } from "../solvers/p4.ts";
 import { runP5, stackOf } from "../solvers/p5.ts";
 import { checkpoint, clockOf } from "../solvers/runtime.ts";
 import { adaptiveSamples, findExtrema, peakAccuracy, uniformSamples } from "../solvers/sampling.ts";
+import { type TimingSource, workMs } from "../timing.ts";
 import {
   THESIS_OPTICS,
   THESIS_T41,
@@ -44,6 +45,8 @@ export interface ExperimentColumn {
   unit?: string;
   /** `computed` by this implementation, or `thesis` (reference values, never computed). */
   source: "computed" | "thesis";
+  /** Set on every column whose values are times or derive from times (speedup, efficiency …): their source. */
+  timing?: TimingSource;
 }
 
 export interface ExperimentTable {
@@ -63,8 +66,23 @@ export interface ExperimentResult {
   /** Extra payloads (recommendations, spectra …); spectra omitted with `summary: true`. */
   extras: Record<string, unknown>;
   notes: string[];
+  /**
+   * Compute time of the experiment as seen by the caller. `wallTimeSource` says which clock:
+   * `node` (process clock, CLI) or `unmeasured` — a Worker's clock does not advance during CPU work, so
+   * the core leaves `wallTimeMs` at 0 there and the platform replaces it with its own measurement.
+   */
   wallTimeMs: number;
+  wallTimeSource: TimingSource | "unmeasured";
+  /**
+   * Source of every per-run time in `tables` and `summary` (time columns, speedups, integral
+   * efficiency): `node` (median of real runs) or `work-model` (calibrated node-steps × c, not a clock —
+   * speedups are then ratios of work). Time columns repeat it as `ExperimentColumn.timing`.
+   */
+  timing: TimingSource;
 }
+
+/** What an experiment runner returns; `runExperiment` adds the timing fields. */
+type ExperimentBody = Omit<ExperimentResult, "wallTimeMs" | "wallTimeSource" | "timing">;
 
 export interface ExperimentOptions {
   /** t4.3: also run the adaptive variant steered by this Δx controller (e.g. the PPO policy). */
@@ -75,7 +93,26 @@ export interface ExperimentOptions {
   summary?: boolean;
   /** Timing repeats per variant (the reported time is the median). */
   repeat?: number;
+  /**
+   * Where run times come from. `clock` (default): the process clock, median of `repeat` real runs
+   * (CLI, Node). `work-model`: `WORK_MS` × the measured work of one run (node-steps; field-map points
+   * for optics) — for Workers, whose clock does not advance during CPU work.
+   */
+  timing?: "clock" | "work-model";
 }
+
+/** The {@link TimingSource} of the run times produced with `opt`. */
+const timingOf = (opt: ExperimentOptions): TimingSource =>
+  opt.timing === "work-model" ? "work-model" : "node";
+
+/** A time/speedup column: its source is stated on the column. */
+const timedCol = (
+  opt: ExperimentOptions,
+  key: string,
+  uk: string,
+  en: string,
+  unit?: string,
+): ExperimentColumn => ({ ...col(key, uk, en, "computed", unit), timing: timingOf(opt) });
 
 const col = (
   key: string,
@@ -93,8 +130,31 @@ const THESIS_COLUMN = col(
   "thesis",
 );
 
-/** Runs a solver `repeat` times; returns the last result with the median wall time. */
-function medianRun(fn: () => ModelResult, repeat: number): ModelResult {
+/** Work done by a run: node-steps (finite differences) or field-map points (optics, TMM). */
+function workOf(r: ModelResult): number {
+  if (r.problem === "P5") {
+    const field = r.fields[0];
+    return field ? field.shape.reduce((a, b) => a * b, 1) : 0;
+  }
+  return r.scalars.nodeSteps ?? 0;
+}
+
+/**
+ * Runs a solver `repeat` times; returns the last result with the median wall time. With
+ * `opt.timing === "work-model"` the solver runs once and its time is the work model of its measured
+ * work (`adaptive` selects the variant's constant; default: the result's method is AdaptiveFDM).
+ */
+function medianRun(
+  fn: () => ModelResult,
+  repeat: number,
+  opt: ExperimentOptions,
+  adaptive?: boolean,
+): ModelResult {
+  if (opt.timing === "work-model") {
+    const out = fn();
+    out.wallTimeMs = workMs(out.problem, adaptive ?? out.method === "AdaptiveFDM", workOf(out));
+    return out;
+  }
   const times: number[] = [];
   let last: ModelResult | undefined;
   for (let i = 0; i < repeat; i++) {
@@ -115,7 +175,7 @@ function p1Spec(): ProblemSpecOf<"P1"> {
 
 // ───────────────────────────── t4.1 / t4.2 ─────────────────────────────
 
-function t41(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, "wallTimeMs"> {
+function t41(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
   const spec = p1Spec();
   const adaptive = runP1(spec, "adaptive", ctx);
   const uniform = runP1(spec, "uniform", ctx);
@@ -193,11 +253,11 @@ function t41(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
   };
 }
 
-function t42(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, "wallTimeMs"> {
+function t42(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
   const spec = p1Spec();
   const repeat = opt.repeat ?? 5;
-  const adaptive = medianRun(() => runP1(spec, "adaptive", ctx), repeat);
-  const uniform = medianRun(() => runP1(spec, "uniform", ctx), repeat);
+  const adaptive = medianRun(() => runP1(spec, "adaptive", ctx), repeat, opt);
+  const uniform = medianRun(() => runP1(spec, "uniform", ctx), repeat, opt);
   const tReport = 0.05;
   const rows = THESIS_T42.map((thesis) => {
     const a = probes(adaptive).find((q) => q.t === tReport && q.x === thesis.x);
@@ -260,7 +320,7 @@ function t42(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
           col("nodesMean", "Вузлів (середнє)", "Nodes (mean)"),
           col("steps", "Кроків за часом", "Time steps"),
           col("nodeSteps", "Вузло-кроків", "Node-steps"),
-          col("timeMs", "Час, мс", "Time, ms", "computed", "ms"),
+          timedCol(opt, "timeMs", "Час, мс", "Time, ms", "ms"),
         ],
         rows: [costRow("Uniform h=0.01", uniform), costRow("Adaptive", adaptive)],
       },
@@ -298,7 +358,7 @@ const PROFILE_LABEL: Record<"A" | "B" | "C" | "D", Localized> = {
   D: { uk: "Випадковий (корельований шум)", en: "Random (correlated noise)" },
 };
 
-function t43(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, "wallTimeMs"> {
+function t43(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
   const repeat = opt.repeat ?? 5;
   const rows: Array<Record<string, unknown>> = [];
   const speedups: number[] = [];
@@ -311,18 +371,18 @@ function t43(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
       problem: "P3",
       params: { profile },
     }) as ProblemSpecOf<"P3">;
-    const ref = medianRun(() => runP3(spec, "reference", ctx), repeat);
-    const coarse = medianRun(() => runP3(spec, "coarse", ctx), repeat);
-    const adaptive = medianRun(() => runP3(spec, "adaptive", ctx), repeat);
+    const ref = medianRun(() => runP3(spec, "reference", ctx), repeat, opt);
+    const coarse = medianRun(() => runP3(spec, "coarse", ctx), repeat, opt);
+    const adaptive = medianRun(() => runP3(spec, "adaptive", ctx), repeat, opt);
     const rl = opt.controller
-      ? medianRun(() => runP3(spec, "adaptive", ctx, { controller: opt.controller }), repeat)
+      ? medianRun(() => runP3(spec, "adaptive", ctx, { controller: opt.controller }), repeat, opt)
       : null;
     const equalNodes = Math.max(8, Math.round(adaptive.scalars.Nx as number));
     const specEq = ProblemSpecSchema.parse({
       problem: "P3",
       params: { profile, uniformNodes: equalNodes },
     }) as ProblemSpecOf<"P3">;
-    const uniformEq = medianRun(() => runP3(specEq, "uniform", ctx), repeat);
+    const uniformEq = medianRun(() => runP3(specEq, "uniform", ctx), repeat, opt);
     const thesis = THESIS_T43[profile];
     const add = (
       method: string,
@@ -391,10 +451,10 @@ function t43(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
           col("dxMin", "Δx_min", "Δx_min"),
           col("dxMax", "Δx_max", "Δx_max"),
           col("Nt", "N_t", "N_t"),
-          col("timeS", "Час, с", "Time, s", "computed", "s"),
+          timedCol(opt, "timeS", "Час, с", "Time, s", "s"),
           col("l2Percent", "L2-похибка, %", "L2 error, %", "computed", "%"),
           col("maxPercent", "Макс. похибка, %", "Max error, %", "computed", "%"),
-          col("speedup", "Прискорення vs еталон", "Speedup vs reference", "computed", "×"),
+          timedCol(opt, "speedup", "Прискорення vs еталон", "Speedup vs reference", "×"),
           col("costRatio", "Виграш у вузло-кроках", "Node-step ratio", "computed", "×"),
           col("meanReward", "Винагорода R=−(α·L2+β·cost)", "Reward R=−(α·L2+β·cost)"),
           THESIS_COLUMN,
@@ -445,11 +505,11 @@ const round = (x: number, d: number): number => Math.round(x * 10 ** d) / 10 ** 
 
 // ───────────────────────────── t4.4 ─────────────────────────────
 
-function t44(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, "wallTimeMs"> {
+function t44(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
   const repeat = opt.repeat ?? 5;
   const spec = ProblemSpecSchema.parse({ problem: "P4" }) as ProblemSpecOf<"P4">;
-  const uniform = medianRun(() => runP4(spec, "uniform", ctx), repeat);
-  const adaptive = medianRun(() => runP4(spec, "adaptive", ctx), repeat);
+  const uniform = medianRun(() => runP4(spec, "uniform", ctx), repeat, opt);
+  const adaptive = medianRun(() => runP4(spec, "adaptive", ctx), repeat, opt);
   const tableOf = (r: ModelResult) => r.meta.table as Array<Record<string, number | boolean>>;
   const rows = THESIS_T44.map((thesis, i) => {
     const u = tableOf(uniform)[i] as Record<string, number>;
@@ -505,7 +565,7 @@ function t44(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
           col("nodes", "Вузлів", "Nodes"),
           col("steps", "Кроків", "Steps"),
           col("nodeSteps", "Вузло-кроків (з усіма пробами)", "Node-steps (all trials)"),
-          col("timeMs", "Час, мс", "Time, ms", "computed", "ms"),
+          timedCol(opt, "timeMs", "Час, мс", "Time, ms", "ms"),
         ],
         rows: [
           {
@@ -544,12 +604,12 @@ function t44(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
 
 // ───────────────────────────── t4.6 ─────────────────────────────
 
-function t46(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, "wallTimeMs"> {
+function t46(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
   const repeat = opt.repeat ?? 15;
   const spec = ProblemSpecSchema.parse({ problem: "P2" }) as ProblemSpecOf<"P2">;
-  const fine = medianRun(() => runP2(spec, "uniform", ctx), repeat);
-  const coarse = medianRun(() => runP2(spec, "coarse", ctx), repeat);
-  const adaptive = medianRun(() => runP2(spec, "adaptive", ctx), repeat);
+  const fine = medianRun(() => runP2(spec, "uniform", ctx), repeat, opt);
+  const coarse = medianRun(() => runP2(spec, "coarse", ctx), repeat, opt);
+  const adaptive = medianRun(() => runP2(spec, "adaptive", ctx), repeat, opt);
   const dense = linspace(0, 1, 1001);
   const onDense = (r: ModelResult) => {
     const s = r.series[0] as { x: number[]; y: number[] };
@@ -603,7 +663,7 @@ function t46(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, 
           col("dxMin", "Δx_min", "Δx_min"),
           col("dxMax", "Δx_max", "Δx_max"),
           col("nodeSteps", "Вузло-кроків", "Node-steps"),
-          col("timeMs", "Час, мс", "Time, ms", "computed", "ms"),
+          timedCol(opt, "timeMs", "Час, мс", "Time, ms", "ms"),
           col("maxError", "Макс. похибка (щільна сітка)", "Max error (dense grid)"),
           col("maxNodalError", "Макс. похибка у вузлах", "Max nodal error"),
           col(
@@ -783,11 +843,11 @@ function samplingStudy(
   };
 }
 
-function optics(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResult, "wallTimeMs"> {
+function optics(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
   const spec = ProblemSpecSchema.parse({ problem: "P5" }) as ProblemSpecOf<"P5">;
   const repeat = opt.repeat ?? 5;
-  const uniform = medianRun(() => runP5(spec, "uniform", ctx), repeat);
-  const adaptive = medianRun(() => runP5(spec, "adaptive", ctx), repeat);
+  const uniform = medianRun(() => runP5(spec, "uniform", ctx), repeat, opt, false);
+  const adaptive = medianRun(() => runP5(spec, "adaptive", ctx), repeat, opt, true);
   const seriesOf = (r: ModelResult, name: string) =>
     r.series.find((s) => s.name === name) as { x: number[]; y: number[] };
   const T = seriesOf(uniform, "T(λ)");
@@ -984,17 +1044,15 @@ function optics(ctx: SolveContext, opt: ExperimentOptions): Omit<ExperimentResul
 
 // ───────────────────────────── entry point ─────────────────────────────
 
-const RUNNERS: Record<
-  ExperimentId,
-  (ctx: SolveContext, opt: ExperimentOptions) => Omit<ExperimentResult, "wallTimeMs">
-> = {
-  "t4.1": t41,
-  "t4.2": t42,
-  "t4.3": t43,
-  "t4.4": t44,
-  "t4.6": t46,
-  optics,
-};
+const RUNNERS: Record<ExperimentId, (ctx: SolveContext, opt: ExperimentOptions) => ExperimentBody> =
+  {
+    "t4.1": t41,
+    "t4.2": t42,
+    "t4.3": t43,
+    "t4.4": t44,
+    "t4.6": t46,
+    optics,
+  };
 
 export function isExperimentId(id: string): id is ExperimentId {
   return (EXPERIMENT_IDS as readonly string[]).includes(id);
@@ -1011,5 +1069,18 @@ export async function runExperiment(
   checkpoint(ctx, 0, id);
   const body = RUNNERS[id](ctx, options);
   checkpoint(ctx, 1, id);
-  return { ...body, wallTimeMs: now() - t0 };
+  const timing = timingOf(options);
+  const modelled = timing === "work-model";
+  return {
+    ...body,
+    summary: { ...body.summary, timing },
+    notes: modelled ? [WORK_MODEL_NOTE, ...body.notes] : body.notes,
+    timing,
+    // A frozen Worker clock cannot time the experiment itself: the platform measures it (round trip).
+    wallTimeMs: modelled ? 0 : now() - t0,
+    wallTimeSource: modelled ? "unmeasured" : "node",
+  };
 }
+
+const WORK_MODEL_NOTE =
+  "Run times here are not clock readings: a Cloudflare Worker's clock does not advance during CPU work, so each time is the calibrated work model (measured node-steps × a per-kernel constant fitted to Node wall times; field-map points for optics). Speedups, integral efficiency and other time ratios are therefore ratios of modelled work, not of seconds; every time column says so (`timing: work-model`). The CLI (`ams experiment`) measures real Node wall times instead.";

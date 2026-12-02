@@ -10,6 +10,7 @@ import {
   StrategySchema,
   TaskGraphSchema,
 } from "./strategy.ts";
+import { TIMING_SOURCES } from "./timing.ts";
 
 // ───────────────────────────── Y ─────────────────────────────
 
@@ -102,6 +103,8 @@ export type ModelResult = z.infer<typeof ModelResultSchema>;
 /** Efficiency vector E: time, per-resource utilization, memory, accuracy, criteria flags. */
 export const EfficiencyVectorSchema = z.object({
   timeMs: z.number().min(0),
+  /** Where `timeMs` comes from (see `timing.ts`); absent for efficiency vectors without a labelled dispatcher. */
+  timing: z.enum([...TIMING_SOURCES, "mixed"]).optional(),
   /** Utilization ρ_j = t_busy,j / T_avail per resource id. */
   utilization: z.record(z.string(), z.number().min(0).max(1)),
   memoryMB: z.number().min(0),
