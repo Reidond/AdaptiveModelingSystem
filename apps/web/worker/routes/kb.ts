@@ -11,7 +11,7 @@ import { D1KnowledgeBase, rowToRecord } from "../kb/d1-kb.ts";
 import { errorResponse, readBody } from "../lib/http.ts";
 import { checkSpecLimits, LIMITS } from "../lib/limits.ts";
 import { boundedInt } from "../lib/query.ts";
-import { rateLimit } from "../lib/ratelimit.ts";
+import { checkRate, rateLimit } from "../lib/ratelimit.ts";
 import { resourcesFor } from "../lib/resources.ts";
 import { withRetry } from "../lib/retry.ts";
 
@@ -29,23 +29,54 @@ const NeighboursBody = z
     message: "provide `spec` (a ProblemSpec) or `features` (X)",
   });
 
+interface Cursor {
+  createdAt: number;
+  id: string;
+}
+
+/** `<createdAt>:<id>` (the `nextCursor` format), or `null` when malformed. */
+function parseCursor(raw: string): Cursor | null {
+  const sep = raw.indexOf(":");
+  const createdAt = Number(raw.slice(0, sep));
+  if (sep < 1 || !Number.isFinite(createdAt)) return null;
+  return { createdAt, id: raw.slice(sep + 1) };
+}
+
 export const kb = new Hono<{ Bindings: Env }>()
   .get("/", async (c) => {
     const limit = boundedInt(c.req.query("limit"), 25, 1, LIMITS.pageSize);
     const cursor = c.req.query("cursor");
-    let before: { createdAt: number; id: string } | undefined;
+    let before: Cursor | undefined;
     if (cursor) {
-      const sep = cursor.indexOf(":");
-      const createdAt = Number(cursor.slice(0, sep));
-      if (sep < 1 || !Number.isFinite(createdAt)) {
+      const parsed = parseCursor(cursor);
+      if (!parsed) {
         return errorResponse(c, 400, "validation_error", "cursor must be `<createdAt>:<id>`");
       }
-      before = { createdAt, id: cursor.slice(sep + 1) };
+      before = parsed;
+    }
+    // Live probe: only the records stored after the cursor (`createdAt:id` of the newest record the
+    // caller knows; `0:` = all). Same response shape; `limit` is clamped like everywhere, and the probe
+    // has its own per-client budget (`RL_LIVE`) because open pages poll it.
+    const afterRaw = c.req.query("after");
+    let after: Cursor | undefined;
+    if (afterRaw) {
+      const parsed = parseCursor(afterRaw);
+      if (!parsed) {
+        return errorResponse(c, 400, "validation_error", "after must be `<createdAt>:<id>`");
+      }
+      const limited = await checkRate(c, "live");
+      if (limited) return limited;
+      after = parsed;
     }
     const problem = c.req.query("problem");
     const store = new D1KnowledgeBase(c.env.DB);
     const page = await withRetry(() =>
-      store.list({ limit, ...(before ? { before } : {}), ...(problem ? { problem } : {}) }),
+      store.list({
+        limit,
+        ...(before ? { before } : {}),
+        ...(after ? { after } : {}),
+        ...(problem ? { problem } : {}),
+      }),
     );
     return c.json({
       records: page.records,

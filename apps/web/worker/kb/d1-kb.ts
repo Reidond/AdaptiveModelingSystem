@@ -131,10 +131,16 @@ export class D1KnowledgeBase implements KnowledgeStore {
       .map(({ record, distance }) => ({ record, distance }));
   }
 
-  /** Keyset-paged listing, newest first. */
+  /**
+   * Keyset-paged listing, newest first. `before` pages down (records older than the cursor); `after`
+   * is the lower bound of the live probe (records strictly newer than the cursor — an indexed range
+   * scan on `created_at`, empty when nothing was stored since). `total` always counts the whole
+   * (problem-filtered) set, whatever the paging bounds are.
+   */
   async list(opts: {
     limit: number;
     before?: { createdAt: number; id: string };
+    after?: { createdAt: number; id: string };
     problem?: string;
   }): Promise<{
     records: KnowledgeRecord[];
@@ -157,6 +163,17 @@ export class D1KnowledgeBase implements KnowledgeStore {
     if (opts.before) {
       pageCond.push("(created_at < ? OR (created_at = ? AND id < ?))");
       pageArgs.push(opts.before.createdAt, opts.before.createdAt, opts.before.id);
+    }
+    if (opts.after) {
+      // The plain `created_at >= ?` bound is what lets SQLite SEARCH `kb_created_idx` (a range scan);
+      // with only the OR-predicate it SCANs the whole index to honour `ORDER BY created_at DESC`.
+      pageCond.push("created_at >= ? AND (created_at > ? OR (created_at = ? AND id > ?))");
+      pageArgs.push(
+        opts.after.createdAt,
+        opts.after.createdAt,
+        opts.after.createdAt,
+        opts.after.id,
+      );
     }
     const where = pageCond.length ? `WHERE ${pageCond.join(" AND ")}` : "";
     const { results } = await this.db

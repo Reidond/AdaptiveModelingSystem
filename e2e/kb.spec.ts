@@ -285,6 +285,10 @@ test("cursor paging fetches the next server page and shows x–y of total", asyn
     (url) => url.pathname === "/api/kb",
     (route) => {
       const url = new URL(route.request().url());
+      // the page's live probe (`?after=`): nothing new, and not a page request of this test
+      if (url.searchParams.has("after")) {
+        return route.fulfill({ json: { records: [], total: TOTAL, nextCursor: null } });
+      }
       const cursor = url.searchParams.get("cursor");
       cursors.push(cursor);
       const from = cursor ? Number(cursor) : 0;

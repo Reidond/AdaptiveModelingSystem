@@ -117,7 +117,8 @@ export const api = {
   cancelRun: (id: string) =>
     request<{ id: string; status: string }>(`/api/runs/${id}/cancel`, { method: "POST" }),
 
-  kb: (o: { limit?: number; cursor?: string; problem?: string } = {}) =>
+  /** `after`: only the records newer than `<createdAt>:<id>` (the live probe; see `GET /api/kb`). */
+  kb: (o: { limit?: number; cursor?: string; after?: string; problem?: string } = {}) =>
     request<KbListResponse>(`/api/kb${qs(o)}`),
   kbRecord: (id: string) => request<KbRecordResponse>(`/api/kb/${encodeURIComponent(id)}`),
   kbNeighbours: (body: {

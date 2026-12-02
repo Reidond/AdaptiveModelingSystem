@@ -70,6 +70,7 @@ Workers вашого браузера і, якщо похибка чи час в
 
 Усі запуски записуються: X, C(X), стратегія S, область Z, ефективність E та походження (які моделі використано).
 Фільтр за задачею та текстовий пошук; на сторінці запису — **Знайти схожі** (k найближчих сусідів за X). На цій сторінці також є форма **Знайти схожі для нової задачі**: вона шукає сусідів для ще не запущеної задачі.
+Сторінка оновлюється сама: запис, який зберіг завершений запуск (у цій вкладці, іншій вкладці чи іншому браузері), з'являється за кілька секунд без перезавантаження. Якщо ви на першій сторінці без пошуку, нові записи додаються у список самі; інакше (інша сторінка, активний пошук, курсор над таблицею) у заголовку картки з'являється кнопка **N нових записів · показати** — список не зміщується, доки ви її не натиснете.
 
 ### ML/RL
 
@@ -162,6 +163,7 @@ replace computed ones. Every chart has a "Show data table".
 
 Every run is recorded: X, C(X), strategy S, region Z, efficiency E and provenance (which models were used). Filter by
 problem and search by text; a record page offers **Find similar** (k nearest neighbours by X). The page also has a **Find similar records for a new task** form that looks up neighbours for a task you have not run yet.
+The page keeps itself current: a record stored by a run that finishes (in this tab, another tab or another browser) shows up within a few seconds, without a reload. On the first page without a search new records are added to the list by themselves; otherwise (another page, an active search, the pointer over the table) a **N new records · show** button appears in the card header and the list does not move until you press it.
 
 ### ML/RL
 
