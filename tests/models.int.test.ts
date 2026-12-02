@@ -322,7 +322,11 @@ describe.skipIf(!adminToken)("registry integrity and resilience", () => {
 
 describe("learned models in the run path (M3a ↔ M3b)", () => {
   const runP3 = async () => {
-    const created = await createRun(SMALL.P3?.spec, { execution: "edge", maxIterations: 3 });
+    // ε = 0.3 is met by the baseline probe (FDM), so the run ends on a method the ML predictor
+    // covers: with a looser loop the Decision Engine may switch to FEM (heuristic predictor only,
+    // M2c), whose KB record is — by design — not a predictor sample.
+    const spec = { ...SMALL.P3?.spec, tolerance: 0.3 };
+    const created = await createRun(spec, { execution: "edge", maxIterations: 3 });
     expect(created.status).toBe(202);
     const id = created.json.id as string;
     const run = await waitForPlatformRun(id, 180_000);

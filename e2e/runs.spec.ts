@@ -217,6 +217,31 @@ test.describe("run page", () => {
     await expect(page.getByTestId("history-table")).toContainText(/FDM/);
   });
 
+  test("the adaptation history shows the finite-element methods the engine chose (M2c)", async ({
+    page,
+    request,
+  }) => {
+    // A rough P3 task (adaptive tier): the baseline probe is the classic method with the best F(m),
+    // which for a heterogeneous, nonlinear task is FEM; the corrections may switch to AdaptiveFEM/FDM.
+    const id = await seedRun(request, {
+      spec: {
+        problem: "P3",
+        tolerance: 0.01,
+        params: { profile: "B", contrast: 100, referenceNodes: 512, coarseNodes: 64, steps: 100 },
+        featureOverrides: { nu: 0.75, H: 0.72, coupling: 0.68 },
+      },
+      options: { maxIterations: 3 },
+      title: "seed FEM",
+    });
+    await page.goto(`/runs/${id}`);
+    await expect(page.getByTestId("run-page")).toHaveAttribute("data-run-status", "succeeded");
+    await page.getByTestId("tab-history").click();
+    const rows = page.getByTestId("history-row");
+    await expect(rows.first()).toBeVisible();
+    await expect(rows.first()).toContainText("FEM");
+    await expect(page.getByTestId("history-table")).toContainText(/FEM/);
+  });
+
   test("an edge run shows its measured round-trip time, labelled, next to the work", async ({
     page,
   }) => {

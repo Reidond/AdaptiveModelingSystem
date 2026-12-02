@@ -7,7 +7,7 @@
  *
  *  - P1, P2, P3: 1D linear Lagrange elements (`fem/fem1d.ts`), consistent mass (lumped as the
  *    Θ.mass option), θ-scheme time stepping (Crank–Nicolson with a Rannacher start by default),
- *    element-wise k(x) (the Galerkin-exact ∫k dx/h per element).
+ *    element-wise k(x) (the Galerkin-exact ∫k dx/h per element; harmonic mean when an interface cuts it).
  *  - P4: bilinear Q1 elements on the rectangle (`fem/q1.ts`), Newmark-β (average acceleration,
  *    consistent mass) or the explicit central difference (lumped mass) with mass-proportional damping γ.
  *  - AdaptiveFEM: h-refinement by an element residual / flux-jump estimator on the dyadic 2:1 graded
@@ -30,7 +30,7 @@ import { gauss3 } from "../math.ts";
 import { analyticP1, checkP1Inputs } from "../p1.ts";
 import { P3_FINAL_SERIES, p3Pulse } from "../p3.ts";
 import { analyticAmplitudeP4 } from "../p4.ts";
-import { makeProfile } from "../profiles.ts";
+import { type KProfile, makeProfile } from "../profiles.ts";
 import { checkpoint, clockOf, SolverInputError, timed } from "../runtime.ts";
 import {
   boxOf,
@@ -65,19 +65,20 @@ function timeSchemeOf(req: SubtaskRequest, fallback: FemTimeScheme): FemTimeSche
   return s;
 }
 
-/** Galerkin-exact element conductivity k_e = (1/h)∫_e k dx; pieces split at the material interfaces. */
-function arithmeticMean(
-  k: (x: number) => number,
-  interfaces: readonly number[],
+/**
+ * Element conductivity of the linear element [x0, x1]: the Galerkin-exact k_e = (1/h)∫_e k dx
+ * (3-point Gauss, 2 panels) for smooth k; an element cut by a material interface takes the
+ * flux-consistent harmonic mean instead (the series resistance of the two layers). The arithmetic
+ * mean is only first order there, and it makes AdaptiveFEM plateau on layered media whose
+ * interfaces are not mesh nodes (P3 profile B).
+ */
+function elementConductivity(
+  profile: Pick<KProfile, "k" | "interfaces" | "harmonic">,
   x0: number,
   x1: number,
 ): number {
-  const cuts = [x0, ...interfaces.filter((c) => c > x0 && c < x1), x1];
-  let integral = 0;
-  for (let i = 0; i < cuts.length - 1; i++) {
-    integral += gauss3(k, cuts[i] as number, cuts[i + 1] as number, 2);
-  }
-  return integral / (x1 - x0);
+  if (profile.interfaces.some((c) => c > x0 && c < x1)) return profile.harmonic(x0, x1);
+  return gauss3(profile.k, x0, x1, 2) / (x1 - x0);
 }
 
 interface Diffusion1DProblem {
@@ -414,7 +415,7 @@ function solveP3Fem(spec: ProblemSpecOf<"P3">, req: SubtaskRequest): ModelResult
   const run = runFem1D({
     a,
     b,
-    conductivity: (x0, x1) => arithmeticMean(profile.k, profile.interfaces, x0, x1),
+    conductivity: (x0, x1) => elementConductivity(profile, x0, x1),
     initial: (x) => p3Pulse(p, x),
     scale: p.pulse.width,
     bcLeft: traceBoundary(ref, jLo),
@@ -470,7 +471,8 @@ function solveP3Fem(spec: ProblemSpecOf<"P3">, req: SubtaskRequest): ModelResult
       scheme,
       mass,
       discretisation: DISCRETISATION,
-      conductivity: "element-wise (1/h)∫k dx (Galerkin stiffness)",
+      conductivity:
+        "element-wise: (1/h)∫k dx (Galerkin stiffness); harmonic mean for elements cut by an interface",
       referenceNodes: p.referenceNodes,
       coarseNodes: p.coarseNodes,
       referenceSteps: ref.steps,
