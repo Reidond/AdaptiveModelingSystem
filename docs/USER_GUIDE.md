@@ -56,8 +56,12 @@ Workers вашого браузера і, якщо похибка чи час в
 * **Історія адаптації:** які стратегії змінювались і чому (E → S′, E → U′).
 * **Результат:** профілі проти аналітичного/еталонного розв'язку, амплітуда й поле P4, спектри T/R/A і поле |E| для
   P5. Вони перераховуються у вашому браузері (Web Worker) і так і підписані.
-* **Час.** Годинник Cloudflare Worker не просувається під час обчислення, тому **час запуску на краю не вимірюється**:
-  система показує обсяг роботи (вузли сітки) і прямо про це каже. Час браузерного пулу — реальний.
+* **Час.** Біля кожного часу є позначка його джерела (підказка пояснює деталі). Час запуску на краю — це
+  **round-trip**: годинник координатора навколо виклику підзадачі, тобто час розв'язувача **разом з накладними витратами
+  виклику** (верхня межа часу розв'язання). Час браузерного пулу — реальний `performance.now()`; демо-запуск і сценарій
+  масштабування — «симульовано»; час і прискорення в таблицях експериментів — «модель роботи» (вузло-кроки × калібрувальна
+  стала, а не показання годинника). Лише для запусків, збережених до цієї зміни, час «не вимірюється у Worker» — тоді
+  показано обсяг роботи (вузли сітки).
 * **Повторити з іншими параметрами** на сторінці запуску відкриває форму з параметрами цього запуску.
 
 ### Експерименти
@@ -146,8 +150,12 @@ thesis fixture, and its numbers are **simulated** and always carry a "simulated"
 * **Adaptation history:** which strategies changed and why (E → S′, E → U′).
 * **Result:** profiles against the analytic/reference solution, the P4 amplitude and field, the P5 T/R/A spectra and
   the |E| map. These are re-solved in your browser (a Web Worker) and labelled so.
-* **Time.** A Cloudflare Worker's clock does not advance during computation, so **the time of an edge run is not
-  measurable**: the system shows the work (mesh nodes) and says so. Browser-pool timings are real.
+* **Time.** Every time carries a label of its source (the tooltip explains it). The time of an edge run is a **round
+  trip**: the coordinator's clock around each subtask's call, i.e. solver time **plus dispatch overhead** (an upper bound
+  of the solve). Browser-pool timings are real `performance.now()` readings; the demo run and the scaling study are
+  labelled “simulated”; times and speedups in the experiment tables are a “work model” (node-steps × a calibrated
+  constant, not a clock reading). Only runs stored before this change read “not measurable in a Worker” — the system
+  then shows the work (mesh nodes) instead.
 * **Repeat with other parameters** on the run page opens the form with this run's parameters.
 
 ### Experiments
