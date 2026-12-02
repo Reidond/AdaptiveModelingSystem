@@ -16,6 +16,8 @@ export const uk = {
     "Версії, навчені на Cloudflare (R2), та вбудовані smoke-моделі. Оберіть модель, щоб побачити її картку та криві навчання.",
   "mlrl.registry.caption": "Реєстр моделей",
   "mlrl.registry.empty": "У реєстрі ще немає моделей.",
+  "mlrl.registry.showAll": "Показати всі версії ({n})",
+  "mlrl.registry.showLess": "Сховати старіші версії",
   "mlrl.registry.note.bundled":
     "«Вбудована» — smoke-модель, навчена за невеликим бюджетом і поставлена разом із кодом (не результат повного навчання). «R2» — версія, яку навчив і зберіг Workflow навчання на Cloudflare.",
   "mlrl.registry.note.policy":
@@ -296,6 +298,8 @@ export const en: Record<keyof typeof uk, string> = {
     "Versions trained on Cloudflare (R2) and the bundled smoke models. Pick a model to see its card and training curves.",
   "mlrl.registry.caption": "Model registry",
   "mlrl.registry.empty": "The registry has no models yet.",
+  "mlrl.registry.showAll": "Show all versions ({n})",
+  "mlrl.registry.showLess": "Hide older versions",
   "mlrl.registry.note.bundled":
     "“Bundled” is a smoke model trained on a small budget and shipped with the code (not the result of a full training run). “R2” is a version trained and stored by the training Workflow on Cloudflare.",
   "mlrl.registry.note.policy":

@@ -205,7 +205,8 @@ function ResultCard({ record }: { record: KnowledgeRecord }) {
       />
       {record.result.blobKey && (
         <p className="mt-3 mb-0 text-xs text-muted">
-          {t("kb.record.blob")}: <code className="font-mono">{record.result.blobKey}</code>
+          {t("kb.record.blob")}:{" "}
+          <code className="font-mono [overflow-wrap:anywhere]">{record.result.blobKey}</code>
         </p>
       )}
     </Card>

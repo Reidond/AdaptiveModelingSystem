@@ -1,9 +1,45 @@
-import type { ModelSummary } from "../../../shared/api.ts";
+import { useState } from "react";
+import type { ModelKind, ModelSummary } from "../../../shared/api.ts";
 import { useI18n } from "../../i18n/index.tsx";
 import { Badge } from "../../ui/Badge.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { type Column, DataTable } from "../../ui/DataTable.tsx";
 import { HEADLINE, useMetricFormat, useStatusLabel } from "./labels.ts";
+
+const KIND_ORDER: readonly ModelKind[] = [
+  "mlp-predictor",
+  "rl-policy",
+  "scheduler-cost",
+  "depth-sweep",
+];
+
+/** Versions shown per kind until the list is expanded (a registry that has seen many trainings is long). */
+const PER_KIND = 3;
+
+/**
+ * Registry order: by kind, the active version first, then the bundled model, then trained versions
+ * newest first. Collapsed, each kind keeps its first `PER_KIND` rows (and the selected one).
+ */
+function arrange(
+  models: readonly ModelSummary[],
+  selectedId: string | null,
+  expanded: boolean,
+): ModelSummary[] {
+  const sorted = [...models].sort(
+    (a, b) =>
+      KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) ||
+      Number(b.active) - Number(a.active) ||
+      Number(b.source === "bundled") - Number(a.source === "bundled") ||
+      (b.createdAt ?? 0) - (a.createdAt ?? 0),
+  );
+  if (expanded) return sorted;
+  const seen = new Map<string, number>();
+  return sorted.filter((m) => {
+    const n = seen.get(m.kind) ?? 0;
+    seen.set(m.kind, n + 1);
+    return n < PER_KIND || m.id === selectedId;
+  });
+}
 
 function HeadlineMetrics({ model }: { model: ModelSummary }) {
   const { t } = useI18n();
@@ -39,6 +75,9 @@ export function Registry({
 }) {
   const { t, fmt } = useI18n();
   const statusLabel = useStatusLabel();
+  const [expanded, setExpanded] = useState(false);
+  const rows = arrange(models, selectedId, expanded);
+  const hasMore = arrange(models, selectedId, false).length < models.length;
   const columns: Column<ModelSummary>[] = [
     {
       key: "kind",
@@ -60,6 +99,7 @@ export function Registry({
             aria-pressed={m.id === selectedId}
             onClick={() => onSelect(m.id)}
             data-testid="model-select"
+            data-model-id={m.id}
             className="cursor-pointer whitespace-nowrap rounded px-1 py-0.5 text-left font-medium text-accent underline-offset-2 hover:underline aria-pressed:bg-accent-soft"
           >
             {m.name}
@@ -118,15 +158,31 @@ export function Registry({
     },
   ];
   return (
-    <DataTable
-      caption={t("mlrl.registry.caption")}
-      columns={columns}
-      rows={models}
-      getKey={(m) => m.id}
-      testId="registry-table"
-      rowTestId="model-row"
-      dense
-      rowClassName={(m) => (m.id === selectedId ? "bg-accent-soft/50" : undefined)}
-    />
+    <>
+      <DataTable
+        caption={t("mlrl.registry.caption")}
+        columns={columns}
+        rows={rows}
+        getKey={(m) => m.id}
+        testId="registry-table"
+        rowTestId="model-row"
+        dense
+        rowClassName={(m) => (m.id === selectedId ? "bg-accent-soft/50" : undefined)}
+      />
+      {(hasMore || expanded) && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="mt-2"
+          data-testid="registry-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((e) => !e)}
+        >
+          {expanded
+            ? t("mlrl.registry.showLess")
+            : t("mlrl.registry.showAll", { n: models.length })}
+        </Button>
+      )}
+    </>
   );
 }

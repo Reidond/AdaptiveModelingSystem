@@ -47,6 +47,7 @@ export function MlRlPage() {
   const requested = params.get("model");
   const selected =
     models.find((m) => m.id === requested) ??
+    models.find((m) => m.kind === "mlp-predictor" && m.active) ??
     models.find((m) => m.kind === "mlp-predictor") ??
     models[0] ??
     null;

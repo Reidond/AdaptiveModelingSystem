@@ -64,12 +64,13 @@ export function ModelsProvenance({ models }: { models: Record<string, string> | 
   const { t } = useI18n();
   if (!models) return <span className="text-muted">{t("common.none")}</span>;
   return (
-    <ul className="m-0 list-none space-y-0.5 p-0 text-xs">
+    // `kind@version` of a trained model can be one very long unbreakable word: let it wrap anywhere.
+    <ul className="m-0 max-w-[18rem] list-none space-y-0.5 p-0 text-xs">
       {ROLES.map(([role, key]) => {
         const value = models[role];
         if (!value) return null;
         return (
-          <li key={role} className="whitespace-nowrap">
+          <li key={role} className="[overflow-wrap:anywhere]">
             <span className="text-muted">{t(key)}: </span>
             <span className="font-mono">
               {value === "heuristic" ? t("kb.models.heuristic") : value}

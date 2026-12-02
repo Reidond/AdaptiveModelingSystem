@@ -388,13 +388,15 @@ export function TrainingRun({
               {
                 label: t("mlrl.run.stage"),
                 value: progress ? (
-                  <code className="font-mono text-xs">{progress.stage}</code>
+                  <code className="font-mono text-xs [overflow-wrap:anywhere]">
+                    {progress.stage}
+                  </code>
                 ) : undefined,
               },
               ...detail.map(([k, v]) => ({
                 label: k,
                 value: (
-                  <span className="font-mono text-xs">
+                  <span className="font-mono text-xs [overflow-wrap:anywhere]">
                     {typeof v === "object" ? JSON.stringify(v) : String(v)}
                   </span>
                 ),

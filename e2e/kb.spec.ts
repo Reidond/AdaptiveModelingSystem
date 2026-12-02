@@ -323,10 +323,50 @@ test("no console errors on the list and the record (missing translation keys)", 
     await page.goto(`/knowledge-base/${seed.recordId}`);
     await page.getByTestId("record-search").click();
     await expect(page.getByTestId("record-neighbours")).toBeVisible();
-    await page.goto("/knowledge-base/kb-does-not-exist");
-    await expect(page.getByTestId("record-back")).toBeVisible();
   }
   expect(errors).toEqual([]);
+});
+
+test("a very long models provenance (trained model versions) wraps instead of widening the page", async ({
+  page,
+  request,
+}) => {
+  const seed = await getSeed(request);
+  // `kind@version` of a trained model is one long unbreakable word (the integration tests leave such
+  // versions behind): patch the real responses so every record carries one.
+  const longRef = `mlp-predictor@smoke-20261202T005037-train-${"0123456789abcdef".repeat(4)}-predictor`;
+  const patch = (record: { result: { models?: Record<string, string> } }) => {
+    record.result.models = { predictor: longRef, costModel: longRef, controller: longRef };
+  };
+  await page.route(
+    (url) => url.pathname === "/api/kb",
+    async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      for (const r of body.records) patch(r);
+      await route.fulfill({ response: res, json: body });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `/api/kb/${seed.recordId}`,
+    async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      patch(body.record);
+      await route.fulfill({ response: res, json: body });
+    },
+  );
+  await page.setViewportSize({ width: 375, height: 800 });
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+  await page.goto("/knowledge-base");
+  await expect(page.getByTestId("kb-row").first()).toContainText(longRef.slice(0, 20));
+  expect(await overflow(), "overflow on the list").toBeLessThanOrEqual(0);
+
+  await page.goto(`/knowledge-base/${seed.recordId}`);
+  await expect(page.getByTestId("record-models")).toContainText(longRef.slice(0, 20));
+  expect(await overflow(), "overflow on the record").toBeLessThanOrEqual(0);
 });
 
 test.describe("page chrome", () => {

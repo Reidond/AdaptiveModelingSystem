@@ -32,24 +32,39 @@ test("the registry lists the bundled models of every kind with their provenance"
   page,
   request,
 }) => {
+  // The registry may hold many trained versions with the same names (the integration tests leave
+  // them in the local state), so the bundled models are addressed by their ids, never by name.
   const api = (await (await request.get("/api/models")).json()) as ModelsResponse;
   await openRegistry(page);
   const rows = page.getByTestId("model-row");
-  await expect(rows).toHaveCount(api.models.length);
 
-  for (const kind of ["mlp-predictor", "rl-policy", "scheduler-cost", "depth-sweep"]) {
-    await expect(page.getByTestId("registry-table")).toContainText(kind);
-  }
-  for (const name of ["predictor-smoke", "ppo-smoke", "cost-smoke"]) {
-    const row = rows.filter({ hasText: name });
-    await expect(row).toHaveCount(1);
+  const bundled: [id: string, kind: string, name: string][] = [
+    ["bundled:predictor", "mlp-predictor", "predictor-smoke"],
+    ["bundled:policy", "rl-policy", "ppo-smoke"],
+    ["bundled:cost", "scheduler-cost", "cost-smoke"],
+    ["bundled:depth-sweep", "depth-sweep", "depth-sweep"],
+  ];
+  for (const [id, kind, name] of bundled) {
+    expect(
+      api.models.some((m) => m.id === id),
+      id,
+    ).toBe(true);
+    // bundled models are listed right after the active version of their kind: visible while collapsed
+    const row = rows.filter({ has: page.locator(`[data-model-id="${id}"]`) });
+    await expect(row, id).toHaveCount(1);
+    await expect(row).toContainText(kind);
+    await expect(row).toContainText(name);
     await expect(row).toContainText("вбудована");
     await expect(row).toContainText("готова");
   }
-  // the bundled depth-sweep report is a registry entry too (trained sweeps may add more rows)
-  const sweep = rows.filter({ hasText: "depth-sweep" });
-  expect(await sweep.count()).toBeGreaterThanOrEqual(1);
-  await expect(sweep.filter({ hasText: "вбудована" })).toHaveCount(1);
+
+  // a long registry is collapsed per kind and can be expanded to every version
+  const toggle = page.getByTestId("registry-toggle");
+  if (await toggle.count()) {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  }
+  await expect(rows).toHaveCount(api.models.length);
   // honesty about what "bundled" and "active" mean
   await expect(page.getByTestId("registry-card")).toContainText("не результат повного навчання");
   await expect(page.getByTestId("registry-card")).toContainText(
@@ -68,7 +83,7 @@ test("selecting a model shows its card and training curves with data tables", as
   await openRegistry(page);
 
   // MLP: one train/validation chart on a logarithmic axis
-  await page.getByRole("button", { name: "predictor-smoke" }).click();
+  await page.locator('[data-model-id="bundled:predictor"]').click();
   const panel = page.getByTestId("model-panel");
   await expect(panel).toHaveAttribute("data-model", "bundled:predictor");
   const card = page.getByTestId("model-card");
@@ -92,7 +107,7 @@ test("selecting a model shows its card and training curves with data tables", as
   ]);
 
   // PPO: return, entropy, losses …; the table has one row per iteration
-  await page.getByRole("button", { name: "ppo-smoke" }).click();
+  await page.locator('[data-model-id="bundled:policy"]').click();
   await expect(panel).toHaveAttribute("data-model", "bundled:policy");
   await expect(page.getByTestId("curve-trainReturn-plot")).toHaveAttribute("data-ready", "true");
   const entropy = page.getByTestId("curve-entropy");
