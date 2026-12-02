@@ -12,6 +12,7 @@
  *    policy blocks. `style-src-attr 'unsafe-inline'` only allows `style="…"` *attributes* (ECharts' SVG text and
  *    tooltips use them; they cannot run script) — `<style>` elements stay forbidden;
  *  - no `eval`: Zod's JIT probe (`new Function`) is switched off in `main.tsx` (`jitless`).
+ * Static SVGs (the favicon) get their own minimal policy, see `SVG_CSP`.
  * Under `cf dev` (Vite) the policy additionally allows what the dev server injects (inline HMR preamble, `ws:`).
  */
 import type { Context, Next } from "hono";
@@ -51,9 +52,21 @@ export function pageCsp(development: boolean): string {
   }).join("; ");
 }
 
+/**
+ * A static SVG (the favicon) is a standalone document when opened directly, and it styles itself with an inline
+ * `<style>` (its colours switch with `prefers-color-scheme`; presentation attributes cannot do that). The page CSP
+ * would block that `<style>`, so these responses get their own, stricter policy: nothing may load, run or frame
+ * this document, and only inline styles are allowed. Used as an image (a tab icon, `<img>`) a response's CSP is not
+ * applied at all, and the page's `img-src 'self'` decides whether it loads.
+ */
+const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+
 /** Documents and SVG images can run script when navigated to; other assets (JS, CSS, JSON) get no CSP. */
-const needsCsp = (contentType: string): boolean =>
-  contentType.startsWith("text/html") || contentType.startsWith("image/svg+xml");
+const cspFor = (contentType: string, development: boolean): string | null => {
+  if (contentType.startsWith("text/html")) return pageCsp(development);
+  if (contentType.startsWith("image/svg+xml")) return SVG_CSP;
+  return null;
+};
 
 const PERMISSIONS_POLICY = [
   "accelerometer",
@@ -82,8 +95,9 @@ export async function securityHeaders(c: Context<{ Bindings: Env }>, next: Next)
   out.headers.set("Permissions-Policy", PERMISSIONS_POLICY);
   if (new URL(c.req.url).pathname.startsWith("/api/")) {
     out.headers.set("Content-Security-Policy", API_CSP);
-  } else if (needsCsp(type)) {
-    out.headers.set("Content-Security-Policy", pageCsp(c.env.MODE === "development"));
+  } else {
+    const csp = cspFor(type, c.env.MODE === "development");
+    if (csp) out.headers.set("Content-Security-Policy", csp);
   }
   c.res = out;
 }
