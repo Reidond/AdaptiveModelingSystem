@@ -165,8 +165,15 @@ export class D1KnowledgeBase implements KnowledgeStore {
       pageArgs.push(opts.before.createdAt, opts.before.createdAt, opts.before.id);
     }
     if (opts.after) {
-      pageCond.push("(created_at > ? OR (created_at = ? AND id > ?))");
-      pageArgs.push(opts.after.createdAt, opts.after.createdAt, opts.after.id);
+      // The plain `created_at >= ?` bound is what lets SQLite SEARCH `kb_created_idx` (a range scan);
+      // with only the OR-predicate it SCANs the whole index to honour `ORDER BY created_at DESC`.
+      pageCond.push("created_at >= ? AND (created_at > ? OR (created_at = ? AND id > ?))");
+      pageArgs.push(
+        opts.after.createdAt,
+        opts.after.createdAt,
+        opts.after.createdAt,
+        opts.after.id,
+      );
     }
     const where = pageCond.length ? `WHERE ${pageCond.join(" AND ")}` : "";
     const { results } = await this.db

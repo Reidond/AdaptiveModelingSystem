@@ -276,6 +276,35 @@ test("nothing is inserted under the pointer, and a user on another page keeps th
   await expect(rows.first()).toContainText("kb-fresh-2");
 });
 
+test("keyboard focus and the pointer each hold the news back, whichever of them leaves first", async ({
+  page,
+  request,
+}) => {
+  const kb = await fakeKb(page, await template(request));
+  await page.goto("/knowledge-base");
+  const rows = page.getByTestId("kb-row");
+  await expect(rows.first()).toContainText("kb-fake-000");
+  const control = page.getByTestId("kb-new");
+
+  // focus in the table, the pointer elsewhere
+  await rows.first().getByRole("link").focus();
+  kb.finish(1);
+  await nudge(page);
+  await expect(control).toBeVisible();
+  await expect(rows.first()).toContainText("kb-fake-000");
+
+  // the pointer comes in, then focus leaves: the pointer alone still holds them
+  await rows.first().hover();
+  await page.getByTestId("kb-search").focus();
+  await expect(control).toBeVisible();
+  await expect(rows.first()).toContainText("kb-fake-000");
+
+  // nothing is left in the table: they go in
+  await page.mouse.move(2, 2);
+  await expect(control).toHaveCount(0);
+  await expect(rows.first()).toContainText("kb-fresh-1");
+});
+
 test("it polls while the tab is visible, modestly, and not while it is hidden", async ({
   page,
 }) => {

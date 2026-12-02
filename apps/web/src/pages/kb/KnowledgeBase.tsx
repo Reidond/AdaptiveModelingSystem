@@ -45,7 +45,10 @@ export function KnowledgeBasePage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   // The pointer is over the table or focus is inside it: rows must not move now.
-  const [engaged, setEngaged] = useState(false);
+  // Tracked separately: the pointer can leave while focus stays in the table, and the other way round.
+  const [pointerIn, setPointerIn] = useState(false);
+  const [focusIn, setFocusIn] = useState(false);
+  const engaged = pointerIn || focusIn;
   const tableRef = useRef<HTMLDivElement>(null);
 
   const problems = useQuery({
@@ -177,10 +180,13 @@ export function KnowledgeBasePage() {
 
   const filters = problem !== "all" || searching;
   const empty = !list.isPending && !list.isError && total === 0 && !filters;
-  // The table can leave the page under a resting pointer (no `pointerleave` then): do not stay "engaged".
+  // The table can leave the page under a resting pointer or focus (no `pointerleave` / `blur` then): do not stay "engaged".
   const tableShown = !list.isPending && !list.isError && !empty;
   useEffect(() => {
-    if (!tableShown) setEngaged(false);
+    if (!tableShown) {
+      setPointerIn(false);
+      setFocusIn(false);
+    }
   }, [tableShown]);
 
   return (
@@ -293,11 +299,11 @@ export function KnowledgeBasePage() {
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: only tracks pointer and focus (to hold back live inserts); it has no behaviour of its own */}
                 <div
                   ref={tableRef}
-                  onPointerEnter={() => setEngaged(true)}
-                  onPointerLeave={() => setEngaged(false)}
-                  onFocus={() => setEngaged(true)}
+                  onPointerEnter={() => setPointerIn(true)}
+                  onPointerLeave={() => setPointerIn(false)}
+                  onFocus={() => setFocusIn(true)}
                   onBlur={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget)) setEngaged(false);
+                    if (!e.currentTarget.contains(e.relatedTarget)) setFocusIn(false);
                   }}
                 >
                   <DataTable
