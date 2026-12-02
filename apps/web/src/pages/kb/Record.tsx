@@ -376,6 +376,8 @@ export function KbRecordPage() {
   const q = useQuery({
     queryKey: ["kb", "record", id],
     queryFn: () => api.kbRecord(id),
+    // A stored record never changes (`kb-<runId>` is written once, when its run finishes).
+    staleTime: Number.POSITIVE_INFINITY,
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
   });
 
