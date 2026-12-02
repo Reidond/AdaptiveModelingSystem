@@ -53,7 +53,9 @@ Workers вашого браузера і, якщо похибка чи час в
   показується як «н/д», а не числом.
 * **Декомпозиція:** теплова карта піддоменів (локальна складність, крок h, метод, вузли, вартість) для обраної
   ітерації.
-* **Історія адаптації:** які стратегії змінювались і чому (E → S′, E → U′).
+* **Історія адаптації:** які стратегії змінювались і чому (E → S′, E → U′). Система вибирає серед методів FDM,
+  AdaptiveFDM, FEM, AdaptiveFEM (P1–P4), FDTD (P4) і TMM (P5), тож історія може йти, наприклад, FDM → FEM →
+  AdaptiveFEM; FVM, BEM і RCWA — лише довідкові записи каталогу (причини — у `docs/DEVIATIONS.md`).
 * **Результат:** профілі проти аналітичного/еталонного розв'язку, амплітуда й поле P4, спектри T/R/A і поле |E| для
   P5. Вони перераховуються у вашому браузері (Web Worker) і так і підписані.
 * **Час.** Біля кожного часу є позначка його джерела (підказка пояснює деталі). Час запуску на краю — це
@@ -150,7 +152,9 @@ thesis fixture, and its numbers are **simulated** and always carry a "simulated"
   "n/a", never as a number.
 * **Decomposition:** a heat map of the sub-domains (local complexity, step h, method, nodes, cost) for the chosen
   iteration.
-* **Adaptation history:** which strategies changed and why (E → S′, E → U′).
+* **Adaptation history:** which strategies changed and why (E → S′, E → U′). The engine chooses among FDM,
+  AdaptiveFDM, FEM, AdaptiveFEM (P1–P4), FDTD (P4) and TMM (P5), so a history can read, for example, FDM → FEM →
+  AdaptiveFEM; FVM, BEM and RCWA are catalog-only references (the reasons are in `docs/DEVIATIONS.md`).
 * **Result:** profiles against the analytic/reference solution, the P4 amplitude and field, the P5 T/R/A spectra and
   the |E| map. These are re-solved in your browser (a Web Worker) and labelled so.
 * **Time.** Every time carries a label of its source (the tooltip explains it). The time of an edge run is a **round

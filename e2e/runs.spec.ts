@@ -56,7 +56,8 @@ test.describe("dashboard", () => {
     await expect(page.getByTestId("card-task")).toContainText("P1");
     await expect(page.getByTestId("tier-badge").first()).toBeVisible();
     await expect(page.getByTestId("complexity-value")).toContainText(/0[,.]\d{3}/);
-    await expect(page.getByTestId("card-strategy")).toContainText(/FDM|AdaptiveFDM/);
+    // M2c: FDM, AdaptiveFDM, FEM and AdaptiveFEM are all executable; the engine picks by F(m) and Q.
+    await expect(page.getByTestId("card-strategy")).toContainText(/FDM|FEM/);
     await expect(page.getByTestId("card-results")).toContainText(/10/);
     // GPU is unavailable: shown as n/a, never a number.
     await expect(page.getByTestId("util-gpu")).toContainText("н/д");
@@ -88,7 +89,7 @@ test.describe("new task", () => {
     await expect(page.getByTestId("preview-c")).toHaveText(/0[,.]\d{3}/);
     await expect(page.getByTestId("preview-gauge")).toBeVisible();
     await expect(page.getByTestId("preview-features").locator("tbody tr").first()).toBeVisible();
-    await expect(page.getByTestId("preview-method")).toHaveText(/FDM/);
+    await expect(page.getByTestId("preview-method")).toHaveText(/FDM|FEM/);
     await page.getByTestId("candidates-disclosure").getByRole("button").click();
     const rows = page.getByTestId("candidate-row");
     await expect(rows.first()).toBeVisible();
@@ -214,7 +215,7 @@ test.describe("run page", () => {
     await page.getByTestId("tab-history").click();
     const rows = page.getByTestId("history-row");
     await expect(rows.first()).toBeVisible();
-    await expect(page.getByTestId("history-table")).toContainText(/FDM/);
+    await expect(page.getByTestId("history-table")).toContainText(/FDM|FEM/);
   });
 
   test("the adaptation history shows the finite-element methods the engine chose (M2c)", async ({

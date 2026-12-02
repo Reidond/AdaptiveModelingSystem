@@ -52,7 +52,12 @@ import {
   methodWeightsFromObjectives,
   scoreMethods,
 } from "./methods.ts";
-import { CalibratedPredictor, HeuristicMLPredictor, strategyUnits } from "./predictor.ts";
+import {
+  CalibratedPredictor,
+  HeuristicMLPredictor,
+  ScaleAnchoredPredictor,
+  strategyUnits,
+} from "./predictor.ts";
 import { clamp, round } from "./prng.ts";
 import type { SolverRegistry } from "./solver-registry.ts";
 
@@ -694,7 +699,9 @@ export class DecisionEngineImpl implements DecisionEngine {
 
   constructor(deps: DecisionEngineDeps = {}) {
     this.estimator = deps.estimator ?? new ComplexityEstimatorImpl();
-    this.predictor = new CalibratedPredictor(deps.predictor ?? new HeuristicMLPredictor());
+    this.predictor = new CalibratedPredictor(
+      new ScaleAnchoredPredictor(deps.predictor ?? new HeuristicMLPredictor()),
+    );
     this.resources = deps.resources ?? defaultResources();
     this.analyzer = new ProblemAnalyzerImpl(this.resources);
     this.stateProcessor = new StateProcessor(this.analyzer, this.estimator, this.resources);

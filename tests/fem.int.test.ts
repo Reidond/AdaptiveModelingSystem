@@ -466,6 +466,19 @@ describe("adaptive loop on a high-complexity task (ams run)", () => {
     });
   }
 
+  it("with the trained predictor the FEM forecast keeps the model's scale: smooth P1/P4 stay on FDM/FDTD", () => {
+    // The ML predictor does not cover FEM; its heuristic fallback is anchored to the learned scale
+    // of the FDM twin (orders of magnitude optimistic otherwise, which would hand FEM every task).
+    for (const spec of [
+      { problem: "P1", tolerance: 0.05 },
+      { problem: "P4", tolerance: 1e-3, params: { grid: 24 } },
+    ]) {
+      const out = amsJson(["run", tmpJson(spec), "--predictor", "bundled"]);
+      expect(out.status).toBe("converged");
+      for (const row of out.trace) expect(["FDM", "FDTD"]).toContain(row.method);
+    }
+  });
+
   it("a plain smooth task still starts with the finite-difference baseline", () => {
     const out = amsJson(["run", tmpJson({ problem: "P1", tolerance: 0.05 })]);
     expect(out.trace[0].method).toBe("FDM");

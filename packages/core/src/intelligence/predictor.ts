@@ -58,6 +58,44 @@ export class HeuristicMLPredictor implements MLPredictor {
   }
 }
 
+/** The learned predictor's coverage twin of a method it was not trained on (FEM → FDM, …). */
+const COVERED_TWIN: Partial<Record<Strategy["method"], Strategy["method"]>> = {
+  FEM: "FDM",
+  AdaptiveFEM: "AdaptiveFDM",
+};
+
+/**
+ * Keeps the heuristic fallback of a method the learned predictor does not cover (FEM, AdaptiveFEM)
+ * on the learned predictor's scale. The forecast stays the heuristic one (and is labelled
+ * `source: "heuristic"`), but its error and time are multiplied by the ratio of the learned to the
+ * heuristic forecast of the covered twin method (FDM / AdaptiveFDM) for the same task and strategy:
+ * the heuristic's relation FEM-vs-FDM is kept, its level — optimistic by orders of magnitude on the
+ * heterogeneous problems, which the feedback loop would only correct after the first run — is that
+ * of the trained model. Without a trained model (the twin's forecast is itself heuristic) it is the
+ * identity, so heuristic-only runs are unchanged.
+ */
+export class ScaleAnchoredPredictor implements MLPredictor {
+  private readonly heuristic = new HeuristicMLPredictor();
+
+  constructor(private readonly inner: MLPredictor) {}
+
+  predict(features: TaskFeatures, strategy: Strategy): ExecutionForecast {
+    const base = this.inner.predict(features, strategy);
+    const twin = COVERED_TWIN[strategy.method];
+    if (twin === undefined || base.source !== "heuristic") return base;
+    const twinStrategy: Strategy = { ...strategy, method: twin };
+    const learned = this.inner.predict(features, twinStrategy);
+    if (learned.source === "heuristic") return base;
+    const heuristic = this.heuristic.predict(features, twinStrategy);
+    if (!(heuristic.error > 0) || !(heuristic.timeMs > 0)) return base;
+    return {
+      ...base,
+      error: (base.error * learned.error) / heuristic.error,
+      timeMs: (base.timeMs * learned.timeMs) / heuristic.timeMs,
+    };
+  }
+}
+
 /** Multiplicative corrections per method learned from feedback (FeedbackProcessor). */
 export interface Calibration {
   error: number;

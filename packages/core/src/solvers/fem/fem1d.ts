@@ -412,6 +412,8 @@ export function marchFem(engine: FemEngine1D, opt: FemMarchOptions): FemStats {
     if (opt.adapt) engine.rememberState();
     if (opt.scheme === "crank-nicolson" && opt.rannacher && stats.steps === 0) {
       engine.step(dt / 2, "backward-euler");
+      // u_t of the estimator is measured over the last (half) step
+      if (opt.adapt) engine.rememberState();
       engine.step(dt / 2, "backward-euler");
     } else {
       engine.step(dt, opt.scheme);
