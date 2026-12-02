@@ -39,6 +39,10 @@ One bullet per deviation: what differs, why.
 - **`GET /api/meta/fixtures`** exposes the named task fixtures (the thesis dashboard example) for the one-click demo run; the demo uses the labelled-simulated demo solver.
 - **UI technology.** UI SDK (`@ui-sdk/react`, beta, Apache-2.0) supplies the interactive primitives and ECharts all plots; thesis screens were matched in spirit, not pixel-for-pixel (Streamlit/matplotlib → React/ECharts).
 - **Iterations are numbered from 1 in the UI** (like the thesis figures); the API rows are 0-based.
+- **Experiment profile arrays are recomputed in the browser.** `/api/experiments/*` returns the numeric tables but not the per-profile series (Δx(x), nodes(t), u(x,T)); the experiment pages recompute them in a Web Worker (`pages/experiments/profiles.worker.ts`) with the production `@ams/core` solvers. `/api/experiments/t4.3` has no RL row: the heuristic-vs-RL comparison on the ML/RL page is computed from the registry's evaluation metrics.
+- **Fig 4.5 (depth sweep) is served through the model registry.** The bundled depth-sweep report is exposed as the registry entry `bundled:depth-sweep` (`apps/web/worker/routes/models.ts`), so the page renders the figure on a fresh database and prefers a trained sweep when one exists.
+- **Fig 4.6 (RL mesh dynamics) is computed in the browser.** `pages/mlrl/dynamics.worker.ts` runs P3 (profiles A–D) with the heuristic Δx controller and with the bundled smoke PPO policy; the series are computed, never the thesis values, and the page states that the smoke policy is at parity with the heuristic (`docs/ML.md`), so one run proves nothing about which controller is better.
+- **About: module→layer placement** in the architecture diagram is our reading of thesis §3.5 (Cloudflare mapping per `docs/PLAN.md`), not a figure from the thesis.
 - **Dashboard "Збіжність" / convergence** is shown as the criterion `error ≤ ε` plus the ratio error/ε, not the single number 0.9768 of the thesis figure (its definition is not given); "Пам'ять, %" is shown once the run finished (it needs the resource memory limit) and the memory in MB while running.
 
 ## M3b — ML/RL on Cloudflare
