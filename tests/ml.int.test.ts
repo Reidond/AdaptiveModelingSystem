@@ -461,7 +461,12 @@ describe("learned models in the adaptive loop and the P3 subtask solver", () => 
     expect(j.models.costModel).toMatch(/^ml-cost:cost-smoke/);
     expect(j.models.controller).toBe("ppo:ppo-smoke");
     expect(j.trace.length).toBeGreaterThan(0);
-    for (const row of j.trace) expect(row.models).toEqual(j.models);
+    // A row credits the policy only when it steered an AdaptiveFDM mesh; this base-tier task
+    // (C < C₁) has no adaptive rows, so every row records the heuristic controller.
+    for (const row of j.trace) {
+      expect(row.models).toEqual({ ...j.models, controller: "heuristic" });
+      expect(row.methodMix.AdaptiveFDM).toBeUndefined();
+    }
     expect(j.trace.some((r: Json) => r.error !== null)).toBe(true);
 
     const plain = JSON.parse(ams(["run", spec, "--max-iterations", "2"]).stdout);
@@ -478,6 +483,34 @@ describe("learned models in the adaptive loop and the P3 subtask solver", () => 
     );
     expect(bad.models.predictor).toBe("heuristic");
     expect(bad.warnings.length).toBeGreaterThan(0);
+  });
+
+  it("ams run credits the policy on the rows whose AdaptiveFDM subtasks it steered, and only there", () => {
+    // Adaptive / intelligent tiers (C ≥ C₁): iteration 0 is the classic baseline probe, the
+    // following ones refine with AdaptiveFDM — alone, or beside FEM subdomains.
+    for (const featureOverrides of [
+      { nu: 0.5, H: 0.5, coupling: 0.5 },
+      { nu: 0.9, H: 0.9, coupling: 0.9 },
+    ]) {
+      const spec = tmpJson({
+        problem: "P3",
+        tolerance: 0.01,
+        params: { referenceNodes: 512, coarseNodes: 64, steps: 100 },
+        featureOverrides,
+      });
+      const j = JSON.parse(
+        ams(["run", spec, "--max-iterations", "3", "--policy", file("policy.json")]).stdout,
+      );
+      expect(j.models.controller).toBe("ppo:ppo-smoke");
+      const ok = j.trace.filter((r: Json) => r.status === "ok");
+      const steered = ok.filter((r: Json) => (r.methodMix.AdaptiveFDM ?? 0) > 0);
+      expect(steered.length).toBeGreaterThan(0);
+      expect(steered.length).toBeLessThan(ok.length);
+      for (const row of ok) {
+        const usedPolicy = (row.methodMix.AdaptiveFDM ?? 0) > 0;
+        expect(row.models.controller).toBe(usedPolicy ? "ppo:ppo-smoke" : "heuristic");
+      }
+    }
   });
 });
 
