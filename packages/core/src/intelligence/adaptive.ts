@@ -419,8 +419,9 @@ function unusableScalar(result: ModelResult): string | undefined {
 
 /**
  * The learned models behind one iteration row. The Δx controller (the PPO policy of P3) steers
- * AdaptiveFDM subtasks only; a row whose adaptive subtasks all ran AdaptiveFEM (its own residual
- * indicator) did not use it, so its controller is recorded as `heuristic`, never `rl-policy@…`.
+ * AdaptiveFDM subtasks only. A row without an AdaptiveFDM subtask — uniform FDM / FEM, or
+ * AdaptiveFEM with its own residual indicator — did not use it, so its controller is recorded as
+ * `heuristic` (no learned controller), never `rl-policy@…`.
  */
 function modelsOfRow(
   models: Record<string, string>,
@@ -428,10 +429,7 @@ function modelsOfRow(
 ): Record<string, string> {
   const controller = models.controller;
   if (controller === undefined || controller === "heuristic") return models;
-  if ((mix.AdaptiveFEM ?? 0) > 0 && !((mix.AdaptiveFDM ?? 0) > 0)) {
-    return { ...models, controller: "heuristic" };
-  }
-  return models;
+  return (mix.AdaptiveFDM ?? 0) > 0 ? models : { ...models, controller: "heuristic" };
 }
 
 /**

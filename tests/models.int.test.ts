@@ -363,11 +363,11 @@ describe.skipIf(!adminToken)("registry integrity and resilience", () => {
 });
 
 describe("learned models in the run path (M3a ↔ M3b)", () => {
-  const runP3 = async () => {
+  const runP3 = async (extra: Json = {}) => {
     // ε = 0.3 is met by the baseline probe (FDM), so the run ends on a method the ML predictor
     // covers: with a looser loop the Decision Engine may switch to FEM (heuristic predictor only,
     // M2c), whose KB record is — by design — not a predictor sample.
-    const spec = { ...SMALL.P3?.spec, tolerance: 0.3 };
+    const spec = { ...SMALL.P3?.spec, tolerance: 0.3, ...extra };
     const created = await createRun(spec, { execution: "edge", maxIterations: 3 });
     expect(created.status).toBe(202);
     const id = created.json.id as string;
@@ -441,8 +441,28 @@ describe("learned models in the run path (M3a ↔ M3b)", () => {
       await expectActive("policy", policy.id);
 
       const { id, rows } = await runP3();
-      const controller = (rows[0] as Json).models.controller as string;
-      expect(controller).toBe(`rl-policy@${policy.version}`);
+      // The base-tier task (C < C₁) runs no AdaptiveFDM subtask: the active policy steered nothing,
+      // so no row credits it.
+      for (const r of rows) {
+        expect(r.methodMix.AdaptiveFDM).toBeUndefined();
+        expect(r.models.controller).toBe("heuristic");
+      }
+      // On the adaptive tier the AdaptiveFDM rows are steered by the policy and credit it; the
+      // classic baseline probe (iteration 0) does not, and the KB record follows its final row.
+      const adaptive = await runP3({
+        tolerance: 0.1,
+        featureOverrides: { nu: 0.5, H: 0.5, coupling: 0.5 },
+      });
+      const steered = adaptive.rows.filter((r) => (r.methodMix?.AdaptiveFDM ?? 0) > 0);
+      expect(steered.length).toBeGreaterThan(0);
+      for (const r of adaptive.rows) {
+        if (r.status !== "ok") continue;
+        const usedPolicy = (r.methodMix.AdaptiveFDM ?? 0) > 0;
+        expect(r.models.controller).toBe(usedPolicy ? `rl-policy@${policy.version}` : "heuristic");
+      }
+      const lastOk = [...adaptive.rows].reverse().find((r) => r.status === "ok");
+      const adaptiveKb = (await api("GET", `/api/kb/kb-${adaptive.id}`)).json.record;
+      expect(adaptiveKb.result.models).toEqual(lastOk?.models);
 
       // KB retraining: the run's KB record `kb-<id>` joins the synthetic samples (same seed → +records).
       const train = async (source: string) => {
