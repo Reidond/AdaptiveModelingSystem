@@ -108,6 +108,7 @@ export interface GradcheckReport {
     worstRelErr: number;
     worstCase: string;
     kinkCrossings: number;
+    /** Every case below the tolerance, no kink crossed, and every control rejected. */
     passed: boolean;
     controlsDetected: boolean;
   };
@@ -682,6 +683,7 @@ export function runGradcheck(opts: Partial<GradcheckOptions> = {}): GradcheckRep
   let worst = cases[0] as GradcheckCase;
   for (const c of cases) if (c.maxRelErr > worst.maxRelErr) worst = c;
   const crossings = cases.reduce((s, c) => s + c.kinkCrossings, 0);
+  const controlsDetected = controls.every((c) => c.maxRelErr > GRADCHECK_TOLERANCE);
   return {
     method: {
       stencil: "4-point central: [8(f(θ+h) − f(θ−h)) − (f(θ+2h) − f(θ−2h))] / 12h",
@@ -700,8 +702,12 @@ export function runGradcheck(opts: Partial<GradcheckOptions> = {}): GradcheckRep
       worstRelErr: worst.maxRelErr,
       worstCase: worst.id,
       kinkCrossings: crossings,
-      passed: crossings === 0 && cases.every((c) => c.maxRelErr < GRADCHECK_TOLERANCE),
-      controlsDetected: controls.every((c) => c.maxRelErr > GRADCHECK_TOLERANCE),
+      // A check that cannot see the controls' errors (e.g. too large a `floor`) proves nothing.
+      passed:
+        crossings === 0 &&
+        cases.every((c) => c.maxRelErr < GRADCHECK_TOLERANCE) &&
+        controlsDetected,
+      controlsDetected,
     },
   };
 }

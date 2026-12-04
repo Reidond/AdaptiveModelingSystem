@@ -401,6 +401,6 @@ are bit-identical — only `valueLoss` reads lower where |e| > 1 (PPO smoke, see
 Model files trained before this change keep the ½e² curve; nothing compares the two.
 
 ```bash
-ams gradcheck --summary                    # exit 1 if a check fails; --seed, --h, --margin, --batch, --floor
+ams gradcheck --summary                    # exit 1 if a check fails or a control goes unseen; --seed, --h, --margin, --batch, --floor
 ams train-trace --activation relu --loss mse --epochs 300 > trace.json
 ```

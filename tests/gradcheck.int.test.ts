@@ -131,7 +131,7 @@ describe("ams gradcheck — analytic gradients vs finite differences", () => {
     expect(scaled).toBeLessThan(2e-5);
   });
 
-  it("passes on another seed and fails (exit 1) when the step is too coarse to resolve the kinks", () => {
+  it("passes on another seed; fails (exit 1) when the step is too coarse or the controls go unseen", () => {
     const other = amsJson(["gradcheck", "--seed", "7", "--summary"]);
     expect(other.summary.passed).toBe(true);
     expect(other.summary.worstRelErr).toBeLessThan(TOLERANCE);
@@ -140,7 +140,14 @@ describe("ams gradcheck — analytic gradients vs finite differences", () => {
     const j = JSON.parse(coarse.stdout);
     expect(j.summary.passed).toBe(false);
     expect(j.summary.worstRelErr).toBeGreaterThan(TOLERANCE);
-  }, 60_000);
+    // A huge error floor hides the 1e-5 control: the run must not count as a pass.
+    const blind = ams(["gradcheck", "--floor", "100", "--batch", "4", "--summary"]);
+    expect(blind.code).toBe(1);
+    const b = JSON.parse(blind.stdout);
+    expect(b.summary.worstRelErr).toBeLessThan(TOLERANCE);
+    expect(b.summary.controlsDetected).toBe(false);
+    expect(b.summary.passed).toBe(false);
+  }, 90_000);
 
   it("rejects invalid options with a usage error", () => {
     for (const args of [
