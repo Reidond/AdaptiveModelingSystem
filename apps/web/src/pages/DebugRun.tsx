@@ -5,6 +5,8 @@ import { Card, PageHeading } from "../components/ui.tsx";
 import { useI18n } from "../i18n/index.tsx";
 import { defaultPoolSize } from "../runtime/pool.ts";
 import { RunClient } from "../runtime/run-client.ts";
+import { Button } from "../ui/Button.tsx";
+import { FieldGrid, NumberField, Segmented, TextAreaField } from "../ui/Inputs.tsx";
 import { useTitle } from "./useTitle.ts";
 
 const DEFAULT_SPEC = JSON.stringify({ problem: "P1", tolerance: 0.02 }, null, 2);
@@ -79,72 +81,67 @@ export function DebugRun() {
   }
 
   const busy = ["queued", "running", "iterating"].includes(status);
-  const field =
-    "rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-fg focus-visible:outline-2 focus-visible:outline-accent";
   return (
     <>
       <PageHeading title={t("debug.title")} lead={t("debug.lead")} />
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title={t("debug.spec")}>
-          <textarea
-            aria-label={t("debug.spec")}
-            className={`${field} h-48 w-full font-mono`}
-            value={specText}
-            onChange={(e) => setSpecText(e.target.value)}
-          />
-          <div className="mt-3 flex flex-wrap items-end gap-4">
-            <label className="flex flex-col gap-1 text-sm">
-              {t("debug.execution")}
-              <select
-                className={field}
-                value={execution}
-                onChange={(e) => setExecution(e.target.value as "edge" | "browser")}
-              >
-                <option value="edge">{t("debug.edge")}</option>
-                <option value="browser">{t("debug.browser")}</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              {t("debug.solver")}
-              <select
-                className={field}
-                value={solver}
-                onChange={(e) => setSolver(e.target.value as "real" | "demo")}
-              >
-                <option value="real">{t("debug.real")}</option>
-                <option value="demo">{t("debug.demo")}</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              {t("debug.maxIterations")}
-              <input
-                type="number"
-                min={1}
-                max={12}
-                className={`${field} w-20`}
-                value={maxIterations}
-                onChange={(e) => setMaxIterations(Number(e.target.value))}
-              />
-            </label>
-            <button
-              type="button"
-              className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-fg disabled:opacity-50"
-              disabled={busy}
-              onClick={() => void start()}
-            >
+        <Card title={t("debug.setup")}>
+          <FieldGrid columns={2}>
+            <TextAreaField
+              className="sm:col-span-2"
+              label={t("debug.spec")}
+              testId="debug-spec"
+              mono
+              value={specText}
+              onValueChange={setSpecText}
+            />
+            <Segmented<"edge" | "browser">
+              className="sm:col-span-2"
+              label={t("debug.execution")}
+              testId="debug-execution"
+              value={execution}
+              onValueChange={setExecution}
+              options={[
+                { value: "edge", label: t("debug.edge") },
+                { value: "browser", label: t("debug.browser") },
+              ]}
+            />
+            <Segmented<"real" | "demo">
+              className="sm:col-span-2"
+              label={t("debug.solver")}
+              testId="debug-solver"
+              value={solver}
+              onValueChange={setSolver}
+              options={[
+                { value: "real", label: t("debug.real") },
+                { value: "demo", label: t("debug.demo") },
+              ]}
+            />
+            <NumberField
+              label={t("debug.maxIterations")}
+              testId="debug-max-iterations"
+              value={maxIterations}
+              min={1}
+              max={12}
+              step={1}
+              onValueChange={(v) => v !== null && setMaxIterations(v)}
+              decreaseLabel={t("debug.decrease")}
+              increaseLabel={t("debug.increase")}
+            />
+          </FieldGrid>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Button variant="primary" disabled={busy} onClick={() => void start()}>
               {t("debug.start")}
-            </button>
-            <button
-              type="button"
-              className="rounded-md border border-line px-4 py-2 text-sm"
+            </Button>
+            <Button
               disabled={!busy || !runId}
               onClick={() => runId && void client.current?.cancel(runId)}
             >
               {t("debug.cancel")}
-            </button>
+            </Button>
           </div>
           {error && (
-            <p role="alert" className="mt-3 text-sm text-bad">
+            <p role="alert" className="mb-0 mt-3 text-sm text-bad">
               {error}
             </p>
           )}

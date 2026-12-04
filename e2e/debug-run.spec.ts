@@ -23,7 +23,17 @@ async function runFromPage(
 ) {
   await page.goto("/debug/run");
   await page.getByLabel("ProblemSpec (JSON)").fill(spec);
-  await page.getByLabel("Виконання").selectOption(execution);
+  await page
+    .getByTestId("debug-execution")
+    .getByRole("radio")
+    .nth(execution === "edge" ? 0 : 1)
+    .click({ force: true });
+  await expect(
+    page
+      .getByTestId("debug-execution")
+      .getByRole("radio")
+      .nth(execution === "edge" ? 0 : 1),
+  ).toBeChecked();
   await page.getByRole("button", { name: "Запустити" }).click();
   await expect(page.getByTestId("run-status")).toHaveText("succeeded", { timeout: 150_000 });
   const id = (await page.getByTestId("run-id").textContent()) ?? "";

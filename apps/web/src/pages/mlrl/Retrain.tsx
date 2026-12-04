@@ -11,7 +11,7 @@ import { useI18n } from "../../i18n/index.tsx";
 import { ApiError, api } from "../../lib/api.ts";
 import { Badge } from "../../ui/Badge.tsx";
 import { Button } from "../../ui/Button.tsx";
-import { Segmented, SwitchField, TextField } from "../../ui/Inputs.tsx";
+import { FieldGrid, Segmented, SwitchField, TextField } from "../../ui/Inputs.tsx";
 import { Modal } from "../../ui/Overlays.tsx";
 import { Card, Fields } from "../../ui/Page.tsx";
 import { SelectField } from "../../ui/Select.tsx";
@@ -174,25 +174,26 @@ export function RetrainModal({
         </>
       }
     >
-      <form id="retrain-form" onSubmit={submit} className="space-y-4" noValidate>
-        <TokenField
-          value={draft}
-          onChange={(v) => {
-            setDraft(v);
-            setMissing(false);
-          }}
-          error={missing ? t("mlrl.admin.token.required") : undefined}
-        />
-        <SelectField
-          label={t("mlrl.admin.model")}
-          testId="retrain-model"
-          value={model}
-          onValueChange={setModel}
-          options={modelOptions}
-        />
-        <div>
+      <form id="retrain-form" onSubmit={submit} noValidate>
+        <FieldGrid>
+          <TokenField
+            value={draft}
+            onChange={(v) => {
+              setDraft(v);
+              setMissing(false);
+            }}
+            error={missing ? t("mlrl.admin.token.required") : undefined}
+          />
+          <SelectField
+            label={t("mlrl.admin.model")}
+            testId="retrain-model"
+            value={model}
+            onValueChange={setModel}
+            options={modelOptions}
+          />
           <Segmented<Profile>
             label={t("mlrl.admin.profile")}
+            description={t("mlrl.admin.profile.hint")}
             testId="retrain-profile"
             value={profile}
             onValueChange={setProfile}
@@ -201,26 +202,23 @@ export function RetrainModal({
               { value: "full", label: "full" },
             ]}
           />
-          <p className="mt-1.5 mb-0 text-xs text-muted">{t("mlrl.admin.profile.hint")}</p>
-        </div>
-        <div>
           <SelectField
             label={t("mlrl.admin.source")}
+            description={t("mlrl.admin.source.hint")}
             testId="retrain-source"
             value={source}
             onValueChange={setSource}
             options={sourceOptions}
           />
-          <p className="mt-1.5 mb-0 text-xs text-muted">{t("mlrl.admin.source.hint")}</p>
-        </div>
-        <SwitchField
-          label={t("mlrl.admin.activate")}
-          description={t("mlrl.admin.activate.hint")}
-          checked={activate}
-          onCheckedChange={setActivate}
-          testId="retrain-activate"
-        />
-        {start.isError && <AdminError error={start.error} testId="retrain-error" />}
+          <SwitchField
+            label={t("mlrl.admin.activate")}
+            description={t("mlrl.admin.activate.hint")}
+            checked={activate}
+            onCheckedChange={setActivate}
+            testId="retrain-activate"
+          />
+          {start.isError && <AdminError error={start.error} testId="retrain-error" />}
+        </FieldGrid>
       </form>
     </Modal>
   );
@@ -286,16 +284,18 @@ export function ActivateModal({
         </>
       }
     >
-      <form id="activate-form" onSubmit={submit} className="space-y-4" noValidate>
-        <TokenField
-          value={draft}
-          onChange={(v) => {
-            setDraft(v);
-            setMissing(false);
-          }}
-          error={missing ? t("mlrl.admin.token.required") : undefined}
-        />
-        {activate.isError && <AdminError error={activate.error} testId="activate-error" />}
+      <form id="activate-form" onSubmit={submit} noValidate>
+        <FieldGrid>
+          <TokenField
+            value={draft}
+            onChange={(v) => {
+              setDraft(v);
+              setMissing(false);
+            }}
+            error={missing ? t("mlrl.admin.token.required") : undefined}
+          />
+          {activate.isError && <AdminError error={activate.error} testId="activate-error" />}
+        </FieldGrid>
       </form>
     </Modal>
   );

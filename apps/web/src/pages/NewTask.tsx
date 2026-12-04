@@ -9,7 +9,7 @@ import { ApiError, api } from "../lib/api.ts";
 import { defaultPoolSize } from "../runtime/pool.ts";
 import { Badge } from "../ui/Badge.tsx";
 import { Button } from "../ui/Button.tsx";
-import { NumberField, Segmented, SliderField } from "../ui/Inputs.tsx";
+import { FieldGrid, NumberField, Segmented, SliderField } from "../ui/Inputs.tsx";
 import { Card, PageHeading } from "../ui/Page.tsx";
 import { ErrorState, Skeleton } from "../ui/States.tsx";
 import { notify } from "../ui/toast.tsx";
@@ -303,7 +303,7 @@ export function NewTask() {
 
             <Card title={t("newTask.requirements")} testId="requirements">
               {draft ? (
-                <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+                <FieldGrid columns={2}>
                   <SliderField
                     label={t("newTask.alpha")}
                     description={t("newTask.alpha.hint")}
@@ -378,55 +378,53 @@ export function NewTask() {
                     decreaseLabel={t("newTask.decrease")}
                     increaseLabel={t("newTask.increase")}
                   />
-                  <div className="sm:col-span-2">
-                    <Segmented
-                      label={t("newTask.execution")}
-                      value={execution}
-                      onValueChange={setExecution}
-                      testId="execution-mode"
-                      options={[
-                        { value: "edge", label: t("newTask.exec.edge"), hint: t("exec.edge") },
-                        {
-                          value: "browser",
-                          label: t("newTask.exec.browser"),
-                          hint: t("exec.browser"),
-                        },
-                      ]}
-                    />
-                    <p className="mb-0 mt-2 text-xs text-muted">
-                      {execution === "browser"
+                  <Segmented
+                    className="sm:col-span-2"
+                    label={t("newTask.execution")}
+                    description={
+                      execution === "browser"
                         ? t("newTask.exec.browser.hint", { n: defaultPoolSize() })
-                        : t("newTask.exec.edge.hint")}
-                    </p>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <Segmented
-                      label={t("newTask.solver")}
-                      value={effectiveSolver}
-                      onValueChange={setSolver}
-                      testId="solver-mode"
-                      options={[
-                        {
-                          value: "real",
-                          label: t("solver.real"),
-                          hint: t("newTask.solver.real.hint"),
-                        },
-                        {
-                          value: "demo",
-                          label: t("solver.demo"),
-                          hint: t("newTask.solver.demo.hint"),
-                        },
-                      ]}
-                    />
-                    <p className="mb-0 mt-2 text-xs text-muted">
-                      {isP6
+                        : t("newTask.exec.edge.hint")
+                    }
+                    value={execution}
+                    onValueChange={setExecution}
+                    testId="execution-mode"
+                    options={[
+                      { value: "edge", label: t("newTask.exec.edge"), hint: t("exec.edge") },
+                      {
+                        value: "browser",
+                        label: t("newTask.exec.browser"),
+                        hint: t("exec.browser"),
+                      },
+                    ]}
+                  />
+                  <Segmented
+                    className="sm:col-span-2"
+                    label={t("newTask.solver")}
+                    description={
+                      isP6
                         ? t("newTask.solver.p6")
                         : effectiveSolver === "demo"
                           ? t("newTask.solver.demo.hint")
-                          : t("newTask.solver.real.hint")}
-                    </p>
-                  </div>
-                </div>
+                          : t("newTask.solver.real.hint")
+                    }
+                    value={effectiveSolver}
+                    onValueChange={setSolver}
+                    testId="solver-mode"
+                    options={[
+                      {
+                        value: "real",
+                        label: t("solver.real"),
+                        hint: t("newTask.solver.real.hint"),
+                      },
+                      {
+                        value: "demo",
+                        label: t("solver.demo"),
+                        hint: t("newTask.solver.demo.hint"),
+                      },
+                    ]}
+                  />
+                </FieldGrid>
               ) : (
                 <Skeleton className="h-48" />
               )}
