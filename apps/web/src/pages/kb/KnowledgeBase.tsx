@@ -7,7 +7,7 @@ import { TierBadge } from "../../ui/Badge.tsx";
 import { Button, ButtonLink } from "../../ui/Button.tsx";
 import { cn } from "../../ui/cn.ts";
 import { type Column, DataTable } from "../../ui/DataTable.tsx";
-import { TextField } from "../../ui/Inputs.tsx";
+import { FieldGrid, TextField } from "../../ui/Inputs.tsx";
 import { Card, PageHeading } from "../../ui/Page.tsx";
 import { Pager } from "../../ui/Pager.tsx";
 import { SelectField } from "../../ui/Select.tsx";
@@ -244,7 +244,7 @@ export function KnowledgeBasePage() {
             </div>
           }
         >
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
+          <FieldGrid className="sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
             <SelectField
               label={t("kb.filter.problem")}
               testId="kb-problem"
@@ -273,7 +273,7 @@ export function KnowledgeBasePage() {
                 setPage(1);
               }}
             />
-          </div>
+          </FieldGrid>
 
           <div className="mt-4 min-h-24">
             {list.isPending ? (

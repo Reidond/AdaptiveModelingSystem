@@ -1,14 +1,23 @@
 /**
  * A parameter form generated from the JSON Schema (`paramSchema`) of a problem in the catalog: numbers and
  * integers become number inputs (bounds from the schema), booleans switches, enums selects, [a, b] tuples
- * a pair of inputs, number lists a comma-separated field, lists of objects (P5 layers) an editable list and
- * nested objects collapsible groups. Validation messages from the API (`issues[].path`) show next to the field.
+ * one range field, number lists a text field in the locale's number format, lists of objects (P5 layers) an
+ * editable list and nested objects collapsible groups. Every level is a `FieldGrid`, so the fields share one
+ * anatomy and line up. Validation messages from the API (`issues[].path`) show next to the field.
  */
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useI18n } from "../../i18n/index.tsx";
+import { formatNumberList, parseNumberList } from "../../lib/numberList.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Disclosure } from "../../ui/Disclosure.tsx";
-import { NumberField, SwitchField, TextField } from "../../ui/Inputs.tsx";
+import {
+  FieldGrid,
+  GROUP_HEADING,
+  NumberField,
+  RangeField,
+  SwitchField,
+  TextField,
+} from "../../ui/Inputs.tsx";
 import { SelectField } from "../../ui/Select.tsx";
 
 export interface JsonSchema {
@@ -94,7 +103,10 @@ function NumberNode({
   );
 }
 
-/** Comma-separated list of numbers with its own text state (so partially typed input is not rewritten). */
+/**
+ * A list of numbers in one text field, written with the locale's decimal separator (`lib/numberList.ts`). It
+ * keeps its own text (so partially typed input is not rewritten) and re-formats it when the language changes.
+ */
 function NumberListNode({
   label,
   value,
@@ -110,28 +122,33 @@ function NumberListNode({
   testId: string;
   path: string;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const report = useContext(ReportInvalid);
-  const [text, setText] = useState(() => value.join(", "));
+  const [text, setText] = useState(() => formatNumberList(value, lang));
   const [local, setLocal] = useState<string | undefined>();
   const invalid = local !== undefined;
   useEffect(() => {
     report(path, invalid);
     return () => report(path, false);
   }, [report, path, invalid]);
+  // A language switch re-writes a valid list in the new format (an invalid one is left as typed).
+  const [shownLang, setShownLang] = useState(lang);
+  if (shownLang !== lang) {
+    setShownLang(lang);
+    if (!invalid) setText(formatNumberList(value, lang));
+  }
   return (
     <TextField
       label={label}
       value={text}
       testId={testId}
-      description={t("newTask.listHint")}
+      description={t("newTask.list.hint")}
       error={local ?? error}
       onValueChange={(v) => {
         setText(v);
-        const parts = v.split(/[\s,;]+/).filter(Boolean);
-        const nums = parts.map(Number);
-        if (parts.length === 0 || nums.some((n) => !Number.isFinite(n))) {
-          setLocal(t("newTask.listInvalid"));
+        const nums = parseNumberList(v, lang);
+        if (nums === null) {
+          setLocal(t("newTask.list.invalid"));
           return;
         }
         setLocal(undefined);
@@ -196,29 +213,27 @@ function Node({
   }
   if (isTuple(schema)) {
     const pair = Array.isArray(value) ? (value as (number | null)[]) : [];
-    const labels = [t("newTask.from"), t("newTask.to")];
-    return (
-      <fieldset className="m-0 min-w-0 border-0 p-0">
-        <legend className="mb-1.5 p-0 text-[13px] font-medium text-fg">{label}</legend>
-        <div className="grid grid-cols-2 gap-3">
-          {(schema.prefixItems ?? []).map((s, i) => (
-            <NumberNode
-              key={`${path}.${i}`}
-              schema={s}
-              label={labels[i] ?? String(i + 1)}
-              value={typeof pair[i] === "number" ? (pair[i] as number) : null}
-              onChange={(v) => {
-                const next = [...pair];
-                next[i] = v;
-                onChange(next);
-              }}
-              error={errors[`${path}.${i}`] ?? (i === 0 ? err : undefined)}
-              testId={`${testId}-${i}`}
-            />
-          ))}
-        </div>
-      </fieldset>
-    );
+    const items = schema.prefixItems ?? [];
+    const end = (i: 0 | 1) => {
+      const s = items[i] ?? {};
+      const v = typeof pair[i] === "number" ? (pair[i] as number) : null;
+      const min = s.minimum ?? s.exclusiveMinimum;
+      return {
+        label: i === 0 ? t("newTask.from") : t("newTask.to"),
+        value: v,
+        onValueChange: (next: number | null) => {
+          const out = [...pair];
+          out[i] = next;
+          onChange(out);
+        },
+        step: stepFor(s, v),
+        ...(min === undefined ? {} : { min }),
+        ...(s.maximum === undefined ? {} : { max: s.maximum }),
+        error: errors[`${path}.${i}`],
+        testId: `${testId}-${i}`,
+      };
+    };
+    return <RangeField label={label} error={err} ends={[end(0), end(1)]} format={NUMBER_FORMAT} />;
   }
   if (isNumberList(schema)) {
     return (
@@ -250,10 +265,10 @@ function Node({
     const open = hasErrorUnder(errors, path);
     return (
       <Disclosure
+        variant="section"
         summary={label}
         testId={`group-${path}`}
         {...(open ? { open: true } : {})}
-        className="sm:col-span-2"
       >
         <ObjectFields
           schema={schema}
@@ -290,46 +305,48 @@ function ObjectList({
   const { t, tx } = useI18n();
   const itemLabel = tx(`param.item.${name}`, label);
   return (
-    <fieldset className="m-0 min-w-0 border-0 p-0 sm:col-span-2" data-testid={`param-${path}`}>
-      <legend className="mb-1.5 p-0 text-[13px] font-medium text-fg">{label}</legend>
-      <ol className="m-0 grid list-none gap-3 p-0">
-        {rows.map((row, i) => (
-          // The list is edited positionally (no stable ids), so the index is the identity here.
-          <li key={i} className="rounded-lg bg-sunken p-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-muted">
-                {itemLabel} {i + 1}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={rows.length <= minItems}
-                onClick={() => onChange(rows.filter((_, j) => j !== i))}
-                aria-label={`${t("newTask.remove")} ${itemLabel} ${i + 1}`}
-              >
-                {t("newTask.remove")}
-              </Button>
-            </div>
-            <ObjectFields
-              schema={schema}
-              value={row}
-              onChange={(v) => onChange(rows.map((r, j) => (j === i ? v : r)))}
-              errors={errors}
-              path={joinPath(path, i)}
-              columns={3}
-            />
-          </li>
-        ))}
-      </ol>
-      <Button
-        size="sm"
-        className="mt-3"
-        onClick={() => onChange([...rows, { ...(rows.at(-1) ?? {}) }])}
-        data-testid={`param-${path}-add`}
-      >
-        {t("newTask.add", { what: itemLabel })}
-      </Button>
-    </fieldset>
+    <div className="border-t border-line pt-1">
+      <fieldset className="m-0 min-w-0 border-0 p-0" data-testid={`param-${path}`}>
+        <legend className={`${GROUP_HEADING} flex min-h-9 items-center p-0`}>{label}</legend>
+        <ol className="m-0 grid list-none gap-3 p-0">
+          {rows.map((row, i) => (
+            // The list is edited positionally (no stable ids), so the index is the identity here.
+            <li key={i} className="rounded-xl bg-sunken p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-muted">
+                  {itemLabel} {i + 1}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={rows.length <= minItems}
+                  onClick={() => onChange(rows.filter((_, j) => j !== i))}
+                  aria-label={`${t("newTask.remove")} ${itemLabel} ${i + 1}`}
+                >
+                  {t("newTask.remove")}
+                </Button>
+              </div>
+              <ObjectFields
+                schema={schema}
+                value={row}
+                onChange={(v) => onChange(rows.map((r, j) => (j === i ? v : r)))}
+                errors={errors}
+                path={joinPath(path, i)}
+                columns={3}
+              />
+            </li>
+          ))}
+        </ol>
+        <Button
+          size="sm"
+          className="mt-3"
+          onClick={() => onChange([...rows, { ...(rows.at(-1) ?? {}) }])}
+          data-testid={`param-${path}-add`}
+        >
+          {t("newTask.add", { what: itemLabel })}
+        </Button>
+      </fieldset>
+    </div>
   );
 }
 
@@ -353,10 +370,7 @@ function ObjectFields({
   const rank = (s: JsonSchema) => (isObject(s) ? 2 : isObjectList(s) ? 1 : 0);
   entries.sort((a, b) => rank(a[1]) - rank(b[1]));
   return (
-    <div
-      className={`grid gap-x-4 gap-y-4 ${columns === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}
-      data-testid={`fields-${path || "root"}`}
-    >
+    <FieldGrid columns={columns} testId={`fields-${path || "root"}`}>
       {entries.map(([key, sub]) => (
         <Node
           key={key}
@@ -373,7 +387,7 @@ function ObjectFields({
           path={joinPath(path, key)}
         />
       ))}
-    </div>
+    </FieldGrid>
   );
 }
 
