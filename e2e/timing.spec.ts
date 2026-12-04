@@ -65,7 +65,7 @@ test.describe("edge run: a measured round trip, labelled as such", () => {
 
     const badge = results.getByTestId("timing-badge");
     await expect(badge).toHaveAttribute("data-state", "edge-roundtrip");
-    await expect(badge).toContainText("round-trip");
+    await expect(badge).toContainText("повний цикл");
     // The tooltip says what the number includes.
     await expect(badge).toHaveAttribute("title", /накладні витрати/);
     // Nothing here is "not measurable" any more.
