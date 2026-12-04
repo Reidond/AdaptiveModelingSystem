@@ -7,16 +7,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@ui-sdk/react/select";
+import { type ReactNode, useId } from "react";
 import { cn } from "./cn.ts";
+import { CONTROL, CONTROL_H, DESC, FIELD, FOCUS, LABEL } from "./Inputs.tsx";
 
 export interface SelectOption<T extends string = string> {
   value: T;
   label: string;
 }
 
-/** A labelled single-select. Options are data; the SDK renders the listbox with typeahead and keyboard support. */
+/**
+ * A labelled single-select with the same anatomy as the other fields (label · control · hint). Options are
+ * data; the SDK renders the listbox with typeahead and keyboard support.
+ */
 export function SelectField<T extends string>({
   label,
+  description,
   value,
   onValueChange,
   options,
@@ -27,6 +33,8 @@ export function SelectField<T extends string>({
   disabled,
 }: {
   label: string;
+  /** Hint under the control. */
+  description?: ReactNode;
   value: T | null;
   onValueChange: (v: T) => void;
   options: readonly SelectOption<T>[];
@@ -36,6 +44,7 @@ export function SelectField<T extends string>({
   hideLabel?: boolean;
   disabled?: boolean;
 }) {
+  const messageId = `${useId()}-message`;
   return (
     <Select
       items={options as SelectOption<T>[]}
@@ -44,21 +53,25 @@ export function SelectField<T extends string>({
       {...(placeholder ? { placeholder } : {})}
       {...(disabled ? { disabled } : {})}
     >
-      <div className={className}>
-        <SelectLabel
-          className={cn("mb-1.5 block text-[13px] font-medium text-fg", hideLabel && "sr-only")}
-        >
-          {label}
-        </SelectLabel>
+      <div data-field="" className={cn(FIELD, className)}>
+        <SelectLabel className={cn(LABEL, hideLabel && "sr-only")}>{label}</SelectLabel>
         <SelectTrigger
           data-testid={testId}
-          className="flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border border-line-strong bg-surface px-3 text-left text-sm text-fg shadow-sm transition-[border-color,box-shadow] duration-150 hover:border-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 data-disabled:cursor-not-allowed data-disabled:opacity-50 data-placeholder:text-muted"
+          data-control=""
+          {...(description ? { "aria-describedby": messageId } : {})}
+          className={cn(
+            CONTROL,
+            CONTROL_H,
+            FOCUS,
+            "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-3 text-left data-disabled:cursor-not-allowed data-placeholder:text-muted",
+          )}
         >
           <SelectValue className="min-w-0 truncate" />
+          {/* Rotates on the trigger's own state: `in-data-open` also matched an open dialog around it. */}
           <svg
             aria-hidden="true"
             viewBox="0 0 24 24"
-            className="size-4 shrink-0 text-muted transition-transform duration-150 in-data-open:rotate-180"
+            className="size-4 shrink-0 text-muted transition-transform duration-150 [[aria-expanded=true]>&]:rotate-180"
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
@@ -68,6 +81,11 @@ export function SelectField<T extends string>({
             <path d="m6 9 6 6 6-6" />
           </svg>
         </SelectTrigger>
+        {description && (
+          <div id={messageId} className="mt-1.5">
+            <p className={DESC}>{description}</p>
+          </div>
+        )}
       </div>
       <SelectContent
         sideOffset={6}
