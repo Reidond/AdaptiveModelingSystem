@@ -100,7 +100,7 @@ test.describe("edge run: a measured round trip, labelled as such", () => {
     await expect(page.getByTestId("run-page")).toHaveAttribute("data-run-status", "succeeded");
     await openAllEvents(page);
     const log = page.getByTestId("event-log");
-    await expect(log).toContainText(/виконана \([\w-]+, [\d.,]+ мс — round-trip/);
+    await expect(log).toContainText(/виконана \([\w-]+, [\d.,]+ мс — повний цикл виклику/);
     await expect(log).not.toContainText("час не вимірюється у Worker");
   });
 
@@ -122,7 +122,7 @@ test.describe("demo run: simulated numbers are labelled simulated", () => {
     await expect(page.getByTestId("dashboard-run")).toHaveAttribute("data-run-status", "succeeded");
     const results = page.getByTestId("card-results");
     await expect(results.getByTestId("timing-badge")).toHaveAttribute("data-state", "simulated");
-    await expect(results.getByTestId("timing-badge")).toContainText("симульовано");
+    await expect(results.getByTestId("timing-badge")).toContainText("змодельовано");
     await expect(results).toContainText("демо-розв'язувач");
 
     await page.goto(`/runs/${demoRun}`);
@@ -139,7 +139,7 @@ test.describe("demo run: simulated numbers are labelled simulated", () => {
     await expect(page.getByTestId("run-page")).toHaveAttribute("data-run-status", "succeeded");
     await openAllEvents(page);
     const log = page.getByTestId("event-log");
-    await expect(log).toContainText(/виконана \([\w-]+, [\d.,]+ мс — симульовано\)/);
+    await expect(log).toContainText(/виконана \([\w-]+, [\d.,]+ мс — змодельовано\)/);
   });
 });
 

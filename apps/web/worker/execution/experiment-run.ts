@@ -51,14 +51,14 @@ function scalingExperiment(repeat: number): ExperimentResult {
       columns: [
         col("mode", "Режим", "Mode"),
         col("p", "p", "p"),
-        col("time", "T(p), симульований", "T(p), simulated"),
+        col("time", "T(p), змодельовано", "T(p), simulated"),
         col("speedup", "Прискорення", "Speedup"),
         col("efficiency", "Ефективність", "Efficiency"),
-        col("loadBalance", "Балансування", "Load balance"),
-        col("commImbalance", "Дисбаланс комунікацій", "Comm. imbalance"),
+        col("loadBalance", "Збалансованість навантаження", "Load balance"),
+        col("commImbalance", "Комунікаційний дисбаланс", "Comm. imbalance"),
         col(
           "reportedInThesis",
-          "Значення з дисертації (p = 16)",
+          "Наведено в дисертації (p = 16, довідково)",
           "Reported in thesis (p = 16, reference only)",
           "thesis",
         ),

@@ -48,7 +48,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
       en: "1D diffusion with analytic solution",
     },
     description: {
-      uk: "u_t = D·u_xx на [−1, 1]; порівняння рівномірної дрібної сітки з адаптивною та з аналітичним розв'язком.",
+      uk: "u_t = D·u_xx на [−1; 1]; дрібна рівномірна сітка й адаптивна сітка порівнюються з аналітичним розв'язком.",
       en: "u_t = D·u_xx on [−1, 1]; uniform fine grid vs adaptive grid against the analytic solution.",
     },
     dimension: 1,
@@ -61,7 +61,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
       en: "1D diffusion with adaptive mesh",
     },
     description: {
-      uk: "Демонстрація багаторівневої декомпозиції: адаптивні комірки FDM проти рівномірних сіток.",
+      uk: "Демонстрація багаторівневої декомпозиції: адаптивні комірки FDM порівняно з рівномірними сітками.",
       en: "Multi-level decomposition demo: adaptive FDM cells vs uniform grids.",
     },
     dimension: 1,
@@ -74,7 +74,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
       en: "1D heat conduction in a heterogeneous medium",
     },
     description: {
-      uk: "u_t = (k(x)·u_x)_x, профілі A–D; полігон для RL-керування кроком Δx.",
+      uk: "u_t = (k(x)·u_x)_x, профілі A–D; випробувальна задача для RL-керування кроком Δx.",
       en: "u_t = (k(x)·u_x)_x, profiles A–D; testbed for RL control of the step Δx.",
     },
     dimension: 1,
@@ -84,7 +84,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
   P4: {
     name: { uk: "2D хвильове рівняння з демпфуванням", en: "2D damped wave equation" },
     description: {
-      uk: "u_tt + γ·u_t = c²·Δu у прямокутнику з умовами Діріхле; аналітична огинаюча e^(−γt/2).",
+      uk: "u_tt + γ·u_t = c²·Δu у прямокутнику з граничними умовами Діріхле; аналітична огинаюча e^(−γt/2).",
       en: "u_tt + γ·u_t = c²·Δu in a rectangle with Dirichlet boundaries; analytic envelope e^(−γt/2).",
     },
     dimension: 2,
@@ -92,9 +92,9 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
     methods: ["FDTD", "FDM", "FEM", "AdaptiveFEM"],
   },
   P5: {
-    name: { uk: "TE-розсіювання в багатошаровій структурі", en: "TE multilayer optics" },
+    name: { uk: "Оптика багатошарової структури (TE-хвиля)", en: "TE multilayer optics" },
     description: {
-      uk: "Матриці переносу для нормального падіння, λ ∈ [400, 800] нм: T(λ), R(λ), |E(z,λ)|, адаптивна дискретизація спектра.",
+      uk: "Матриці переносу при нормальному падінні, λ ∈ [400; 800] нм: T(λ), R(λ), |E(z,λ)|, адаптивна дискретизація спектра.",
       en: "Transfer matrices at normal incidence, λ ∈ [400, 800] nm: T(λ), R(λ), |E(z,λ)|, adaptive spectral sampling.",
     },
     dimension: 1,
@@ -102,7 +102,7 @@ const PROBLEM_META: Record<ProblemId, ProblemMeta> = {
     methods: ["TMM", "RCWA"],
   },
   P6: {
-    name: { uk: "Паралельна продуктивність", en: "Parallel performance scenarios" },
+    name: { uk: "Сценарії паралельної продуктивності", en: "Parallel performance scenarios" },
     description: {
       uk: "Синтетичні графи підзадач: static / dynamic / dynamic+ML для p = 1..32, віртуальний кластер для великих p.",
       en: "Synthetic task graphs: static / dynamic / dynamic+ML for p = 1..32, virtual cluster for large p.",
@@ -195,7 +195,10 @@ export const methodCatalog: readonly MethodCatalogEntry[] = [
   },
   {
     id: "FDTD",
-    name: { uk: "FDTD (скінченні різниці у часовій області)", en: "Finite-difference time-domain" },
+    name: {
+      uk: "Метод скінченних різниць у часовій області (FDTD)",
+      en: "Finite-difference time-domain",
+    },
     description: {
       uk: "Явна схема «чехарда» для хвильових задач.",
       en: "Explicit leapfrog scheme for wave problems.",
@@ -223,7 +226,7 @@ export const methodCatalog: readonly MethodCatalogEntry[] = [
     id: "FEM",
     name: { uk: "Метод скінченних елементів", en: "Finite element method" },
     description: {
-      uk: "Лінійні елементи Лагранжа (1D) і білінійні Q1 (2D); узгоджена маса (діагональна — опція), θ-схема / Ньюмарк.",
+      uk: "Лінійні елементи Лагранжа (1D) і білінійні елементи Q1 (2D); узгоджена матриця мас (діагональна — за вибором), θ-схема / схема Ньюмарка.",
       en: "Linear Lagrange (1D) and bilinear Q1 (2D) elements; consistent mass (lumped optional), θ-scheme / Newmark.",
     },
     family: "finite-element",
@@ -236,7 +239,7 @@ export const methodCatalog: readonly MethodCatalogEntry[] = [
     id: "AdaptiveFEM",
     name: { uk: "Адаптивний FEM", en: "Adaptive FEM" },
     description: {
-      uk: "h-згущення за індикатором нев'язки / стрибка потоку на діадичній сітці з градуюванням 2:1.",
+      uk: "h-згущення за індикатором нев'язки елемента / стрибка потоку на діадичній сітці з градацією 2:1.",
       en: "h-refinement driven by an element residual / flux-jump indicator on the dyadic 2:1 graded mesh.",
     },
     family: "finite-element",
@@ -261,7 +264,7 @@ export const methodCatalog: readonly MethodCatalogEntry[] = [
     id: "BEM",
     name: { uk: "Метод граничних елементів", en: "Boundary element method" },
     description: {
-      uk: "Довідковий метод каталогу; не виконується: потрібна функція Гріна, що не підходить до нестаціонарної дифузії в неоднорідному середовищі.",
+      uk: "Довідковий метод каталогу; не виконується: потребує функції Гріна, що не підходить для нестаціонарної дифузії в неоднорідному середовищі.",
       en: "Catalog reference method, not executed: it needs a Green's function, which does not suit transient diffusion in a heterogeneous medium.",
     },
     family: "boundary-element",
@@ -272,11 +275,11 @@ export const methodCatalog: readonly MethodCatalogEntry[] = [
   {
     id: "RCWA",
     name: {
-      uk: "RCWA (строго зв'язані хвилі)",
+      uk: "Строгий аналіз зв'язаних хвиль (RCWA)",
       en: "Rigorous coupled-wave analysis",
     },
     description: {
-      uk: "Спектральний метод тези; для плоскошарових структур еквівалентний TMM, тому окремо не виконується.",
+      uk: "Спектральний метод із дисертації; для плоскошарових структур еквівалентний TMM, тому окремо не виконується.",
       en: "The thesis' spectral method; equivalent to TMM for planar stacks, hence not executed separately.",
     },
     family: "spectral",

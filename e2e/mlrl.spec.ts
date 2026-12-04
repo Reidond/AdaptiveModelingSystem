@@ -93,21 +93,21 @@ test("selecting a model shows its card and training curves with data tables", as
   const card = page.getByTestId("model-card");
   await expect(card).toContainText("predictor-smoke");
   await expect(card).toContainText("bundled:predictor");
-  await expect(page.getByTestId("model-provenance")).toContainText("Вбудована smoke-модель");
+  await expect(page.getByTestId("model-provenance")).toContainText("Вбудована пробна модель");
   await expect(page.getByTestId("model-networks")).toContainText("13 → 32 → 32 → 32 → 3");
   await expect(page.getByTestId("model-metrics")).toContainText("testNormalizedLoss");
 
   const loss = page.getByTestId("curve-loss");
   await expect(page.getByTestId("curve-loss-plot")).toHaveAttribute("data-ready", "true");
-  await expect(page.getByTestId("curve-loss-plot")).toHaveAccessibleName(/Втрата/);
+  await expect(page.getByTestId("curve-loss-plot")).toHaveAccessibleName(/Функція втрат/);
   await expect(loss).toContainText("логарифмічна шкала");
   await loss.getByRole("button", { name: "Показати таблицю даних" }).click();
   const lossRows = page.getByTestId("curve-loss-table").locator("tbody tr");
   await expect(lossRows).toHaveCount(predictor.curves.train?.length ?? -1);
   await expect(page.getByTestId("curve-loss-table").getByRole("columnheader")).toHaveText([
     "Епоха",
-    "навчання",
-    "валідація",
+    "навчальна вибірка",
+    "валідаційна вибірка",
   ]);
 
   // PPO: return, entropy, losses …; the table has one row per iteration
@@ -170,7 +170,7 @@ test("fig 4.5: the depth sweep is charted from the registry (the bundled report 
   await expect(stats).not.toContainText("—"); // best depth, samples and width are all known
   // the thesis' 5–6 layers appear only as a labelled reference
   await expect(page.getByTestId("depth-sweep-chart")).toContainText(
-    "Наведено в тезі (лише довідка)",
+    "Наведено в дисертації (довідково)",
   );
 });
 
@@ -183,8 +183,8 @@ test("fig 4.6: the mesh dynamics of both controllers are computed in the browser
   // plain provenance: computed in this browser, bundled smoke policy, not thesis numbers
   const provenance = page.getByTestId("dyn-provenance");
   await expect(provenance).toContainText("Обчислено в цьому браузері");
-  await expect(provenance).toContainText("вбудованої smoke-моделі");
-  await expect(provenance).toContainText("Це не значення з тези");
+  await expect(provenance).toContainText("вбудована пробна модель");
+  await expect(provenance).toContainText("Це не значення з дисертації");
 
   const timeout = 90_000;
   for (const id of ["dyn-nodes", "dyn-dx", "dyn-u"]) {
@@ -262,7 +262,7 @@ test("heuristic vs RL: the policy evaluation and the live table 4.3 render, with
   const note = page.getByTestId("parity-note");
   await expect(note).toContainText("на рівні евристики");
   await expect(note).toContainText("не краща");
-  await expect(note).toContainText("обчислені, а не взяті з тези");
+  await expect(note).toContainText("обчислені, а не взяті з дисертації");
 
   // policy vs heuristic vs coarse, straight from the model's evaluation metrics
   const evalTable = page.getByTestId("policy-eval-table");
@@ -283,8 +283,8 @@ test("heuristic vs RL: the policy evaluation and the live table 4.3 render, with
   await expect(live).toContainText("Адаптивна (евристика Δx)");
   await expect(live).toContainText("Еталон (дрібна сітка)");
   // thesis values live in labelled, italic reference columns only
-  await expect(live.getByRole("columnheader", { name: /\(теза\)/ })).toHaveCount(2);
-  await expect(card).toContainText("Наведено в тезі (лише довідка)");
+  await expect(live.getByRole("columnheader", { name: /\(дисертація\)/ })).toHaveCount(2);
+  await expect(card).toContainText("Наведено в дисертації (довідково)");
 });
 
 test("the retrain dialog keeps the admin token in sessionStorage only and shows the server's refusal", async ({
@@ -295,7 +295,7 @@ test("the retrain dialog keeps the admin token in sessionStorage only and shows 
   await expect(page.getByTestId("token-state")).toHaveText("Токен не збережено.");
 
   await page.getByTestId("retrain-open").click();
-  const dialog = page.getByRole("dialog", { name: "Перенавчання з бази знань" });
+  const dialog = page.getByRole("dialog", { name: "Перенавчання на даних бази знань" });
   await expect(dialog).toBeVisible();
 
   // without a token nothing is sent
@@ -305,7 +305,7 @@ test("the retrain dialog keeps the admin token in sessionStorage only and shows 
   // options: model kind, profile, source, activate
   await expect(dialog.getByTestId("retrain-model")).toContainText("ML-предиктор");
   await expect(dialog.getByTestId("retrain-source")).toContainText(
-    "База знань і синтетичні (both)",
+    "База знань і синтетичні дані (both)",
   );
   await expect(
     dialog.getByTestId("retrain-profile").getByRole("radio", { name: "smoke" }),

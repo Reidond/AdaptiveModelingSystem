@@ -125,7 +125,7 @@ const col = (
 
 const THESIS_COLUMN = col(
   "reportedInThesis",
-  "Значення з дисертації",
+  "Наведено в дисертації (довідково)",
   "Reported in thesis (reference only)",
   "thesis",
 );
@@ -203,7 +203,7 @@ function t41(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
   return {
     experiment: "t4.1",
     title: {
-      uk: "Таблиця 4.1 — аналітичний та чисельний розв'язки (t = 0.05)",
+      uk: "Таблиця 4.1 — аналітичний і чисельний розв'язки (t = 0,05)",
       en: "Table 4.1 — analytic vs numeric solution (t = 0.05)",
     },
     thesisRef: "4.2, table 4.1, fig. 4.1",
@@ -219,11 +219,15 @@ function t41(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
           col("analytic", "Аналітичний u(x,t)", "Analytic u(x,t)"),
           col("numeric", "Чисельний u(x,t) (адаптивний)", "Numeric u(x,t) (adaptive)"),
           col("relativeErrorPercent", "Відносна похибка, %", "Relative error, %", "computed", "%"),
-          col("nearZeroFallback", "Fallback |u_ref|≈0", "Near-zero fallback"),
-          col("uniformNumeric", "Чисельний (рівномірна h=0.01)", "Numeric (uniform h=0.01)"),
+          col("nearZeroFallback", "Запасна формула (|u_ref| ≈ 0)", "Near-zero fallback"),
+          col(
+            "uniformNumeric",
+            "Чисельний (рівномірна сітка, h = 0,01)",
+            "Numeric (uniform h=0.01)",
+          ),
           col(
             "uniformRelativeErrorPercent",
-            "Похибка рівномірної, %",
+            "Похибка на рівномірній сітці, %",
             "Uniform error, %",
             "computed",
             "%",
@@ -290,7 +294,7 @@ function t42(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
   return {
     experiment: "t4.2",
     title: {
-      uk: "Таблиця 4.2 — рівномірна та адаптивна сітка (t = 0.05)",
+      uk: "Таблиця 4.2 — рівномірна та адаптивна сітка (t = 0,05)",
       en: "Table 4.2 — uniform vs adaptive grid (t = 0.05)",
     },
     thesisRef: "4.2, table 4.2, fig. 4.2",
@@ -298,15 +302,15 @@ function t42(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
       {
         id: "t4.2",
         title: {
-          uk: "Адаптивна vs еталонна рівномірна сітка",
+          uk: "Адаптивна сітка порівняно з еталонною дрібною рівномірною",
           en: "Adaptive vs fine uniform reference",
         },
         columns: [
           col("x", "x", "x"),
-          col("reference", "Еталонне u_ref (h=0.01)", "Reference u_ref (h=0.01)"),
-          col("adaptive", "Адаптивне u_adaptive", "Adaptive u_adaptive"),
+          col("reference", "Еталонний u_ref (h = 0,01)", "Reference u_ref (h=0.01)"),
+          col("adaptive", "Адаптивний u_adaptive", "Adaptive u_adaptive"),
           col("relativeErrorPercent", "Відносна похибка, %", "Relative error, %", "computed", "%"),
-          col("nearZeroFallback", "Fallback |u_ref|≈0", "Near-zero fallback"),
+          col("nearZeroFallback", "Запасна формула (|u_ref| ≈ 0)", "Near-zero fallback"),
           THESIS_COLUMN,
         ],
         rows,
@@ -316,7 +320,7 @@ function t42(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
         title: { uk: "Вартість обчислень", en: "Computational cost" },
         columns: [
           col("method", "Метод", "Method"),
-          col("nodes", "Вузлів (кінцево)", "Nodes (final)"),
+          col("nodes", "Вузлів (наприкінці)", "Nodes (final)"),
           col("nodesMean", "Вузлів (середнє)", "Nodes (mean)"),
           col("steps", "Кроків за часом", "Time steps"),
           col("nodeSteps", "Вузло-кроків", "Node-steps"),
@@ -352,9 +356,9 @@ function costRow(method: string, r: ModelResult): Record<string, unknown> {
 // ───────────────────────────── t4.3 ─────────────────────────────
 
 const PROFILE_LABEL: Record<"A" | "B" | "C" | "D", Localized> = {
-  A: { uk: "Двошаровий стрибок (x=0.5)", en: "Two-layer jump (x=0.5)" },
+  A: { uk: "Двошаровий стрибок (x = 0,5)", en: "Two-layer jump (x=0.5)" },
   B: { uk: "Тришаровий (2 інтерфейси)", en: "Three-layer (2 interfaces)" },
-  C: { uk: "Гладкий k=1+0.8 sin(6πx)", en: "Smooth k=1+0.8 sin(6πx)" },
+  C: { uk: "Гладкий, k = 1 + 0,8 sin(6πx)", en: "Smooth k=1+0.8 sin(6πx)" },
   D: { uk: "Випадковий (корельований шум)", en: "Random (correlated noise)" },
 };
 
@@ -442,7 +446,7 @@ function t43(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
     tables: [
       {
         id: "t4.3",
-        title: { uk: "Профілі k(x) A–D", en: "Conductivity profiles A–D" },
+        title: { uk: "Профілі теплопровідності k(x) A–D", en: "Conductivity profiles A–D" },
         columns: [
           col("profile", "Тест", "Test"),
           col("kProfile", "Профіль k(x)", "Profile k(x)"),
@@ -452,9 +456,9 @@ function t43(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
           col("dxMax", "Δx_max", "Δx_max"),
           col("Nt", "N_t", "N_t"),
           timedCol(opt, "timeS", "Час, с", "Time, s", "s"),
-          col("l2Percent", "L2-похибка, %", "L2 error, %", "computed", "%"),
+          col("l2Percent", "Похибка L2, %", "L2 error, %", "computed", "%"),
           col("maxPercent", "Макс. похибка, %", "Max error, %", "computed", "%"),
-          timedCol(opt, "speedup", "Прискорення vs еталон", "Speedup vs reference", "×"),
+          timedCol(opt, "speedup", "Прискорення відносно еталона", "Speedup vs reference", "×"),
           col("costRatio", "Виграш у вузло-кроках", "Node-step ratio", "computed", "×"),
           col("meanReward", "Винагорода R=−(α·L2+β·cost)", "Reward R=−(α·L2+β·cost)"),
           THESIS_COLUMN,
@@ -541,13 +545,13 @@ function t44(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
         title: { uk: "Аналітична та чисельна амплітуда", en: "Analytic vs numeric amplitude" },
         columns: [
           col("t", "Час t, с", "Time t, s", "computed", "s"),
-          col("analytic", "Амплітуда аналітична", "Analytic amplitude"),
-          col("numeric", "Амплітуда модель (рівномірна)", "Model amplitude (uniform)"),
+          col("analytic", "Аналітична амплітуда", "Analytic amplitude"),
+          col("numeric", "Амплітуда моделі (рівномірна сітка)", "Model amplitude (uniform)"),
           col("relativeErrorPercent", "Відносна похибка, %", "Relative error, %", "computed", "%"),
-          col("adaptiveNumeric", "Амплітуда (адаптивна)", "Amplitude (adaptive)"),
+          col("adaptiveNumeric", "Амплітуда (адаптивний варіант)", "Amplitude (adaptive)"),
           col(
             "adaptiveRelativeErrorPercent",
-            "Похибка адаптивної, %",
+            "Похибка адаптивного варіанта, %",
             "Adaptive error, %",
             "computed",
             "%",
@@ -564,7 +568,7 @@ function t44(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
           col("grid", "Сітка (інтервали)", "Grid (intervals)"),
           col("nodes", "Вузлів", "Nodes"),
           col("steps", "Кроків", "Steps"),
-          col("nodeSteps", "Вузло-кроків (з усіма пробами)", "Node-steps (all trials)"),
+          col("nodeSteps", "Вузло-кроків (з усіма пробними сітками)", "Node-steps (all trials)"),
           timedCol(opt, "timeMs", "Час, мс", "Time, ms", "ms"),
         ],
         rows: [
@@ -655,7 +659,7 @@ function t46(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
     tables: [
       {
         id: "t4.6",
-        title: { uk: "Дифузія на [0,1]: три варіанти", en: "Diffusion on [0,1]: three variants" },
+        title: { uk: "Дифузія на [0; 1]: три варіанти", en: "Diffusion on [0,1]: three variants" },
         columns: [
           col("method", "Метод", "Method"),
           col("nodes", "Кількість вузлів", "Nodes"),
@@ -664,11 +668,11 @@ function t46(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
           col("dxMax", "Δx_max", "Δx_max"),
           col("nodeSteps", "Вузло-кроків", "Node-steps"),
           timedCol(opt, "timeMs", "Час, мс", "Time, ms", "ms"),
-          col("maxError", "Макс. похибка (щільна сітка)", "Max error (dense grid)"),
+          col("maxError", "Макс. похибка (на щільній сітці)", "Max error (dense grid)"),
           col("maxNodalError", "Макс. похибка у вузлах", "Max nodal error"),
           col(
             "maxDifferenceVsFine",
-            "Макс. відхилення від рівн. h=0.01",
+            "Макс. відхилення від рівномірної сітки h = 0,01",
             "Max difference vs uniform h=0.01",
           ),
           THESIS_COLUMN,
@@ -947,15 +951,15 @@ function optics(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
           col("n", "n", "n"),
           col("thicknessNm", "Товщина, нм", "Thickness, nm", "computed", "nm"),
           col("maxAbsE", "max|E|", "max|E|"),
-          col("lambdaAtMaxNm", "λ при max, нм", "λ at max, nm", "computed", "nm"),
-          col("meanAbsE", "середнє |E|", "mean |E|"),
+          col("lambdaAtMaxNm", "λ у максимумі, нм", "λ at max, nm", "computed", "nm"),
+          col("meanAbsE", "Середнє |E|", "mean |E|"),
         ],
         rows: layerRows,
       },
       {
         id: "optics-sampling",
         title: {
-          uk: "Адаптивна vs рівномірна дискретизація спектра",
+          uk: "Адаптивна та рівномірна дискретизація спектра",
           en: "Adaptive vs uniform spectral sampling",
         },
         columns: [
@@ -971,7 +975,7 @@ function optics(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
           col("uniformPoints", "Точок: рівномірна", "Points: uniform"),
           col(
             "uniformPeakErrorNm",
-            "Похибка піків, нм (рівн.)",
+            "Похибка положення піків, нм (рівномірна)",
             "Peak error, nm (uniform)",
             "computed",
             "nm",
@@ -979,7 +983,7 @@ function optics(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
           col("adaptivePoints", "Точок: адаптивна", "Points: adaptive"),
           col(
             "adaptivePeakErrorNm",
-            "Похибка піків, нм (адапт.)",
+            "Похибка положення піків, нм (адаптивна)",
             "Peak error, nm (adaptive)",
             "computed",
             "nm",
@@ -987,14 +991,14 @@ function optics(ctx: SolveContext, opt: ExperimentOptions): ExperimentBody {
           col("savingFactor", "Виграш (разів)", "Saving (×)", "computed", "×"),
           col(
             "uniformMeanDeviationPercent",
-            "Сер. відхилення T, % (рівн., той самий бюджет)",
+            "Сер. відхилення T, % (рівномірна, той самий бюджет)",
             "Mean T deviation, % (uniform, same budget)",
             "computed",
             "%",
           ),
           col(
             "adaptiveMeanDeviationPercent",
-            "Сер. відхилення T, % (адапт.)",
+            "Сер. відхилення T, % (адаптивна)",
             "Mean T deviation, % (adaptive)",
             "computed",
             "%",

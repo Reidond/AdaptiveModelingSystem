@@ -24,18 +24,18 @@ const isAny = (id: string): id is AnyExperimentId => (ALL_IDS as readonly string
 /** Experiment catalog (titles come from the results themselves once computed). */
 const TITLES: Record<AnyExperimentId, Localized> = {
   "t4.1": {
-    uk: "Таблиця 4.1 — аналітична перевірка (1D дифузія)",
+    uk: "Таблиця 4.1 — валідація на аналітичному розв'язку (1D дифузія)",
     en: "Table 4.1 — analytic validation (1D diffusion)",
   },
   "t4.2": {
-    uk: "Таблиця 4.2 — похибка у контрольних точках",
+    uk: "Таблиця 4.2 — похибки в контрольних точках",
     en: "Table 4.2 — probe-point errors",
   },
   "t4.3": {
-    uk: "Таблиця 4.3 — гетерогенне середовище (RL)",
+    uk: "Таблиця 4.3 — неоднорідне середовище (тестова задача для RL)",
     en: "Table 4.3 — heterogeneous medium (RL testbed)",
   },
-  "t4.4": { uk: "Таблиця 4.4 — 2D хвиля", en: "Table 4.4 — 2D damped wave" },
+  "t4.4": { uk: "Таблиця 4.4 — 2D хвиля із затуханням", en: "Table 4.4 — 2D damped wave" },
   "t4.6": { uk: "Таблиця 4.6 — адаптивна сітка", en: "Table 4.6 — adaptive mesh" },
   optics: { uk: "Оптика багатошарових структур (TMM)", en: "Multilayer optics (TMM)" },
   scaling: SCALING_TITLE,
