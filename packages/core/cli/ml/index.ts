@@ -1,5 +1,6 @@
-/** ML commands of the `ams` CLI (M3b): `train`, `predict`. */
+/** ML commands of the `ams` CLI (M3b): `train`, `predict`, `rl-eval`; M3g: `gradcheck`, `train-trace`. */
 import { CliError, print } from "../intelligence/shared.ts";
+import { gradcheck, trainTrace } from "./gradcheck.ts";
 import { predict } from "./predict.ts";
 import { rlEval } from "./rl-eval.ts";
 import { train } from "./train.ts";
@@ -8,6 +9,8 @@ const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   train,
   predict,
   "rl-eval": rlEval,
+  gradcheck,
+  "train-trace": trainTrace,
 };
 
 export const ML_USAGE = [
@@ -16,6 +19,8 @@ export const ML_USAGE = [
   "ams rl-eval [--split validation|test|confirm] [--tasks n] [--model a.json,b.json] [--margins m1,m2] [--oracle json|list] [--tuned-heuristic split:merge,…] [--per-task] [--out file]",
   "ams experiment t4.3 --controller heuristic|rl [--model file]   ·   ams experiment depth-sweep [--model report.json]",
   "ams scaling <scenario> --mode dynamic-ml [--cost-model ml|heuristic|file]",
+  "ams gradcheck [--seed n] [--h step] [--margin m] [--batch n] [--floor f] [--summary]",
+  "ams train-trace [--seed n] [--epochs n] [--hidden 16,16] [--activation tanh|relu|silu|identity] [--loss mse|huber] [--lr x] [--rows n]",
 ];
 
 export function isMlCommand(name: string | undefined): boolean {
