@@ -13,6 +13,7 @@
 import { runP3 } from "../solvers/p3.ts";
 import { decodeF64, encodeF64 } from "./codec.ts";
 import { DEFAULT_FIT, type TeacherConfig } from "./dagger.ts";
+import { actorLossAndGrad, classifierLossAndGrad, criticLossAndGrad } from "./losses.ts";
 import {
   type AdamConfig,
   type AdamState,
@@ -29,7 +30,6 @@ import {
   POLICY_FEATURE_VERSION,
   POLICY_FEATURES,
   PPOPolicyController,
-  softmax3,
 } from "./policy.ts";
 import {
   computeReference,
@@ -316,6 +316,9 @@ export const nets = (s: PpoState): { actor: Mlp; critic: Mlp } => ({
 
 // ───────────────────────────── warm start (behaviour cloning) ─────────────────────────────
 
+/** Label smoothing of the behaviour-cloning start: the heuristic's action gets target 1 − 0.2. */
+export const BC_SMOOTHING = 0.2;
+
 /** Fits the actor to the heuristic controller's actions (cross-entropy). Returns the final accuracy. */
 export function warmStart(state: PpoState): number {
   const cfg = state.config;
@@ -340,8 +343,7 @@ export function warmStart(state: PpoState): number {
   const grads = new Float64Array(actor.params.length);
   const adam = newAdam(actor.params.length);
   const adamCfg: AdamConfig = { ...DEFAULT_ADAM, lr: 3e-3 };
-  const p = new Float64Array(3);
-  const smoothing = 0.2;
+  const labels = new Uint8Array(bs);
   // Balanced loss: weight classes by inverse frequency so rare refine/coarsen decisions matter.
   const counts = [0, 0, 0];
   for (const a of acts) counts[a] = (counts[a] as number) + 1;
@@ -354,20 +356,11 @@ export function warmStart(state: PpoState): number {
       for (let b = 0; b < bs; b++) {
         const r = perm[i + b] as number;
         xb.set(x.subarray(r * POLICY_FEATURES, (r + 1) * POLICY_FEATURES), b * POLICY_FEATURES);
+        labels[b] = acts[r] as number;
       }
       const out = actor.forwardWs(ws, xb, bs);
-      for (let b = 0; b < bs; b++) {
-        const a = acts[perm[i + b] as number] as number;
-        softmax3(out, b * 3, p);
-        let best = 0;
-        for (let k = 1; k < 3; k++) if ((p[k] as number) > (p[best] as number)) best = k;
-        if (best === a) correct++;
-        for (let k = 0; k < 3; k++) {
-          // Label smoothing keeps the cloned policy stochastic, so PPO can still explore.
-          const target = k === a ? 1 - smoothing : smoothing / 2;
-          d[b * 3 + k] = (((p[k] as number) - target) * (w[a] as number)) / bs;
-        }
-      }
+      // Label smoothing keeps the cloned policy stochastic, so PPO can still explore.
+      correct += classifierLossAndGrad(out, labels, w, BC_SMOOTHING, bs, d).correct;
       grads.fill(0);
       actor.backward(ws, d, bs, grads);
       clipGradNorm(grads, 5);
@@ -476,13 +469,16 @@ export function ppoUpdate(
   const wsA = actor.createWorkspace(bs);
   const wsC = critic.createWorkspace(bs);
   const wsR = refNet ? refNet.createWorkspace(bs) : null;
-  const q = new Float64Array(3);
   const xb = new Float64Array(bs * POLICY_FEATURES);
+  const actB = new Uint8Array(bs);
+  const logpB = new Float64Array(bs);
+  const advB = new Float64Array(bs);
+  const targetB = new Float64Array(bs);
   const dA = new Float64Array(bs * 3);
   const dC = new Float64Array(bs);
   const gA = new Float64Array(actor.params.length);
   const gC = new Float64Array(critic.params.length);
-  const p = new Float64Array(3);
+  const coefs = { clip: cfg.clip, entropyCoef: cfg.entropyCoef, klCoef: cfg.klCoef };
   let sumPolicy = 0;
   let sumValue = 0;
   let sumEntropy = 0;
@@ -500,87 +496,35 @@ export function ppoUpdate(
         for (let j = 0; j < POLICY_FEATURES; j++) {
           xb[b * POLICY_FEATURES + j] = batch.features[r * POLICY_FEATURES + j] as number;
         }
+        actB[b] = batch.actions[r] as number;
+        logpB[b] = batch.logp[r] as number;
+        advB[b] = ((batch.adv[r] as number) - mean) / advStd;
+        targetB[b] = ((batch.ret[r] as number) - vn.mean) / vn.std;
       }
       // Critic.
       const v = critic.forwardWs(wsC, xb, bs);
-      let vLoss = 0;
-      for (let b = 0; b < bs; b++) {
-        const r = perm[i + b] as number;
-        const target = ((batch.ret[r] as number) - vn.mean) / vn.std;
-        const e = (v[b] as number) - target;
-        vLoss += 0.5 * e * e;
-        dC[b] = Math.max(-1, Math.min(1, e)) / bs;
-      }
+      const vLoss = criticLossAndGrad(v, targetB, bs, dC);
       gC.fill(0);
       critic.backward(wsC, dC, bs, gC);
       clipGradNorm(gC, cfg.maxGradNorm);
       adamStep(critic.params, gC, state.adamCritic, cfg.criticAdam);
       sumValue += vLoss / bs;
 
-      // Actor.
+      // Actor (in the critic-only warm-up the terms are only logged).
       const out = actor.forwardWs(wsA, xb, bs);
       const outRef = refNet && wsR ? refNet.forwardWs(wsR, xb, bs) : null;
-      let pLoss = 0;
-      let ent = 0;
-      let kl = 0;
-      let klRef = 0;
-      let clipped = 0;
-      for (let b = 0; b < bs; b++) {
-        const r = perm[i + b] as number;
-        const a = batch.actions[r] as number;
-        const advN = ((batch.adv[r] as number) - mean) / advStd;
-        softmax3(out, b * 3, p);
-        const logp = Math.log(Math.max(p[a] as number, 1e-12));
-        const ratio = Math.exp(logp - (batch.logp[r] as number));
-        const lo = 1 - cfg.clip;
-        const hi = 1 + cfg.clip;
-        const surr1 = ratio * advN;
-        const surr2 = Math.max(lo, Math.min(hi, ratio)) * advN;
-        pLoss += -Math.min(surr1, surr2);
-        kl += (batch.logp[r] as number) - logp;
-        const active = !((advN > 0 && ratio > hi) || (advN < 0 && ratio < lo));
-        if (!active) clipped++;
-        let h = 0;
-        for (let k = 0; k < 3; k++)
-          h -= (p[k] as number) * Math.log(Math.max(p[k] as number, 1e-12));
-        ent += h;
-        // KL(π ‖ π_ref) of this state and its gradient w.r.t. the logits: p_k (log p_k − log q_k − KL).
-        let klState = 0;
-        if (outRef) {
-          softmax3(outRef, b * 3, q);
-          for (let k = 0; k < 3; k++) {
-            klState +=
-              (p[k] as number) *
-              (Math.log(Math.max(p[k] as number, 1e-12)) -
-                Math.log(Math.max(q[k] as number, 1e-12)));
-          }
-          klRef += klState;
-        }
-        for (let k = 0; k < 3; k++) {
-          const pk = p[k] as number;
-          const dlogp = (k === a ? 1 : 0) - pk;
-          let g = active ? -advN * ratio * dlogp : 0;
-          g += cfg.entropyCoef * pk * (Math.log(Math.max(pk, 1e-12)) + h);
-          if (outRef) {
-            g +=
-              cfg.klCoef *
-              pk *
-              (Math.log(Math.max(pk, 1e-12)) - Math.log(Math.max(q[k] as number, 1e-12)) - klState);
-          }
-          dA[b * 3 + k] = criticOnly ? 0 : g / bs;
-        }
-      }
+      const t = actorLossAndGrad(coefs, out, outRef, actB, logpB, advB, bs, dA);
       if (!criticOnly) {
         gA.fill(0);
         actor.backward(wsA, dA, bs, gA);
         clipGradNorm(gA, cfg.maxGradNorm);
         adamStep(actor.params, gA, state.adamActor, actorAdam);
       }
-      sumKlRef += klRef / bs;
-      sumPolicy += pLoss / bs;
-      sumEntropy += ent / bs;
-      sumKl += kl / bs;
-      sumClip += clipped / bs;
+      sumKlRef += t.klRef / bs;
+      sumPolicy += t.surrogate / bs;
+      sumEntropy += t.entropy / bs;
+      sumKl += t.approxKl / bs;
+      sumClip += t.clipped / bs;
       count++;
     }
   }

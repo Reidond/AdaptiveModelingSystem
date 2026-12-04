@@ -11,5 +11,8 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 180_000,
     fileParallelism: false,
+    // TensorFlow.js (test-only reference for the MLP trainer, gradcheck.int.test.ts): its gradients
+    // are registered by ESM sources with extensionless imports, which only Vite can load.
+    server: { deps: { inline: [/@tensorflow\//] } },
   },
 });

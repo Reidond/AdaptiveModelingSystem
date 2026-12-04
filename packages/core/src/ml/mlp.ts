@@ -26,6 +26,30 @@ export function paramCount(sizes: readonly number[]): number {
   return n;
 }
 
+/** One named parameter tensor inside the flat `params` vector (`W1`, `b1`, `W2`, …). */
+export interface ParamTensor {
+  name: string;
+  offset: number;
+  size: number;
+  /** `[in, out]` for a weight matrix (row-major), `[out]` for a bias. */
+  shape: number[];
+}
+
+/** The parameter tensors of an architecture in `params` order: W₁, b₁, W₂, b₂, … */
+export function paramLayout(sizes: readonly number[]): ParamTensor[] {
+  const out: ParamTensor[] = [];
+  let off = 0;
+  for (let l = 0; l + 1 < sizes.length; l++) {
+    const nin = sizes[l] as number;
+    const nout = sizes[l + 1] as number;
+    out.push({ name: `W${l + 1}`, offset: off, size: nin * nout, shape: [nin, nout] });
+    off += nin * nout;
+    out.push({ name: `b${l + 1}`, offset: off, size: nout, shape: [nout] });
+    off += nout;
+  }
+  return out;
+}
+
 /** Multiply–accumulate operations of one forward pass. */
 export function forwardMacs(sizes: readonly number[]): number {
   let n = 0;

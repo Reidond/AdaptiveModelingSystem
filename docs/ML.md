@@ -10,6 +10,8 @@ Workers AI.
 |---|---|
 | MLP (forward/backward), Adam, MSE/Huber, early stopping, chunked trainer | `packages/core/src/ml/mlp.ts`, `mlp-trainer.ts` |
 | PPO actor-critic (KL-regularised), GAE, rollouts in the production P3 solver, BC warm start | `ppo.ts`, `ppo-env.ts`, `policy.ts` |
+| Policy losses and their output gradients (PPO actor and critic, BC / DAgger cross-entropy) | `losses.ts` |
+| Gradient check, pinned training trace for a reference-library replay (M3g) | `gradcheck.ts`, `trace.ts` |
 | Held-out P3 evaluation harness (splits, scores, paired 95 % CIs) | `rl-eval.ts` |
 | Privileged oracle teacher, DAgger distillation | `oracle.ts`, `dagger.ts` |
 | PPO training recipe as resumable stages (checkpoint selection, residual margin, held-out report) | `ppo-train.ts` |
@@ -17,7 +19,7 @@ Workers AI.
 | Model file `ams-model` v1 (float32 base64, preprocessing inside) | `model.ts` |
 | Inference: `MLPredictorModel`, `PPOPolicyController`, `MLCostModel` | `predictor.ts`, `policy.ts`, `cost.ts` |
 | Bundled smoke models (< 100 KB each) | `packages/core/src/ml/bundled/*.json` |
-| CLI | `ams train`, `ams predict`, `ams rl-eval`, `ams experiment t4.3 --controller rl`, `ams experiment depth-sweep`, `ams scaling … --cost-model` |
+| CLI | `ams train`, `ams predict`, `ams rl-eval`, `ams experiment t4.3 --controller rl`, `ams experiment depth-sweep`, `ams scaling … --cost-model`, `ams gradcheck`, `ams train-trace` |
 | Training Workflow, registry, API | `apps/web/worker/training/*`, `apps/web/worker/routes/models.ts` |
 
 ## Models in the run path (M3a ↔ M3b)
@@ -337,3 +339,68 @@ curl -s $U/api/models/<id>           # metrics.heldOut*, metrics.beatsHeuristic;
 ```
 
 Activate (`POST $U/api/models/<id>/activate`) — the server refuses with 409 unless `metrics.beatsHeuristic == 1`, i.e. the 95 % CI of the paired reward difference on the untouched 48-task **confirm** split (seeds 300 001–300 048) lies above 0 (`metrics.confirmDeltaCiLo > 0`; the test split is reported next to it as `heldOut*`). Otherwise keep the heuristic (the model stays registered as `ready`; `{"force": true}` overrides, for experiments only). Cross-check with `ams rl-eval --split confirm --model <policy>.json` on the model JSON (`GET /api/models/<id>` for the card; the model file is the R2 blob `models/rl-policy/<version>.json`). Expect `confirmDeltaReward ≈ +0.0026` and `heldOutDeltaReward ≈ +0.0023` (CI ≈ ±0.0003). Look at the Workflow's per-step CPU in the first production run (see "Cost").
+
+## M3g — gradient and reference checks of the TS trainer
+
+The trainer is hand-written (no autodiff library), so two independent checks back it. Both run through the CLI
+and are asserted by `tests/gradcheck.int.test.ts`.
+
+### Gradient check (`ams gradcheck`, `ml/gradcheck.ts`)
+
+The analytic gradient — `Mlp.backward` fed with the output gradient of a training loss — is compared with central
+finite differences of the *same* forward code on seeded random networks and data, for every parameter, in float64.
+The loss functions are the ones the trainers call: `lossAndGrad` (MSE, Huber) of the MLP trainer, and
+`actorLossAndGrad`, `criticLossAndGrad`, `classifierLossAndGrad` (`losses.ts`), extracted from `ppo.ts` and
+`dagger.ts` for this purpose (same arithmetic: a PPO smoke training gives bit-identical weights before and after the
+extraction).
+
+| Group | Checks | What |
+|---|---|---|
+| MLP regressors | 26 | MSE and Huber (δ = 1) × tanh, relu, silu, identity × 1, 3, 5 hidden layers, plus the linear model (13 → 3) |
+| PPO actor | 4 | clipped surrogate (ε = 0.2), entropy bonus, KL(π ‖ π_ref) — each alone, then together with the `defaultPpoConfig` coefficients (0.001, 1); production shape 16 → 32 → 32 → 3 |
+| PPO critic | 1 | Huber (δ = 1) value loss, 16 → 32 → 32 → 1 |
+| Policy classifier | 2 | class-weighted, label-smoothed cross-entropy of the DAgger fit (smoothing 0.1, weights^0.5) and the BC start (0.2, balanced) |
+
+* **Method.** 4-point central stencil `[8(f(θ+h) − f(θ−h)) − (f(θ+2h) − f(θ−2h))] / 12h`, h = 10⁻³. The objectives
+  have kinks (ReLU at 0, Huber at |e| = δ, the clip at r = 1 ± ε): inputs and targets are resampled until each kink is
+  ≥ 0.05 from the base point, and every perturbed evaluation is compared with the base point's branch pattern
+  (`kinkCrossings`, must be 0). Both sides of every kink are exercised (e.g. 10–15 of 32 PPO samples clipped, Huber
+  quadratic and linear elements in every Huber check).
+* **Metric.** Per parameter tensor (W₁, b₁, …): max_i |g_i − ĝ_i| / max(|g_i|, |ĝ_i|, 10⁻⁴·max_j |ĝ_j|) — relative,
+  except for entries 10⁴× below the check's largest gradient, which are judged by absolute error. Tolerance 10⁻⁶.
+* **Result (seed 1, 37 903 parameters).** Worst error 4.5·10⁻⁸ (`classifier/dagger`), median over the checks 4.9·10⁻⁹;
+  per group: MLP 2.5·10⁻⁸, PPO actor 1.6·10⁻⁸, critic 8.7·10⁻⁹. Seeds 1–8: worst ≤ 4.5·10⁻⁸. ≈ 5 s on one core.
+* **Controls.** A backward pass with the silu derivative on a tanh network gives an error of 2.0, a correct gradient
+  scaled by 1 + 10⁻⁵ gives 1.0·10⁻⁵: both fail the check, so it sees errors ten times smaller than its tolerance.
+
+### Reference library: TensorFlow.js (`ams train-trace`, `ml/trace.ts`)
+
+`ams train-trace` runs the production MLP trainer (`createMlpTrainer` + `trainMlpChunk`) on a fixed regression problem
+(4 → 16 → 16 → 2, 205 training and 51 validation rows, standardised) with everything pinned down: full-batch Adam
+(lr 3·10⁻³, so the shuffling order does not matter), no early stop or learning-rate halving, initial weights rounded to
+float32. The test replays it in TensorFlow.js 4.22 (`@tensorflow/tfjs-core` + cpu backend, a devDependency of the tests
+only; its autodiff and `tf.train.adam`, `tf.losses.huberLoss` / `meanSquaredError`) from the same weights and compares
+the per-epoch losses over 300 epochs:
+
+| Activation + loss | Max relative difference, train / validation curve | Final weights (max \|Δw\| / max \|w\|) | Same with lr × 1.1 (control) |
+|---|---|---|---|
+| tanh + Huber | 1.5·10⁻⁵ / 1.5·10⁻⁵ | 4.3·10⁻⁶ | 0.19 |
+| relu + MSE | 4.3·10⁻⁵ / 8.6·10⁻⁴ | 3.7·10⁻⁴ | 0.14 |
+| silu + Huber | 1.8·10⁻⁵ / 1.4·10⁻⁵ | 3.6·10⁻⁶ | 0.22 |
+
+TensorFlow.js computes in float32, so agreement to ≈ 10⁻⁵ is the limit; with ReLU a few units sit close enough to the
+kink that float32 rounding switches them, and the paths drift a little more. The asserted tolerances are 10⁻⁴ (smooth)
+and 5·10⁻³ (ReLU); a 10 % different learning rate moves the curves by 0.14–0.22, ≥ 28× the loosest tolerance.
+
+### Findings
+
+No gradient bug. One inconsistency, fixed: the PPO critic has always minimised a **Huber (δ = 1)** loss of the
+normalised value error (its gradient is clipped to ±1), but the logged `valueLoss` curve was ½e². The curve now logs the
+Huber objective (`criticLossAndGrad`). Training is unchanged — weights, rewards and every other curve of a PPO training
+are bit-identical — only `valueLoss` reads lower where |e| > 1 (PPO smoke, seed 1, iteration 2: 1.28 before, 0.20 now).
+Model files trained before this change keep the ½e² curve; nothing compares the two.
+
+```bash
+ams gradcheck --summary                    # exit 1 if a check fails or a control goes unseen; --seed, --h, --margin, --batch, --floor
+ams train-trace --activation relu --loss mse --epochs 300 > trace.json
+```

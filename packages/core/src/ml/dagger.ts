@@ -11,9 +11,10 @@
 import type { CellAction, DxController, MeshState } from "../solvers/controller.ts";
 import { runP3 } from "../solvers/p3.ts";
 import { decodeF32, encodeF32 } from "./codec.ts";
+import { classifierLossAndGrad } from "./losses.ts";
 import { type AdamConfig, adamStep, clipGradNorm, DEFAULT_ADAM, type Mlp, newAdam } from "./mlp.ts";
 import { type OracleConfig, OracleDxController, resolveOracle } from "./oracle.ts";
-import { POLICY_ACTIONS, POLICY_FEATURES, policyFeatures, softmax3 } from "./policy.ts";
+import { POLICY_ACTIONS, POLICY_FEATURES, policyFeatures } from "./policy.ts";
 import { computeReference, type EnvConfig, type P3Task, sampleTask, taskSpec } from "./ppo-env.ts";
 import { Rng } from "./rng.ts";
 
@@ -185,7 +186,7 @@ export function fitClassifier(
   const d = new Float64Array(bs * 3);
   const grads = new Float64Array(actor.params.length);
   const adam = newAdam(actor.params.length);
-  const p = new Float64Array(3);
+  const labelB = new Uint8Array(bs);
   const counts = [0, 0, 0];
   for (let i = 0; i < n; i++)
     counts[labels[i] as number] = (counts[labels[i] as number] as number) + 1;
@@ -204,20 +205,11 @@ export function fitClassifier(
         for (let f = 0; f < POLICY_FEATURES; f++) {
           xb[b * POLICY_FEATURES + f] = features[r * POLICY_FEATURES + f] as number;
         }
+        labelB[b] = labels[r] as number;
       }
       const out = actor.forwardWs(ws, xb, bs);
-      for (let b = 0; b < bs; b++) {
-        const a = labels[perm[i + b] as number] as number;
-        softmax3(out, b * 3, p);
-        let best = 0;
-        for (let k = 1; k < 3; k++) if ((p[k] as number) > (p[best] as number)) best = k;
-        if (best === a) correct++;
-        seen++;
-        for (let k = 0; k < 3; k++) {
-          const target = k === a ? 1 - fit.smoothing : fit.smoothing / 2;
-          d[b * 3 + k] = (((p[k] as number) - target) * (w[a] as number)) / bs;
-        }
-      }
+      correct += classifierLossAndGrad(out, labelB, w, fit.smoothing, bs, d).correct;
+      seen += bs;
       grads.fill(0);
       actor.backward(ws, d, bs, grads);
       clipGradNorm(grads, 5);
