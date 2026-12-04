@@ -85,7 +85,7 @@ export function DebugRun() {
     <>
       <PageHeading title={t("debug.title")} lead={t("debug.lead")} />
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title={t("debug.spec")}>
+        <Card title={t("debug.setup")}>
           <FieldGrid columns={2}>
             <TextAreaField
               className="sm:col-span-2"
@@ -107,6 +107,7 @@ export function DebugRun() {
               ]}
             />
             <Segmented<"real" | "demo">
+              className="sm:col-span-2"
               label={t("debug.solver")}
               testId="debug-solver"
               value={solver}

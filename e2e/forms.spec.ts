@@ -176,7 +176,10 @@ test("knowledge base filters and the debug form use the same fields", async ({ p
 
   await page.goto("/debug/run");
   await expect(page.getByTestId("debug-execution")).toBeVisible();
-  const rows = (await fieldRows(page)).filter((r) => r.fields.length > 1);
-  expect(rows.length).toBeGreaterThan(0);
-  expectAligned(rows, "debug run");
+  expectAligned(await fieldRows(page), "debug run");
+  // No segmented control is cut off by its column (each fits its options without scrolling).
+  for (const id of ["debug-execution", "debug-solver"]) {
+    const clipped = await page.getByTestId(id).evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(clipped, `${id} is cut off`).toBeLessThanOrEqual(0);
+  }
 });
