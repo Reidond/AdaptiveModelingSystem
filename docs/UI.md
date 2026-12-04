@@ -99,6 +99,20 @@ and transitions are suppressed during a theme flip so it snaps instead of smeari
 render does not animate. Tabs have a sliding underline (the SDK's `--active-tab-*` variables). Hit areas ≥ 32–36 px
 (the info "?" has an enlarged target). Tabular figures everywhere numbers line up.
 
+## Forms (M5f)
+
+Every field — text, number, interval, list, select, slider, switch, segmented control, text area — has one anatomy in
+`src/ui/Inputs.tsx`: a label row (13 px, medium), a control row (single-line controls 36 px high, values left-aligned,
+the same border, radius and focus ring) and a message row (hint and/or error, 12 px). Fields sit in a `FieldGrid`,
+whose children are CSS-subgrid rows, so the controls of one row of fields share their top edge however the labels
+wrap and whichever field has a hint; groups, lists and notes in a grid span its full width. Number inputs keep the
+− / + steppers at the right edge. An interval [a, b] is one field with one label and both ends inside one control.
+Numbers follow the UI language (`uk-UA` decimal comma, `en-US` point): number inputs re-format on a language switch,
+and number lists are written `0,01; 0,05` in Ukrainian and `0.01, 0.05` in English (`src/lib/numberList.ts`; ", " still
+separates items in Ukrainian, an item mixing "," and "." is rejected). Nested parameter groups and item lists use one
+section heading (13 px semibold over a divider); "show more" toggles keep the accent link style. `e2e/forms.spec.ts`
+checks the alignment on P1–P6 in both languages and on a phone.
+
 ## Tests
 
 Black-box only. `e2e/runs.spec.ts` (journeys: dashboard, demo run, new-task preview and candidates, start in edge and in
