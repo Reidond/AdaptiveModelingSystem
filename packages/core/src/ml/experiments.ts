@@ -48,18 +48,22 @@ export function depthSweepExperiment(
     tables: [
       {
         id: "depth-sweep",
-        title: { uk: "Глибина MLP 1–10 прихованих шарів", en: "MLP depth, 1–10 hidden layers" },
+        title: { uk: "Глибина MLP: 1–10 прихованих шарів", en: "MLP depth, 1–10 hidden layers" },
         columns: [
           col("hiddenLayers", "Прихованих шарів", "Hidden layers"),
           col("params", "Параметрів", "Parameters"),
           col("epochs", "Епох", "Epochs"),
-          col("testLoss", "Втрата (test, норм.)", "Test loss (normalised)"),
+          col(
+            "testLoss",
+            "Функція втрат на тестовій вибірці (нормована)",
+            "Test loss (normalised)",
+          ),
           col("rmseTimeLog10", "RMSE log₁₀ часу", "RMSE log₁₀ time"),
           col("rmseErrorLog10", "RMSE log₁₀ похибки", "RMSE log₁₀ error"),
           col("rmseNodesLog10", "RMSE log₁₀ вузлів", "RMSE log₁₀ nodes"),
           col(
             "relErrTimePercent",
-            "Сер. відн. похибка часу, %",
+            "Середня відносна похибка часу, %",
             "Mean rel. error of time, %",
             "computed",
             "%",
@@ -69,7 +73,7 @@ export function depthSweepExperiment(
           col("trainMs", "Час навчання, мс", "Training time, ms", "computed", "ms"),
           col(
             "reportedInThesis",
-            "Значення з дисертації",
+            "Наведено в дисертації (довідково)",
             "Reported in thesis (reference only)",
             "thesis",
           ),

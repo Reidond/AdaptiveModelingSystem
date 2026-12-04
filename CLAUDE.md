@@ -27,7 +27,7 @@ Bring generated files back (e.g. `pnpm-lock.yaml`) with `boat scp`. No exception
   may appear only as a labelled "reported in thesis" reference.
 - Deviations from the thesis go to `docs/DEVIATIONS.md` (one bullet each, with reason).
 - UI strings: Ukrainian default, English secondary, via the i18n dictionary — no hardcoded
-  user-facing strings in components.
+  user-facing strings in components. Ukrainian text follows `docs/GLOSSARY.md` (terms and style).
 
 ## Testing — black-box integration tests ONLY
 - **Unit tests are not allowed.** No test may import internal modules/functions to call them

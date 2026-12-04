@@ -64,7 +64,7 @@ test("the Cloudflare mapping table lists the thesis components and their impleme
   const rows = page.getByTestId("mapping-row");
   await expect(rows).toHaveCount(8);
   const table = page.getByTestId("mapping-table");
-  await expect(table.getByRole("columnheader")).toHaveText(["Компонент тези", "Реалізація"]);
+  await expect(table.getByRole("columnheader")).toHaveText(["Компонент дисертації", "Реалізація"]);
   await expect(rows.filter({ hasText: "L_UI (Streamlit)" })).toContainText("React SPA");
   await expect(rows.filter({ hasText: "L_Storage (SQLite)" })).toContainText("D1");
   await expect(rows.filter({ hasText: "L_Storage (SQLite)" })).toContainText("R2");

@@ -255,7 +255,7 @@ test.describe("run page", () => {
       "data-state",
       "edge-roundtrip",
     );
-    await expect(results).toContainText(/Робота/);
+    await expect(results).toContainText(/Обсяг роботи/);
     await expect(page.getByTestId("chart-error-time")).toContainText("Похибка та час");
   });
 

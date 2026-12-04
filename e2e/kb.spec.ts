@@ -163,7 +163,7 @@ test("the record page shows X, C(X), S, Z, E, provenance and links to its run", 
 
   // X: raw features and the normalized vector (8 components)
   const x = page.getByTestId("record-x");
-  await expect(x).toContainText("N — розмір дискретизації");
+  await expect(x).toContainText("N — розмірність дискретної моделі");
   await expect(page.getByTestId("record-vector").locator("dt")).toHaveCount(8);
 
   // C(X): value, gauge with the default thresholds, tier

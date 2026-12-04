@@ -17,7 +17,7 @@ export const DECOMPOSITION_LEVELS: readonly {
 }[] = [
   { id: "L1", name: { uk: "Фізичний рівень", en: "Physical level" } },
   { id: "L2", name: { uk: "Математична модель", en: "Mathematical model" } },
-  { id: "L3", name: { uk: "Числовий метод", en: "Numerical method" } },
+  { id: "L3", name: { uk: "Чисельний метод", en: "Numerical method" } },
   { id: "L4", name: { uk: "Просторова декомпозиція", en: "Spatial decomposition" } },
   { id: "L5", name: { uk: "Ресурсний рівень", en: "Resource level" } },
 ];

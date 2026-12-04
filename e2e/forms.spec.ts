@@ -92,10 +92,14 @@ test("new task: an interval is one field with one label", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await useLang(page, "uk");
   await page.goto("/new?problem=P1");
-  const domain = page.getByRole("group", { name: "Область" });
+  const domain = page.getByRole("group", { name: "Область моделювання" });
   await expect(domain).toBeVisible();
-  await expect(domain.getByTestId("param-domain-0")).toHaveAccessibleName("Область, від");
-  await expect(domain.getByTestId("param-domain-1")).toHaveAccessibleName("Область, до");
+  await expect(domain.getByTestId("param-domain-0")).toHaveAccessibleName(
+    "Область моделювання, від",
+  );
+  await expect(domain.getByTestId("param-domain-1")).toHaveAccessibleName(
+    "Область моделювання, до",
+  );
   // It sits in the same row as the field next to it (D), controls at the same height.
   const [a, b] = await Promise.all([
     page.getByTestId("param-D").boundingBox(),

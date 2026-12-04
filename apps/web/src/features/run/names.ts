@@ -18,7 +18,7 @@ export function resourceName(t: Translate, id: string): string {
   }
 }
 
-/** “CPU краю ×4 + CPU браузера ×8”. */
+/** “CPU Cloudflare Worker ×4 + CPU браузера ×8”. */
 export function resourcesLabel(t: Translate, resources: { id: string; units: number }[]): string {
   return resources.map((r) => `${resourceName(t, r.id)} ×${r.units}`).join(" + ");
 }
