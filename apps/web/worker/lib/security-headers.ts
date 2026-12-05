@@ -2,8 +2,13 @@
  * Security headers for every response of the Worker: the API (`/api/*`) and the SPA (static assets are
  * served through this Worker too — `runWorkerFirst: true` in `cloudflare.config.ts` — so one place sets them).
  *
- * The page CSP is strict: no inline script, no `eval`, no third-party origin. What the app needs:
+ * The page CSP is strict: no inline script, no `eval`, and one third-party origin (the analytics beacon). What the
+ * app needs:
  *  - `script-src 'self'` — the Vite bundle, the theme bootstrap (`/theme-init.js`) and ECharts (bundled);
+ *  - `script-src … https://static.cloudflareinsights.com` — the Cloudflare Web Analytics beacon. The zone injects its
+ *    `<script src>` into the HTML at the edge (automatic setup, docs/PRODUCTION.md); nothing in the repo or under
+ *    `cf dev` adds it. The whole host is allowed, not one path: the injected URL carries a version segment
+ *    (`/beacon.min.js/v…`). The beacon reports to `/cdn-cgi/rum` of this origin, which `connect-src 'self'` covers;
  *  - `worker-src 'self'` — the Web Worker pool and the chart/profile workers are same-origin module scripts;
  *  - `connect-src 'self'` — `fetch` and the run WebSocket (same origin; `'self'` covers `ws:`/`wss:` of the same host);
  *  - `img-src 'self' data:` — the favicon; ECharts renders SVG/canvas (canvas `toDataURL` for exports only);
@@ -17,9 +22,12 @@
  */
 import type { Context, Next } from "hono";
 
+/** Serves only Cloudflare's Web Analytics beacon script. */
+const ANALYTICS_BEACON_ORIGIN = "https://static.cloudflareinsights.com";
+
 const PAGE_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'report-sample'",
+  `script-src 'self' ${ANALYTICS_BEACON_ORIGIN} 'report-sample'`,
   "style-src 'self' 'report-sample'",
   "style-src-attr 'unsafe-inline'",
   "img-src 'self' data:",

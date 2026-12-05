@@ -12,6 +12,9 @@ interface Health {
   mode: string;
 }
 
+/** The only third-party source of the page CSP: Cloudflare's Web Analytics beacon script (docs/PRODUCTION.md). */
+const ANALYTICS_BEACON_ORIGIN = "https://static.cloudflareinsights.com";
+
 const permissions = (v: string | undefined): string[] => (v ?? "").split(",").map((s) => s.trim());
 
 /** Directive map of a CSP header: `{ "script-src": ["'self'"], … }`. */
@@ -57,14 +60,22 @@ test.describe("response headers", () => {
       expect(csp["form-action"]).toEqual(["'self'"]);
       expect(csp["worker-src"]).toEqual(["'self'"]);
       for (const directive of ["script-src", "worker-src", "connect-src", "img-src"]) {
-        expect(csp[directive]?.join(" ") ?? "", directive).not.toMatch(/\*|https?:/);
+        // No wildcard and no remote origin, except the analytics beacon — and that one only as a script.
+        const sources = (csp[directive] ?? []).filter(
+          (s) => !(directive === "script-src" && s === ANALYTICS_BEACON_ORIGIN),
+        );
+        expect(sources.join(" "), directive).not.toMatch(/\*|https?:/);
       }
       expect(csp["script-src"]).toContain("'self'");
       expect(csp["script-src"]).not.toContain("'unsafe-eval'");
       if (mode === "production") {
         // The production policy: no inline script at all (the theme bootstrap is /theme-init.js), no inline
-        // <style> element; only style *attributes* are allowed (ECharts' SVG).
-        expect(csp["script-src"]).toEqual(["'self'", "'report-sample'"]);
+        // <style> element; only style *attributes* are allowed (ECharts' SVG). The one remote script source is
+        // the Web Analytics beacon, which the Cloudflare zone injects into the document.
+        expect(csp["script-src"]).toEqual(["'self'", ANALYTICS_BEACON_ORIGIN, "'report-sample'"]);
+        expect(csp["connect-src"], "the beacon reports to /cdn-cgi/rum of this origin").toEqual([
+          "'self'",
+        ]);
         expect(csp["style-src"]).toEqual(["'self'", "'report-sample'"]);
         expect(csp["style-src-attr"]).toEqual(["'unsafe-inline'"]);
         expect(csp["style-src-elem"], "style elements fall back to style-src").toBeUndefined();
