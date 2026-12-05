@@ -49,6 +49,30 @@ run client probes `GET /api/health` and applies the same rule.
 challenge inside the window rejects the call with a `ChallengeError` and shows the localized error "reload the page
 manually" (toast + the error state of the page). If `sessionStorage` is unavailable the page never reloads by itself.
 
+## Cloudflare Web Analytics (zone setting, not in the repo)
+
+Page views, visits, referrers and Core Web Vitals of `ams.sands.red` are collected by Cloudflare Web Analytics: no
+cookies, no cross-site tracking, nothing stored by the Worker. Like the WAF rules it is a **zone** setting the owner
+makes in the dashboard: *Web Analytics → Add a site → `ams.sands.red`*, with the default **automatic setup**. The zone
+then injects the beacon into every HTML response at the edge:
+
+```html
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v…" data-cf-beacon='{"token":"…"}'></script>
+```
+
+Nothing in this repository contains the snippet or the site token, so `cf dev`, `vite preview` and CI send no beacons.
+What the repository does:
+
+* the page CSP allows the script (`script-src … https://static.cloudflareinsights.com`,
+  `apps/web/worker/lib/security-headers.ts`). The beacon posts to `https://ams.sands.red/cdn-cgi/rum`, which
+  `connect-src 'self'` already covers. Switching the site to the **manual JS snippet** would also need
+  `connect-src https://cloudflareinsights.com` and the snippet in `index.html`: keep the automatic setup;
+* the app is a SPA: the beacon follows route changes through the History API by itself, no code in the app.
+
+The edge cannot inject into a response with `Cache-Control: no-transform`; the Worker sets no such header on documents.
+Test runs against production load the beacon too (`e2e/security.spec.ts` checks that it raises no CSP violation), so
+their page views are counted.
+
 ## Running the tests against production
 
 `AMS_WAF_BYPASS` set ⇒ every request of the Playwright suite (browser contexts and the `request` fixture; traces are
