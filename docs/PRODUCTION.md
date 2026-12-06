@@ -49,29 +49,32 @@ run client probes `GET /api/health` and applies the same rule.
 challenge inside the window rejects the call with a `ChallengeError` and shows the localized error "reload the page
 manually" (toast + the error state of the page). If `sessionStorage` is unavailable the page never reloads by itself.
 
-## Cloudflare Web Analytics (zone setting, not in the repo)
+## Cloudflare Web Analytics
 
 Page views, visits, referrers and Core Web Vitals of `ams.sands.red` are collected by Cloudflare Web Analytics: no
-cookies, no cross-site tracking, nothing stored by the Worker. Like the WAF rules it is a **zone** setting the owner
-makes in the dashboard: *Web Analytics → Add a site → `ams.sands.red`*, with the default **automatic setup**. The zone
-then injects the beacon into every HTML response at the edge:
+cookies, no cross-site tracking, nothing stored by the Worker.
 
-```html
-<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v…" data-cf-beacon='{"token":"…"}'></script>
-```
+**In the Cloudflare account** (dashboard, *Web Analytics*): one site, registered for the zone `sands.red`, in the mode
+**"Enable with JS Snippet installation"**. Keep that mode. The automatic setup ("Enable") injects the beacon into the
+HTML of *every* proxied hostname of the zone, which today also means `admin.cue.sands.red`; limiting it to one
+hostname takes a Web Analytics rule, and rules need the Pro plan (the zone is on Free).
 
-Nothing in this repository contains the snippet or the site token, so `cf dev`, `vite preview` and CI send no beacons.
-What the repository does:
+**In the repository:** the site's JS snippet, added only on the production host.
 
-* the page CSP allows the script (`script-src … https://static.cloudflareinsights.com`,
-  `apps/web/worker/lib/security-headers.ts`). The beacon posts to `https://ams.sands.red/cdn-cgi/rum`, which
-  `connect-src 'self'` already covers. Switching the site to the **manual JS snippet** would also need
-  `connect-src https://cloudflareinsights.com` and the snippet in `index.html`: keep the automatic setup;
-* the app is a SPA: the beacon follows route changes through the History API by itself, no code in the app.
+* `apps/web/index.html` loads the same-origin `/analytics.js` (`apps/web/public/`) with `data-host="ams.sands.red"`
+  and `data-token` (the site token of the snippet: public, it is in the HTML of every page that is measured).
+* `/analytics.js` compares `location.hostname` with `data-host` and only then appends the snippet's tag,
+  `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"…"}'>`.
+  On any other host (`cf dev`, `vite preview`, CI) it does nothing: no request leaves for Cloudflare.
+* The page CSP allows exactly that script and the endpoint the beacon reports to
+  (`script-src … https://static.cloudflareinsights.com/beacon.min.js`, `connect-src … https://cloudflareinsights.com`;
+  `apps/web/worker/lib/security-headers.ts`). The development policy allows neither.
+* The app is a SPA: the beacon follows route changes through the History API by itself, no code in the app.
 
-The edge cannot inject into a response with `Cache-Control: no-transform`; the Worker sets no such header on documents.
-Test runs against production load the beacon too (`e2e/security.spec.ts` checks that it raises no CSP violation), so
-their page views are counted.
+To move the site to another hostname or another Web Analytics site, change `data-host` / `data-token` in `index.html`.
+Test runs against production add the beacon like any visitor (`e2e/security.spec.ts` checks that the tag is there and
+raises no CSP violation), so their page views are counted, and the browser sends `x-ams-bypass` with the beacon's
+requests to Cloudflare as with every other request.
 
 ## Running the tests against production
 
