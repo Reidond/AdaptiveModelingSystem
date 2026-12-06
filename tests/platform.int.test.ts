@@ -737,6 +737,49 @@ describe("browser subtask results have their own, larger bound", () => {
   });
 });
 
+describe("browser runs: a task published before its client attached", () => {
+  it("is not given up while that client computes it (a result after the no-client grace is accepted)", {
+    timeout: RUN_TIMEOUT,
+  }, async () => {
+    const created = await createRun(SMALL.P1?.spec, { execution: "browser", maxIterations: 2 });
+    expect(created.status).toBe(202);
+    const id = created.json.id as string;
+    // Nobody is attached when the first task is published (HTTP reads attach nothing): the coordinator would give
+    // it up after 3 s. This is the page that started the run: it loads the run first and attaches afterwards.
+    let work: Json | undefined;
+    for (let i = 0; i < 100 && !work; i++) {
+      const events = (await api("GET", `/api/runs/${id}/events`)).json.events as Json[];
+      work = events.find((e) => e.type === "browser.work");
+      if (!work) await sleep(100);
+    }
+    expect(work, "the first task was published").toBeTruthy();
+    const ticket = work.tasks[0].ticket as string;
+    const client = watchRun(id); // attaches within those 3 s and receives the task in the replay
+    try {
+      await sleep(4500); // a slow page: its answer comes after the 3 s
+      expect(
+        client.events.some((e) => e.type === "browser.work" && e.tasks[0].ticket === ticket),
+      ).toBe(true);
+      expect(
+        client.events.filter((e) => e.type === "subtask.end"),
+        "the coordinator waits for the attached client instead of computing the task itself",
+      ).toEqual([]);
+      const posted = await api("POST", `/api/runs/${id}/subtasks`, {
+        ticket,
+        ok: false,
+        error: "undeliverable",
+      });
+      expect(posted.status).toBe(200); // not 410 ticket_expired
+      expect(posted.json.accepted).toBe(true);
+    } finally {
+      // With a client attached every further task waits its full timeout for a result: stop the run here.
+      await api("POST", `/api/runs/${id}/cancel`, {});
+      client.close();
+    }
+    await waitForRun(id);
+  });
+});
+
 describe("run creation is atomic and idempotent", () => {
   it("a repeated creation (as after a lost response) neither fails nor duplicates", async (ctx) => {
     if (!dev) ctx.skip(); // the replay hook exists only under `cf dev`
