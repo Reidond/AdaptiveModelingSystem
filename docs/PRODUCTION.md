@@ -66,15 +66,20 @@ hostname takes a Web Analytics rule, and rules need the Pro plan (the zone is on
 * `/analytics.js` compares `location.hostname` with `data-host` and only then appends the snippet's tag,
   `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"…"}'>`.
   On any other host (`cf dev`, `vite preview`, CI) it does nothing: no request leaves for Cloudflare.
+* It also does nothing in a browser driven by automation (`navigator.webdriver`), on any host: such a browser is
+  not a visitor.
 * The page CSP allows exactly that script and the endpoint the beacon reports to
   (`script-src … https://static.cloudflareinsights.com/beacon.min.js`, `connect-src … https://cloudflareinsights.com`;
   `apps/web/worker/lib/security-headers.ts`). The development policy allows neither.
 * The app is a SPA: the beacon follows route changes through the History API by itself, no code in the app.
 
 To move the site to another hostname or another Web Analytics site, change `data-host` / `data-token` in `index.html`.
-Test runs against production add the beacon like any visitor (`e2e/security.spec.ts` checks that the tag is there and
-raises no CSP violation), so their page views are counted, and the browser sends `x-ams-bypass` with the beacon's
-requests to Cloudflare as with every other request.
+Test runs against production are not measured: Playwright's browser reports `navigator.webdriver`, so the loader adds
+no beacon. It could not load there anyway: that browser sends `x-ams-bypass` with every request (see below), the
+beacon is a cross-origin module script, and its CORS preflight refuses the extra header, which the specs would see as
+console errors. `e2e/security.spec.ts` checks both sides: no tag and no request to Cloudflare in the automated browser,
+and, with `navigator.webdriver` reported as `false` and Cloudflare's hosts answered by the test itself, the tag and
+the request for the beacon script on the production host only.
 
 ## Running the tests against production
 

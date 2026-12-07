@@ -126,11 +126,45 @@ test.describe("response headers", () => {
 });
 
 test.describe("web analytics", () => {
-  test("the beacon is added on the production host only", async ({ page }) => {
+  /**
+   * The page's requests to Cloudflare's Web Analytics hosts. They are answered here with an empty script, so no
+   * test reports a page view and nothing leaves for Cloudflare.
+   */
+  async function watchAnalytics(page: Page): Promise<string[]> {
     const remote: string[] = [];
-    page.on("request", (r) => {
-      if (new URL(r.url()).hostname.endsWith("cloudflareinsights.com")) remote.push(r.url());
+    await page.route(
+      (url) => url.hostname.endsWith("cloudflareinsights.com"),
+      (route) => {
+        remote.push(route.request().url());
+        return route.fulfill({
+          status: 200,
+          contentType: "text/javascript",
+          headers: { "access-control-allow-origin": "*" },
+          body: "",
+        });
+      },
+    );
+    return remote;
+  }
+
+  test("an automated browser is not measured, on any host", async ({ page }) => {
+    const remote = await watchAnalytics(page);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator('script[src="/analytics.js"]')).toHaveCount(1);
+
+    // Playwright's browser reports `navigator.webdriver`: no tag and not one request to Cloudflare.
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("script[data-cf-beacon]")).toHaveCount(0);
+    expect(remote).toEqual([]);
+  });
+
+  test("a visitor's browser gets the beacon on the production host only", async ({ page }) => {
+    // What a browser nobody drives reports.
+    await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false });
     });
+    const remote = await watchAnalytics(page);
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
@@ -147,6 +181,8 @@ test.describe("web analytics", () => {
       await expect(beacon).toHaveCount(1);
       await expect(beacon).toHaveAttribute("src", ANALYTICS_BEACON_SCRIPT);
       expect(JSON.parse((await beacon.getAttribute("data-cf-beacon")) ?? "{}")).toEqual({ token });
+      // The page CSP lets the script through: the browser asks for it.
+      await expect.poll(() => remote).toEqual([ANALYTICS_BEACON_SCRIPT]);
     } else {
       // Any other host (the dev server, `vite preview`, CI): no tag and not one request to Cloudflare.
       await page.waitForLoadState("networkidle");
