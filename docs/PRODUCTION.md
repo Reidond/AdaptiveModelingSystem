@@ -49,6 +49,33 @@ run client probes `GET /api/health` and applies the same rule.
 challenge inside the window rejects the call with a `ChallengeError` and shows the localized error "reload the page
 manually" (toast + the error state of the page). If `sessionStorage` is unavailable the page never reloads by itself.
 
+## Cloudflare Web Analytics
+
+Page views, visits, referrers and Core Web Vitals of `ams.sands.red` are collected by Cloudflare Web Analytics: no
+cookies, no cross-site tracking, nothing stored by the Worker.
+
+**In the Cloudflare account** (dashboard, *Web Analytics*): one site, registered for the zone `sands.red`, in the mode
+**"Enable with JS Snippet installation"**. Keep that mode. The automatic setup ("Enable") injects the beacon into the
+HTML of *every* proxied hostname of the zone, which today also means `admin.cue.sands.red`; limiting it to one
+hostname takes a Web Analytics rule, and rules need the Pro plan (the zone is on Free).
+
+**In the repository:** the site's JS snippet, added only on the production host.
+
+* `apps/web/index.html` loads the same-origin `/analytics.js` (`apps/web/public/`) with `data-host="ams.sands.red"`
+  and `data-token` (the site token of the snippet: public, it is in the HTML of every page that is measured).
+* `/analytics.js` compares `location.hostname` with `data-host` and only then appends the snippet's tag,
+  `<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"…"}'>`.
+  On any other host (`cf dev`, `vite preview`, CI) it does nothing: no request leaves for Cloudflare.
+* The page CSP allows exactly that script and the endpoint the beacon reports to
+  (`script-src … https://static.cloudflareinsights.com/beacon.min.js`, `connect-src … https://cloudflareinsights.com`;
+  `apps/web/worker/lib/security-headers.ts`). The development policy allows neither.
+* The app is a SPA: the beacon follows route changes through the History API by itself, no code in the app.
+
+To move the site to another hostname or another Web Analytics site, change `data-host` / `data-token` in `index.html`.
+Test runs against production add the beacon like any visitor (`e2e/security.spec.ts` checks that the tag is there and
+raises no CSP violation), so their page views are counted, and the browser sends `x-ams-bypass` with the beacon's
+requests to Cloudflare as with every other request.
+
 ## Running the tests against production
 
 `AMS_WAF_BYPASS` set ⇒ every request of the Playwright suite (browser contexts and the `request` fixture; traces are

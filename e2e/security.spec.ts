@@ -12,6 +12,17 @@ interface Health {
   mode: string;
 }
 
+/**
+ * The only third-party sources of the page CSP: Cloudflare's Web Analytics beacon script and the origin it reports
+ * to (docs/PRODUCTION.md).
+ */
+const ANALYTICS_BEACON_SCRIPT = "https://static.cloudflareinsights.com/beacon.min.js";
+const ANALYTICS_REPORT_ORIGIN = "https://cloudflareinsights.com";
+const ANALYTICS_SOURCES: Record<string, string> = {
+  "script-src": ANALYTICS_BEACON_SCRIPT,
+  "connect-src": ANALYTICS_REPORT_ORIGIN,
+};
+
 const permissions = (v: string | undefined): string[] => (v ?? "").split(",").map((s) => s.trim());
 
 /** Directive map of a CSP header: `{ "script-src": ["'self'"], … }`. */
@@ -57,14 +68,18 @@ test.describe("response headers", () => {
       expect(csp["form-action"]).toEqual(["'self'"]);
       expect(csp["worker-src"]).toEqual(["'self'"]);
       for (const directive of ["script-src", "worker-src", "connect-src", "img-src"]) {
-        expect(csp[directive]?.join(" ") ?? "", directive).not.toMatch(/\*|https?:/);
+        // No wildcard and no remote origin, except the analytics beacon: its script and its report endpoint.
+        const sources = (csp[directive] ?? []).filter((s) => s !== ANALYTICS_SOURCES[directive]);
+        expect(sources.join(" "), directive).not.toMatch(/\*|https?:/);
       }
       expect(csp["script-src"]).toContain("'self'");
       expect(csp["script-src"]).not.toContain("'unsafe-eval'");
       if (mode === "production") {
         // The production policy: no inline script at all (the theme bootstrap is /theme-init.js), no inline
-        // <style> element; only style *attributes* are allowed (ECharts' SVG).
-        expect(csp["script-src"]).toEqual(["'self'", "'report-sample'"]);
+        // <style> element; only style *attributes* are allowed (ECharts' SVG). The one remote script is the Web
+        // Analytics beacon (this exact URL), and the page may connect to its report origin besides its own.
+        expect(csp["script-src"]).toEqual(["'self'", ANALYTICS_BEACON_SCRIPT, "'report-sample'"]);
+        expect(csp["connect-src"]).toEqual(["'self'", ANALYTICS_REPORT_ORIGIN]);
         expect(csp["style-src"]).toEqual(["'self'", "'report-sample'"]);
         expect(csp["style-src-attr"]).toEqual(["'unsafe-inline'"]);
         expect(csp["style-src-elem"], "style elements fall back to style-src").toBeUndefined();
@@ -97,10 +112,46 @@ test.describe("response headers", () => {
     expect(html, "no inline script in the document").not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
     const scripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1] as string);
     expect(scripts).toContain("/theme-init.js");
+    expect(scripts).toContain("/analytics.js");
+    expect(
+      scripts.filter((s) => !s.startsWith("/")),
+      "the document itself references no remote script",
+    ).toEqual([]);
     for (const src of scripts.filter((s) => s.startsWith("/"))) {
       const res = await request.get(src);
       expect(res.status(), src).toBe(200);
       expect(res.headers()["x-content-type-options"], src).toBe("nosniff");
+    }
+  });
+});
+
+test.describe("web analytics", () => {
+  test("the beacon is added on the production host only", async ({ page }) => {
+    const remote: string[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).hostname.endsWith("cloudflareinsights.com")) remote.push(r.url());
+    });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+    // The same-origin loader carries the configuration; the beacon tag is what it adds (or does not).
+    const loader = page.locator('script[src="/analytics.js"]');
+    await expect(loader).toHaveCount(1);
+    const host = await loader.getAttribute("data-host");
+    const token = await loader.getAttribute("data-token");
+    expect(host, "data-host").toMatch(/^[a-z0-9.-]+$/);
+    expect(token, "data-token").toMatch(/^[0-9a-f]{32}$/);
+
+    const beacon = page.locator("script[data-cf-beacon]");
+    if (new URL(page.url()).hostname === host) {
+      await expect(beacon).toHaveCount(1);
+      await expect(beacon).toHaveAttribute("src", ANALYTICS_BEACON_SCRIPT);
+      expect(JSON.parse((await beacon.getAttribute("data-cf-beacon")) ?? "{}")).toEqual({ token });
+    } else {
+      // Any other host (the dev server, `vite preview`, CI): no tag and not one request to Cloudflare.
+      await page.waitForLoadState("networkidle");
+      await expect(beacon).toHaveCount(0);
+      expect(remote).toEqual([]);
     }
   });
 });

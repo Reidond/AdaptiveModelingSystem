@@ -74,7 +74,7 @@ D1 outage on the terminal write), `debug.repeatCreate` (replays the creation) on
 |---|---|
 | `edge-cpu` | the demo (synthetic) solver's lone subtask runs inline in the coordinator; real subtasks never do (their time is only measurable around an RPC) |
 | edge "cluster" | fan-out: one RPC per real subtask — a lone one too — to `SubtaskRunner` through the `SUBTASKS` service binding of the same Worker (separate invocations; ≤ 4 in flight; not reachable from the internet); the caller times the round trip (see "Timing honesty") |
-| `browser-cpu` | Web Worker pool (`navigator.hardwareConcurrency`, ≤ 16) in `src/runtime/`; the coordinator publishes `browser.work`, validates every result (schema, problem, finite error) and re-computes every 3rd subtask on the edge (mismatch → edge result); a timeout falls back to the edge (`executedOn: "edge-fallback"`) |
+| `browser-cpu` | Web Worker pool (`navigator.hardwareConcurrency`, ≤ 16) in `src/runtime/`; the coordinator publishes `browser.work`, validates every result (schema, problem, finite error) and re-computes every 3rd subtask on the edge (mismatch → edge result); a timeout falls back to the edge (`executedOn: "edge-fallback"`). A result is awaited 45 s. A task published while no socket is attached is given up after 3 s instead — unless a client attaches within those 3 s: the page that started the run attaches a second or two after its first task was published and gets it in the replay, and from then on that task waits like any other (its result is accepted, not answered `410 ticket_expired`) |
 | `browser-gpu` | always unavailable — no WebGPU kernels, numbers are never faked |
 | `virtual-cluster` | scaling studies only (`/api/experiments/scaling`), always labelled simulated |
 

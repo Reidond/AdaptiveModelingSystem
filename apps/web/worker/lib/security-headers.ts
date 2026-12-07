@@ -2,8 +2,13 @@
  * Security headers for every response of the Worker: the API (`/api/*`) and the SPA (static assets are
  * served through this Worker too — `runWorkerFirst: true` in `cloudflare.config.ts` — so one place sets them).
  *
- * The page CSP is strict: no inline script, no `eval`, no third-party origin. What the app needs:
+ * The page CSP is strict: no inline script, no `eval`, no third-party origin except the analytics beacon's. What
+ * the app needs:
  *  - `script-src 'self'` — the Vite bundle, the theme bootstrap (`/theme-init.js`) and ECharts (bundled);
+ *  - `script-src … https://static.cloudflareinsights.com/beacon.min.js` and `connect-src … https://cloudflareinsights.com`
+ *    — the Cloudflare Web Analytics beacon and the endpoint it reports to (`/cdn-cgi/rum`). The same-origin loader
+ *    `/analytics.js` adds the beacon's `<script>` on the production host only (docs/PRODUCTION.md), so nothing
+ *    under `cf dev` or `vite preview` loads it; the dev policy below does not allow it at all;
  *  - `worker-src 'self'` — the Web Worker pool and the chart/profile workers are same-origin module scripts;
  *  - `connect-src 'self'` — `fetch` and the run WebSocket (same origin; `'self'` covers `ws:`/`wss:` of the same host);
  *  - `img-src 'self' data:` — the favicon; ECharts renders SVG/canvas (canvas `toDataURL` for exports only);
@@ -17,14 +22,18 @@
  */
 import type { Context, Next } from "hono";
 
+/** Cloudflare Web Analytics: the beacon script (this exact URL) and the origin it posts its measurements to. */
+const ANALYTICS_BEACON_SCRIPT = "https://static.cloudflareinsights.com/beacon.min.js";
+const ANALYTICS_REPORT_ORIGIN = "https://cloudflareinsights.com";
+
 const PAGE_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'report-sample'",
+  `script-src 'self' ${ANALYTICS_BEACON_SCRIPT} 'report-sample'`,
   "style-src 'self' 'report-sample'",
   "style-src-attr 'unsafe-inline'",
   "img-src 'self' data:",
   "font-src 'self'",
-  "connect-src 'self'",
+  `connect-src 'self' ${ANALYTICS_REPORT_ORIGIN}`,
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",

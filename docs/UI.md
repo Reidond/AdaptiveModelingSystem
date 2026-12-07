@@ -129,11 +129,14 @@ journeys through the navigation, the New-task form and the run tabs), `security`
 the API and on the SPA (assets come through the `ASSETS` binding): `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera, microphone, geolocation, payment, usb,
 sensors off) and a CSP — on documents and SVG, and a locked-down `default-src 'none'; frame-ancestors 'none'` on `/api/*`.
-The page CSP has no inline script and no `eval`: `default-src 'self'; script-src 'self'; style-src 'self';
-style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none';
-base-uri 'self'; form-action 'self'; frame-ancestors 'none'`. What this required of the app:
+The page CSP has no inline script and no `eval`: `default-src 'self'; script-src 'self'
+https://static.cloudflareinsights.com/beacon.min.js; style-src 'self'; style-src-attr 'unsafe-inline';
+img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; worker-src 'self'; object-src 'none';
+base-uri 'self'; form-action 'self'; frame-ancestors 'none'`. The only remote sources are the Cloudflare Web Analytics
+beacon and its report endpoint ([`PRODUCTION.md`](PRODUCTION.md)). What this required of the app:
 
-* the theme/language bootstrap is `/theme-init.js` (a same-origin script), not an inline `<script>`;
+* the theme/language bootstrap is `/theme-init.js` (a same-origin script), not an inline `<script>`; the analytics
+  loader `/analytics.js` likewise;
 * `index.html` carries `<meta property="csp-nonce" nonce="">`, which makes the UI SDK adopt constructed stylesheets
   instead of injecting `<style>` elements; the theme flip toggles a `no-transitions` class instead of injecting CSS;
 * ECharts' SVG text and tooltips use `style="…"` *attributes*, hence `style-src-attr 'unsafe-inline'` (attributes only;

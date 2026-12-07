@@ -97,12 +97,16 @@ export interface CoordinatorState {
 const TERMINAL: ReadonlySet<string> = new Set<RunStatus>(["succeeded", "failed", "cancelled"]);
 const MAX_EVENTS = 4000;
 const MAX_CRASHES = 3;
+/** How long a browser task published to nobody (no socket attached) waits for a client to show up. */
+const UNATTENDED_GRACE_MS = 3000;
 
 export class RunCoordinator extends DurableObject<Env> {
   /** Aborted by `cancel()`; handed to the loop and the inline solvers. */
   private abort: AbortController | undefined;
   private looping = false;
   private browser: BrowserDispatcher | undefined;
+  /** Give-up timers of the tickets published while no client was attached (ticket → timer), see `makeDispatcher`. */
+  private readonly unattended = new Map<string, ReturnType<typeof setTimeout>>();
   private emitted = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -238,6 +242,12 @@ export class RunCoordinator extends DurableObject<Env> {
     const client = pair[0];
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
+    // Somebody is listening now. The page that started the run attaches a second or two after its first task was
+    // published (it loads the run first) and receives that task in the replay below: its ticket must not be given
+    // up `UNATTENDED_GRACE_MS` after the publish while the page is still computing it (the late result would be
+    // answered 410 and the task computed twice). From here on it waits like a ticket published to an attached client.
+    for (const timer of this.unattended.values()) clearTimeout(timer);
+    this.unattended.clear();
     const st = await this.state();
     server.send(JSON.stringify({ type: "hello", status: st.status, lastSeq: st.lastSeq }));
     for (const e of this.eventsSince(since)) server.send(JSON.stringify(e));
@@ -523,11 +533,15 @@ export class RunCoordinator extends DurableObject<Env> {
       signal,
       verifyEvery: 3,
       publish: (task) => {
-        // Nobody listening → do not wait for a client that is not there.
+        // Nobody listening → do not wait the whole timeout for a client that is not there: give the ticket up
+        // after a short grace, unless a client attaches in that time (`fetch` then cancels this timer).
         if (this.ctx.getWebSockets().length === 0) {
-          setTimeout(
-            () => this.browser?.settle({ ticket: task.ticket, ok: false, error: "timeout" }),
-            3000,
+          this.unattended.set(
+            task.ticket,
+            setTimeout(() => {
+              this.unattended.delete(task.ticket);
+              this.browser?.settle({ ticket: task.ticket, ok: false, error: "timeout" });
+            }, UNATTENDED_GRACE_MS),
           );
         }
         this.emit({ type: "browser.work", iteration: task.iteration, tasks: [task] });
