@@ -5,6 +5,9 @@
 (() => {
   const { host, token } = document.currentScript?.dataset ?? {};
   if (!host || !token || location.hostname !== host) return;
+  // A browser driven by automation is not a visitor: the test runs against production are not measured. Their
+  // browser also sends `x-ams-bypass` with every request, which the beacon's cross-origin preflight refuses.
+  if (navigator.webdriver) return;
   const beacon = document.createElement("script");
   beacon.type = "module";
   beacon.src = "https://static.cloudflareinsights.com/beacon.min.js";
